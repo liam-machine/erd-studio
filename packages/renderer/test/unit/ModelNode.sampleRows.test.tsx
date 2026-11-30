@@ -12,6 +12,8 @@
  * - A press anywhere, a wheel or Escape closes the card (a node drag or a zoom
  *   would otherwise leave it behind), and rows that disappear take it with them.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, fireEvent, cleanup } from '@testing-library/react';
 import type React from 'react';
@@ -126,12 +128,12 @@ describe('#384 the header icon and its card', () => {
   it('keyboard focus opens it at once; a focus from a press does not', () => {
     const { getByRole } = renderNode(subjectArea([table({ sampleData: SAMPLE })]));
     const icon = getByRole('button', { name: /sample data/i });
-    fireEvent.focus(icon);
+    act(() => { icon.focus(); });
     expect(card()?.textContent).toContain(SENTINEL);
-    fireEvent.blur(icon);
+    act(() => { icon.blur(); });
     expect(card()).toBeNull();
     fireEvent.pointerDown(icon);
-    fireEvent.focus(icon);
+    act(() => { icon.focus(); });
     expect(card()).toBeNull();
   });
 
@@ -149,6 +151,49 @@ describe('#384 the header icon and its card', () => {
       expect(card()).toBeNull();
       fireEvent.mouseLeave(icon);
     }
+  });
+
+  it('the Escape that closes the card goes no further; the next one reaches the canvas', () => {
+    const { getByRole } = renderNode(subjectArea([table({ sampleData: SAMPLE })]));
+    const canvasEscape = vi.fn();
+    window.addEventListener('keydown', canvasEscape);
+    try {
+      hover(getByRole('button', { name: /sample data/i }));
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(card()).toBeNull();
+      expect(canvasEscape).not.toHaveBeenCalled();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(canvasEscape).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', canvasEscape);
+    }
+  });
+
+  it('never opens while a button is held (a relationship drag passing over the icon)', () => {
+    const { getByRole } = renderNode(subjectArea([table({ sampleData: SAMPLE })]));
+    fireEvent.mouseEnter(getByRole('button', { name: /sample data/i }), { buttons: 1 });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(card()).toBeNull();
+  });
+
+  it('a focus that is not the keyboard\'s (a window switch giving focus back) does not open it', () => {
+    const { getByRole } = renderNode(subjectArea([table({ sampleData: SAMPLE })]));
+    const icon = getByRole('button', { name: /sample data/i });
+    const matches = vi.spyOn(icon, 'matches').mockImplementation((sel: string) => sel !== ':focus-visible');
+    act(() => { icon.focus(); });
+    expect(card()).toBeNull();
+    matches.mockRestore();
+  });
+
+  it('the rows it shows fit its width (SampleRowsPeek.css against PEEK_ROWS_SHOWN)', () => {
+    const css = readFileSync(join(__dirname, '../../src/components/Graph/SampleRowsPeek.css'), 'utf-8');
+    const px = (re: RegExp) => Number(re.exec(css)?.[1]);
+    const cardMax = px(/\.sample-rows-peek \{[^}]*max-width: min\((\d+)px/);
+    const cellMax = px(/\.sample-rows-peek \.sample-data__cell \{\s*max-width: (\d+)px/);
+    const nameMax = px(/\.sample-rows-peek \.sample-data__corner \{\s*max-width: (\d+)px/);
+    // Each cell has 8px of padding a side (SampleDataSection.css); the card 12px a side, and two 1px borders twice.
+    const table = nameMax + 16 + 1 + PEEK_ROWS_SHOWN * (cellMax + 16);
+    expect(table + 24 + 4).toBeLessThanOrEqual(cardMax);
   });
 
   it('rows that disappear take an open card with them, and it does not come back on its own', () => {

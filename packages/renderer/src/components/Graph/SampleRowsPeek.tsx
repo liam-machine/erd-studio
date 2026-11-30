@@ -14,8 +14,12 @@
  * - its anchor's `aria-label` is a fixed "Sample data: N rows", never a
  *   value (rows may be real data, and an attribute sits in the DOM all the
  *   time);
- * - it opens on hover after the usual delay, or at once on keyboard focus;
- * - any pointer press, wheel (zoom or pan) or Escape closes it, because the
+ * - it opens on hover after the usual delay, never while a button is held
+ *   (a relationship drag passing over the icon), or at once on keyboard
+ *   focus only (`:focus-visible`), so a focus the mouse or a window switch
+ *   gives back never opens it;
+ * - any pointer press, wheel (zoom or pan) or Escape closes it (an Escape it
+ *   uses goes no further, so the Detail panel and selection stay), because the
  *   card is placed once and a drag or zoom would otherwise leave it behind
  *   over other tables while the pointer never leaves the icon;
  * - it unmounts with the icon, so rows that disappear on a refresh take an
@@ -45,6 +49,11 @@ export const PEEK_ROWS_SHOWN = 5;
 
 /** How many column lines the card shows. */
 export const PEEK_LINES_SHOWN = 12;
+
+/** Whether a focus on `el` came from the keyboard. Without `:focus-visible` support, yes. */
+function focusIsVisible(el: Element): boolean {
+  try { return el.matches(':focus-visible'); } catch { return true; }
+}
 
 /** The icon's accessible name: the row count, never a value. */
 export function sampleRowsLabel(rowCount: number): string {
@@ -155,7 +164,13 @@ export function SampleRowsPeek({ modelName, tableName, rowCount }: SampleRowsPee
   // open is cancelled by leaving the icon, which any drag off it does.)
   useEffect(() => {
     if (!open) { return undefined; }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { close(); } };
+    // The Escape that closes the card is used up: the canvas's own Escape
+    // (close the Detail panel, then clear the selection) waits for the next one.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') { return; }
+      e.stopPropagation();
+      close();
+    };
     window.addEventListener('pointerdown', close, true);
     window.addEventListener('wheel', close, { capture: true, passive: true });
     window.addEventListener('keydown', onKey, true);
@@ -176,11 +191,12 @@ export function SampleRowsPeek({ modelName, tableName, rowCount }: SampleRowsPee
         className="model-node__sample-rows nodrag"
         aria-label={sampleRowsLabel(rowCount)}
         aria-describedby={open ? id : undefined}
-        onMouseEnter={openLater}
+        onMouseEnter={(e) => { if (e.buttons === 0) { openLater(); } }}
         onMouseLeave={close}
         onPointerDown={() => { pressed.current = true; }}
-        onFocus={() => {
+        onFocus={(e) => {
           if (pressed.current) { pressed.current = false; return; }
+          if (!focusIsVisible(e.currentTarget)) { return; }
           clearTimer();
           setOpen(true);
         }}
