@@ -5,6 +5,7 @@
  *
  * Writes nothing. With no file it opens an UNSAVED document at that path
  * holding the starting set (core's `renderFieldsText(STARTING_FIELD_LIST)`),
+ * with commented-out examples of a team's own fields (personal data among them),
  * so Save puts it where ERD Studio reads it, and closing it unsaved leaves
  * the project as it was. ERD Studio never writes fields.yml itself.
  */
@@ -45,9 +46,53 @@ const DEFAULT_DEPS: CustomiseFieldsDeps = {
   showFailure: (failure, err, retry) => showCommandFailure(failure, err, { retry }),
 };
 
-/** The starting set as a fields.yml, the text an unsaved fields.yml opens with. */
+/**
+ * Examples of fields of a team's own, as comments inside the list they belong
+ * to, so taking out the `#` is all it takes to use one (#385). Comments only:
+ * the text still reads back as exactly the starting set.
+ */
+export const TABLE_FIELD_EXAMPLES = [
+  '  # Fields of your own. To use one, take out the # at the start of its lines.',
+  '  # - key: owner',
+  '  #   label: Owner',
+  '  #   type: value',
+  '  #   guidance: The team that owns this table, e.g. crm-team.',
+  '  # - key: sensitivity',
+  '  #   label: Sensitivity',
+  '  #   type: choice',
+  '  #   values: [public, internal, confidential, restricted]',
+  '  #   filled_by: people',
+].join('\n');
+
+export const COLUMN_FIELD_EXAMPLES = [
+  '  # Personal data (GDPR): whether a column holds it, what kind, and how to process it.',
+  '  # To use these, take out the # at the start of their lines, and change the values to suit.',
+  '  # - key: pii',
+  '  #   label: Personal data',
+  '  #   type: yes-no',
+  '  #   guidance: Whether this column holds data about a person who could be identified.',
+  '  # - key: pii_category',
+  '  #   label: Kind of personal data',
+  '  #   type: choice',
+  '  #   values: [name, email, phone, address, date_of_birth, gender, national_id, financial, health, other]',
+  '  #   guidance: What kind of personal data the column holds. Leave it out when it holds none.',
+  '  # - key: pii_treatment',
+  '  #   label: How to process it',
+  '  #   type: choice',
+  '  #   values: [mask, pseudonymise, anonymise, encrypt, exclude, keep]',
+  '  #   guidance: How every pipeline, report and assistant must treat this column\'s values.',
+  '  #   filled_by: people',
+].join('\n');
+
+/**
+ * The starting set as a fields.yml, the text an unsaved fields.yml opens
+ * with: core's rendering, plus the examples above at the end of each list.
+ */
 export function startingFieldsText(): string {
-  return renderFieldsText(STARTING_FIELD_LIST);
+  const text = renderFieldsText(STARTING_FIELD_LIST).replace(/\n*$/, '\n');
+  const columnsAt = text.indexOf('\ncolumns:\n');
+  if (columnsAt < 0) return `${text}${TABLE_FIELD_EXAMPLES}\n${COLUMN_FIELD_EXAMPLES}\n`;
+  return `${text.slice(0, columnsAt + 1)}${TABLE_FIELD_EXAMPLES}\n${text.slice(columnsAt + 1)}${COLUMN_FIELD_EXAMPLES}\n`;
 }
 
 /**

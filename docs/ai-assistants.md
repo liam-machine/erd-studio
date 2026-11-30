@@ -64,7 +64,35 @@ Your assistant reads the list before it creates or edits a table, and:
 - writes the question in **Open questions** when it meets a choice it can't make, asks you, and moves your answer into **Decisions**;
 - keeps every setting the list doesn't name exactly as it is, and changes an older spelling (`rationale_purpose`) where it is, renaming older spellings only when you agree.
 
-To change the list, edit the file, ask your assistant ("we don't use Open questions"), or run **ERD Studio: Customise Fields…**. The [file format reference](semantic-domain-json-reference.md#field-list-erd-studiofieldsyml) has every option.
+To change the list, edit the file, ask your assistant ("we don't use Open questions"), or run **ERD Studio: Customise Fields…**. With no `fields.yml` yet, Customise Fields opens the starting set as an unsaved file, with examples of fields of your own (an owner, a sensitivity level, personal data) written as comments: take out the `#` at the start of an example's lines and save. The [file format reference](semantic-domain-json-reference.md#field-list-erd-studiofieldsyml) has every option.
+
+### Example: personal data (GDPR)
+
+To record which columns hold personal data, what kind, and how each must be processed, list three column fields:
+
+```yaml
+columns:
+  - natural_key
+  - scd_type
+  - additive_type
+  - key: pii
+    label: Personal data
+    type: yes-no
+    guidance: Whether this column holds data about a person who could be identified.
+  - key: pii_category
+    label: Kind of personal data
+    type: choice
+    values: [name, email, phone, address, date_of_birth, gender, national_id, financial, health, other]
+    guidance: What kind of personal data the column holds. Leave it out when it holds none.
+  - key: pii_treatment
+    label: How to process it
+    type: choice
+    values: [mask, pseudonymise, anonymise, encrypt, exclude, keep]
+    guidance: How every pipeline, report and assistant must treat this column's values.
+    filled_by: people
+```
+
+Change the lists to your own. Each column's Detail panel then shows a yes or no and two dropdowns, and a column reads `email varchar [pii: 'true', pii_category: 'email', pii_treatment: 'mask']`, so an assistant reading the model sees how to treat each column. Your assistant fills in **Personal data** and **Kind of personal data** where it can tell, and leaves **How to process it** to you (`filled_by: people`). `erd-studio doctor` warns about a value that is not on a field's list.
 
 ## Sample rows
 
