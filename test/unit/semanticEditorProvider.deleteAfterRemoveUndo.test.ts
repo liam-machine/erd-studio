@@ -250,3 +250,28 @@ describe('#274 item 1: Delete Table File after Remove from Diagram, then Undo on
     expect(fs.readFileSync(salesPath, 'utf-8')).toBe(reopened!.getText());
   });
 });
+
+describe('#389: the file offer after a remove names only tables that were on the diagram (DBML)', () => {
+  it('a selected name the diagram never held (a comparison ghost) is not offered for deletion', async () => {
+    const stagingPath = at('silver/diagrams/staging.dbml');
+    const staging = createMockTextDocument(stagingPath, fs.readFileSync(stagingPath, 'utf-8'), { persist: true });
+    const provider = buildProvider(root);
+    const panel = createMockWebviewPanel();
+    await provider.resolveCustomTextEditor(
+      staging as unknown as vscode.TextDocument,
+      panel as unknown as vscode.WebviewPanel,
+      {} as vscode.CancellationToken,
+    );
+    await panel._simulateMessage({ type: 'ready' });
+    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue(undefined as never);
+
+    // dim_region has a table file in the library but is not on the staging diagram.
+    expect(fs.readFileSync(stagingPath, 'utf-8')).not.toMatch(/dim_region/);
+    await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_date', 'dim_region'] } });
+
+    await vi.waitFor(() => expect(info).toHaveBeenCalled());
+    const prompt = String(info.mock.calls[0][0]);
+    expect(prompt).toMatch(/^Removed "dim_date" from this diagram\./);
+    expect(prompt).not.toMatch(/dim_region|2 tables/);
+  });
+});
