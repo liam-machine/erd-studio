@@ -189,6 +189,7 @@ What `s` gives a story:
 |---|---|
 | `s.step(caption, fn, { say })` | one step; `say` is what `--narrate` speaks instead of the caption (below) |
 | `s.ui.openSidebar('ERD Studio')` | open a view container from the activity bar |
+| `s.ui.sidebarText()` | the side bar's visible text: VS Code's own, then the glass sidebar's (a webview, read only while it shows in the side bar). `s.sel.sidebarRow`, `welcomeButtons`, `welcomeLink`, `viewAction` and `viewHeader` find the standard sidebar's controls only |
 | `s.ui.waitForQuickPick({ title })` → `{ title, placeholder, value, message, items }` | a quick pick or input box (`items` are the row labels) |
 | `s.ui.pick(label)`, `s.ui.setQuickInput(text)`, `s.ui.quickInputButton(text)` | choose a row, type into the box, press its button |
 | `s.ui.runCommand(text, label?)` | the Command Palette, opened from the Command Center |
