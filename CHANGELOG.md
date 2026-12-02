@@ -10,6 +10,10 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ## Unreleased
 
+### Changed
+
+- **A diagram you open goes ahead of background reading, and never waits on it for long.** In a project with a very large table library, ERD Studio reads a diagram's files in the background. A diagram you open now goes ahead of the side panel's and other background reading, and when the background reading gives nothing back for 30 seconds (a very busy or very slow computer), the diagram stops waiting for it and is read the usual way.
+
 ## 2.0.14 — 2026-12-02
 
 ### Added

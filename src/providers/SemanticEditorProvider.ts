@@ -284,7 +284,7 @@ import { withRelationshipHomes } from '../services/diagramRelationshipHomes';
 import { normaliseName } from '../services/nameUtils';
 import { yieldToEventLoop } from '../services/libraryWarmUp';
 import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
-import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
+import { PREFETCH_MIN_BYTES, PREFETCH_STALL_MS, prefetchForOpen, prefetchPlan, waitForOpens, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
 import { SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from '../services/showLogs';
@@ -1214,6 +1214,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   private libraryWarmUp: { noteForegroundWork(): void } | undefined;
   /** Delay before a canvas open's relationship survey; tests set 0. */
   relationshipSurveyDelayMs = RELATIONSHIP_SURVEY_DELAY_MS;
+  /** How long an open's prefetch waits with no file read before it reads in this thread (`PREFETCH_STALL_MS`; tests shorten it). */
+  prefetchStallMs = PREFETCH_STALL_MS;
 
   /** `{layer}/{domain}\0{ignored file}` pairs already warned about this session. */
   private readonly duplicateWarningsShown = new Set<string>();
@@ -1711,8 +1713,16 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         this.post(webview, { type: 'loading', payload: { ...(tables !== undefined ? { tables } : {}), step: progress.step, done: progress.done, total: progress.total } });
       };
       const started = Date.now();
-      const used = await prefetchForOpen(library, pool, members, { cancellation, onProgress: report });
+      let stalled = false;
+      const used = await prefetchForOpen(library, pool, members, { cancellation, stallMs: this.prefetchStallMs, onProgress: report, onStall: () => { stalled = true; } });
       if (this.openPrefetches.get(webview) === cancellation) this.openPrefetches.delete(webview);
+      if (stalled && !cancellation.cancelled && !this.disposedWebviews.has(webview)) {
+        // The workers gave nothing for a long while (a starved or stuck machine): the open stops waiting and
+        // reads what is left in this thread. The step comes down (the count, and the dbt line if it was said).
+        canvasLog.info(`Stopped waiting for the worker threads after ${elapsedMs(started)} ms with no file read for ${Math.round(this.prefetchStallMs / 1000)} s; reading ${document.uri.fsPath}'s files here`);
+        this.post(webview, { type: 'loading', payload: { ...(tables !== undefined ? { tables } : {}), ...(said.readingDbt ? { reading: 'dbt' as const } : {}) } });
+        await yieldToEventLoop();
+      }
       if (!used || cancellation.cancelled || this.disposedWebviews.has(webview)) return false;
       canvasLog.info(`Read ${document.uri.fsPath}'s files in worker threads in ${elapsedMs(started)} ms`);
       // The files are read; dbt's are next when the dbt line was said: back to it (its own message, not a
@@ -1780,7 +1790,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     const pool = this.parsePoolOrNull();
     if (!pool) return;
     try {
-      await prefetchPlan(this.tableLibraryService, pool, this.tableLibraryService.libraryReadPlan());
+      // After any diagram open's own jobs (bounded): planned then, so it skips what the open just read.
+      await waitForOpens(pool);
+      await prefetchPlan(this.tableLibraryService, pool, this.tableLibraryService.libraryReadPlan(), { priority: 'background' });
     } catch (err) {
       // The reads that follow parse in this thread.
       log.debug(`[SemanticEditorProvider] Library prefetch skipped: ${err instanceof Error ? err.name : 'unknown'}`);

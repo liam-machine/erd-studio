@@ -11,7 +11,14 @@
  * keep the host alive) and end after `idleMs` without work, or on
  * {@link DbmlParsePool.dispose}. One job per worker at a time. Two callers
  * asking for the same file in the same version share one job; a job whose
- * every caller has cancelled before it started is dropped.
+ * every caller has cancelled before it started is dropped. A job runs once:
+ * nothing is retried or queued again, and a job that runs past `timeoutMs`
+ * has its worker terminated (a new one starts for the next job).
+ *
+ * Two priorities: a diagram open's jobs (`'open'`) start before any
+ * background job (`'background'`: the Relationships view, the survey, the
+ * canvas context) still queued, and a background job an open asks for too
+ * moves up with it. A job already running is never stopped for another.
  *
  * Nothing crosses the thread boundary but a job (paths) and its reading; a
  * worker's own error is never logged with its text (a parser message may
@@ -35,6 +42,9 @@ export interface ParseWorkerLike {
   terminate(): Promise<number> | unknown;
   unref?(): void;
 }
+
+/** Who waits for a job: a diagram open (started first) or background work. */
+export type ParsePriority = 'open' | 'background';
 
 /** Lets a caller say it no longer waits for what it asked (a canvas closed mid-open). */
 export class ParseCancellation {
@@ -73,6 +83,7 @@ interface Job {
   readonly done: Promise<DbmlParseResult | undefined>;
   settle(result: DbmlParseResult | undefined): void;
   started: boolean;
+  priority: ParsePriority;
 }
 
 interface Slot {
@@ -125,9 +136,9 @@ export class DbmlParsePool {
    * when it did not run or failed (the caller then reads in its own thread).
    * `cancellation`: the caller stops waiting when it is cancelled (resolves
    * undefined), and the job is dropped if no one else waits and it has not
-   * started.
+   * started. `priority` (default `'open'`): see the class.
    */
-  parse(job: DbmlParseJob, cancellation?: ParseCancellation): Promise<DbmlParseResult | undefined> {
+  parse(job: DbmlParseJob, cancellation?: ParseCancellation, priority: ParsePriority = 'open'): Promise<DbmlParseResult | undefined> {
     if (!this.available()) return Promise.resolve(undefined);
     // One job per file version and planning moment: a job planned after the library was told the file
     // changed (same signature: a same-size rewrite inside one mtime tick) reads it again.
@@ -137,7 +148,7 @@ export class DbmlParsePool {
       let settle!: (result: DbmlParseResult | undefined) => void;
       const done = new Promise<DbmlParseResult | undefined>((resolve) => { settle = resolve; });
       const created: Job = {
-        key, job, waiters: new Set(), done, started: false,
+        key, job, waiters: new Set(), done, started: false, priority,
         settle: (result) => {
           if (this.jobs.get(key) === created) this.jobs.delete(key);
           settle(result);
@@ -145,7 +156,13 @@ export class DbmlParsePool {
       };
       entry = created;
       this.jobs.set(key, entry);
-      this.queue.push(entry);
+      this.enqueue(entry);
+    } else if (priority === 'open' && entry.priority === 'background' && !entry.started) {
+      // An open waits for a job background work queued: it moves up with the open's own.
+      const at = this.queue.indexOf(entry);
+      if (at >= 0) this.queue.splice(at, 1);
+      entry.priority = 'open';
+      this.enqueue(entry);
     }
     const waiter = cancellation ?? null;
     entry.waiters.add(waiter);
@@ -192,6 +209,39 @@ export class DbmlParsePool {
     for (const job of this.queue.splice(0)) job.settle(undefined);
     for (const slot of this.slots.splice(0)) this.end(slot);
     for (const job of [...this.jobs.values()]) job.settle(undefined);
+    this.wakeOpenWaiters();
+  }
+
+  /** Queue `job`: an open's after the opens' already queued and before every background job; a background job last. */
+  private enqueue(job: Job): void {
+    if (job.priority === 'background') {
+      this.queue.push(job);
+      return;
+    }
+    const firstBackground = this.queue.findIndex((queued) => queued.priority === 'background');
+    if (firstBackground < 0) this.queue.push(job);
+    else this.queue.splice(firstBackground, 0, job);
+  }
+
+  /** Resolved when no open's job is queued or running (at once when none is): background work waits for it. */
+  whenOpensDone(): Promise<void> {
+    if (!this.opensActive()) return Promise.resolve();
+    return new Promise((resolve) => { this.openWaiters.push(resolve); });
+  }
+
+  private readonly openWaiters: Array<() => void> = [];
+
+  private opensActive(): boolean {
+    return !this.disposed && (this.queue.some((job) => job.priority === 'open') || this.slots.some((slot) => slot.running?.job.priority === 'open'));
+  }
+
+  private wakeOpenWaiters(): void {
+    if (this.openWaiters.length > 0 && !this.opensActive()) for (const wake of this.openWaiters.splice(0)) wake();
+  }
+
+  /** How many jobs wait for a worker, and how many of them are an open's (tests, the report). */
+  queued(): { total: number; open: number } {
+    return { total: this.queue.length, open: this.queue.filter((job) => job.priority === 'open').length };
   }
 
   /** Drop queued jobs no one waits for any more. */
@@ -227,6 +277,7 @@ export class DbmlParsePool {
       for (const job of this.queue.splice(0)) job.settle(undefined);
     }
     this.scheduleIdle();
+    this.wakeOpenWaiters();
   }
 
   private start(): Slot | undefined {
