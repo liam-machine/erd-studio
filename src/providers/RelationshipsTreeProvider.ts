@@ -423,7 +423,8 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
           const ref = service.libraryRef(entry.id!) ?? entry.name;
           keys.set(ref.toLowerCase(), tableIdKey(entry.id!));
           if (entry.layer !== undefined) homes.set(ref.toLowerCase(), { layer: entry.layer, schema: entry.folder, name: entry.name });
-          const model = service.getTable(entry.id!);
+          // Read only (buildRelationshipsOverview copies what it keeps): no copy of every column.
+          const model = typeof service.peekTableAt === 'function' ? service.peekTableAt(entry.filePath, entry.name) : service.getTable(entry.id!);
           if (model) tables.push(ref === model.name ? model : { ...model, name: ref });
         }
       });
@@ -546,7 +547,8 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
       snapshot(() => {
         while (queue.length > 0 && Date.now() - started < READ_SLICE_MS) {
           const entry = queue.shift()!;
-          const model = service.getTableAt(entry.filePath, entry.name);
+          // Read only (buildRelationshipsOverview copies what it keeps): no copy of every column.
+          const model = typeof service.peekTableAt === 'function' ? service.peekTableAt(entry.filePath, entry.name) : service.getTableAt(entry.filePath, entry.name);
           if (model) tables.push(model);
         }
       });

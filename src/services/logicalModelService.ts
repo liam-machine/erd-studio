@@ -2055,6 +2055,28 @@ export class TableLibraryService {
     }
   }
 
+  /**
+   * {@link getTableAt} without the copy, for a caller that only reads what it
+   * is given and keeps none of it past its own work (the Relationships view's
+   * build: a copy of every column of every table was most of its time). The
+   * table is the cache's own object (a YAML table), or a shallow copy of the
+   * cached DBML reading whose `relationships` is the attach's own list:
+   * **never write to it, or to anything it holds**; the next reader of the
+   * caches would see the change. The same table, field for field, as
+   * {@link getTableAt} returns.
+   */
+  peekTableAt(filePath: string, name: string): Readonly<SemanticTable> | null {
+    try {
+      if (!isDbmlFile(filePath)) return this.readTableFile(filePath, name, { clone: false });
+      const reading = this.readDbmlTableFile(filePath);
+      if (reading === null || !reading.ok) return null;
+      const owned = this.attachmentFor(reading.table.name)?.byOwner.get((this.qualifiedLibraryRefAt(filePath) ?? reading.table.name).toLowerCase());
+      return owned && owned.length > 0 ? { ...reading.table, relationships: owned } : reading.table;
+    } catch {
+      return null;
+    }
+  }
+
   /** The project's relationships files as one index (`relationshipsIndexOf` over {@link dbmlSnapshot}). */
   relationshipsIndex(): RelationshipsIndex {
     return relationshipsIndexOf(this.dbmlSnapshot());
