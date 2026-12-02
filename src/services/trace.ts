@@ -235,9 +235,10 @@ export function timedSync<T>(logger: Logger, name: string, fn: () => T, detail?:
  * Say how long work that started at `startedAt` (a `Date.now()` value) took:
  * `<text> in N ms`, at `debug`, or at `info` from a second; from
  * {@link TIMED_QUIET_MS} it is remembered for the host-lag monitor. `text` is
- * built only for a line that is written. For work that already times itself.
+ * built only for a line that is written; `after` follows the time. For work
+ * that already times itself.
  */
-export function took(logger: Logger, startedAt: number, text: () => string): void {
+export function took(logger: Logger, startedAt: number, text: () => string, after = ''): void {
   const ms = Date.now() - startedAt;
   const level: SpanLevel = ms >= 1000 ? 'info' : 'debug';
   if (ms < TIMED_QUIET_MS && !logLevelEnabled(level)) return;
@@ -252,7 +253,7 @@ export function took(logger: Logger, startedAt: number, text: () => string): voi
     ended.push({ name: said, startedAt: endedAt - ms, endedAt });
     while (ended.length > ENDED_CAPACITY) ended.shift();
   }
-  if (logLevelEnabled(level)) logger[level](`${said} in ${formatMs(ms)}`);
+  if (logLevelEnabled(level)) logger[level](`${said} in ${formatMs(ms)}${after}`);
 }
 
 export interface SpanSighting {

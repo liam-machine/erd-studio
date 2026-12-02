@@ -532,7 +532,7 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
       // The library's own rows, not the filter's: "No tables yet" shows only for an empty library.
       rows = full.length;
       this.tableTotal = tablesIn(full);
-      took(treeLog, start, () => `Listed ${plural(children.length, 'row')}${cold ? ' (library read from scratch)' : ''}${query ? ' (filtered)' : ''}`);
+      took(treeLog, start, () => `Listed ${plural(children.length, 'row')}`, `${cold ? ' (library read from scratch)' : ''}${query ? ' (filtered)' : ''}`);
       this._onDidFilter.fire(query && filtered
         ? { query, shown: filtered.shown, total: filtered.total, ...(this.filterRead ? { reading: true } : {}) }
         : undefined);

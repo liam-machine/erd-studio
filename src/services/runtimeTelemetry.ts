@@ -441,6 +441,11 @@ export const LOGGED_ERROR_AREAS: Readonly<Record<string, LoggedErrorArea>> = {
   Relationships: 'Sidebar',
   'Subject Areas': 'Sidebar',
   'Table Library': 'Sidebar',
+  Explorer: 'Sidebar',
+  Host: 'Other',
+  'Parse Pool': 'Other',
+  Selectors: 'Dbt',
+  Watcher: 'Other',
   // Tags of unscoped log lines
   'ERD Studio': 'Other',
   SemanticEditorProvider: 'Canvas',
