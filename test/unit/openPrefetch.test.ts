@@ -152,6 +152,32 @@ describe('opening the hub diagram with the parse pool', () => {
     }
   }, 60_000);
 
+  it('a library where two schema folders share a name: the canvas context (the whole relationships index) is parsed in the pool too', async () => {
+    const shared = writeLargeLibrary(600, 5);
+    try {
+      // A second schema folder holding a table of a name the first has: the library tells tables apart by identity.
+      const twin = path.join(shared.semantic, 'crm', 'tables', 'other', 'tbl_0042.dbml');
+      fs.mkdirSync(path.dirname(twin), { recursive: true });
+      fs.writeFileSync(twin, 'Table other.tbl_0042 {\n  id int [pk]\n}\n');
+      const inline = buildLargeLibraryProvider(shared.root);
+      expect(inline.library.hasSharedNames()).toBe(true);
+      const without = await hostParses(() => openCanvas(inline.provider, shared.bigDiagram));
+      // Without the pool the context parses every table file in the host thread.
+      expect(without.texts.filter((t) => /^\s*Table\s/m.test(t)).length).toBeGreaterThan(500);
+      const { provider } = buildLargeLibraryProvider(shared.root);
+      const parses = pool();
+      provider.useParsePool(parses);
+      const { result: canvas, texts } = await hostParses(() => openCanvas(provider, shared.bigDiagram));
+      expect(texts.filter((t) => /^\s*Table\s/m.test(t))).toEqual([]);
+      expect(texts.filter((t) => t.startsWith('// ERD Studio relationships'))).toEqual([]);
+      const context = (posted: Loading[]) => posted.find((m) => m.type === 'canvasContext')?.payload;
+      expect(context(canvas.posted)).toEqual(context(without.result.posted));
+      parses.dispose();
+    } finally {
+      fs.rmSync(shared.root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it('a small diagram stays in the host thread: no worker, no progress', async () => {
     const { provider } = buildLargeLibraryProvider(lib.root);
     const parses = pool();

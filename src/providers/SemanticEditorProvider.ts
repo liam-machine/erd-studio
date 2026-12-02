@@ -1730,6 +1730,25 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   }
 
   /**
+   * Before work that reads the whole DBML library (every relationships file
+   * and table file: the relationship survey, the canvas context told apart by
+   * identity), parse what is not read yet in the parse pool when it is a lot
+   * (`prefetchPlan` over `libraryReadPlan`, largest first), so its reads are
+   * served from the caches and no large relationships file is parsed in this
+   * thread. Nothing without a pool or below the threshold. Never throws.
+   */
+  private async prefetchWholeLibrary(): Promise<void> {
+    const pool = this.parsePoolOrNull();
+    if (!pool) return;
+    try {
+      await prefetchPlan(this.tableLibraryService, pool, this.tableLibraryService.libraryReadPlan());
+    } catch (err) {
+      // The reads that follow parse in this thread.
+      log.debug(`[SemanticEditorProvider] Library prefetch skipped: ${err instanceof Error ? err.name : 'unknown'}`);
+    }
+  }
+
+  /**
    * Answer `requestExistingTables`: read the Table Library files a payload
    * listed by name only (`detailsPending`), a slice at a time so the host
    * stays responsive, then post the Add Existing Table rows in full.
@@ -1789,6 +1808,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       await yieldToEventLoop();
       if (!current()) return;
       const library = this.tableLibraryService;
+      // Told apart by identity, the context reads the relationships index: every table and relationships file.
+      if (document !== undefined && this.schemaScoped() && this.isDbmlDocument(document) && library.dirExists() && this.librarySharesNames()) {
+        await this.prefetchWholeLibrary();
+        if (!current()) return;
+      }
       const labels = new Map(this.layerService.getAllLayers().map((l) => [l.id, l.label || l.id]));
       const labelOf = (layer: string | undefined): string | undefined => (layer === undefined ? undefined : labels.get(layer) ?? layer);
       // One look at the library's listing for every lookup below, not one per table.
@@ -4499,15 +4523,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    */
   private async libraryTablesSliced(): Promise<SemanticTable[] | null> {
     const library = this.tableLibraryService;
-    const pool = this.parsePoolOrNull();
-    if (pool) {
-      try {
-        await prefetchPlan(library, pool, library.libraryReadPlan());
-      } catch (err) {
-        // The slices below read in this thread.
-        log.debug(`[SemanticEditorProvider] Survey prefetch skipped: ${err instanceof Error ? err.name : 'unknown'}`);
-      }
-    }
+    await this.prefetchWholeLibrary();
     const tables = await library.listTablesWithFilesSliced(yieldToEventLoop);
     if (tables === null) return null;
     if (!this.librarySharesNames()) return tables.map(({ model }) => model);
