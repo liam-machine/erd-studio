@@ -19,6 +19,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as DbmlParse from '@dbml/parse';
 
@@ -178,14 +179,50 @@ describe('opening the hub diagram with the parse pool', () => {
     }
   }, 120_000);
 
-  it('a small diagram stays in the host thread: no worker, no progress', async () => {
+  it('a small diagram stays in the host thread: no job, no progress', async () => {
     const { provider } = buildLargeLibraryProvider(lib.root);
     const parses = pool();
     provider.useParsePool(parses);
     const canvas = await openCanvas(provider, lib.smallDiagram);
-    expect(FakeParseWorker.started).toBe(0);
+    // A worker may have been started while the page loaded (the library holds a large relationships file); it read nothing.
+    expect(FakeParseWorker.started).toBeLessThanOrEqual(1);
+    expect(FakeParseWorker.jobs).toEqual([]);
     expect(loadings(canvas.posted)).toEqual([]);
     parses.dispose();
+  });
+
+  it('a worker starts while the page loads (before ready) when the library holds a large relationships file; not for a JSON diagram or a small library', async () => {
+    const resolveOnly = async (provider: ReturnType<typeof buildLargeLibraryProvider>['provider'], file: string, text?: string) => {
+      const document = createMockTextDocument(file, text ?? fs.readFileSync(file, 'utf-8'), { persist: true });
+      const panel = createMockWebviewPanel();
+      await provider.resolveCustomTextEditor(document as never, panel as never, {} as never);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return panel;
+    };
+    const large = buildLargeLibraryProvider(lib.root);
+    const parses = pool();
+    large.provider.useParsePool(parses);
+    const panel = await resolveOnly(large.provider, lib.bigDiagram);
+    expect(parses.started).toBe(1);
+    expect(FakeParseWorker.jobs).toEqual([]);
+    // Opening it then uses that worker first (no second start for the relationships file).
+    await panel._simulateMessage({ type: 'ready' });
+    expect(FakeParseWorker.jobs[0]).toMatchObject({ kind: 'relationships' });
+    parses.dispose();
+
+    // A small library (the repository's native DBML fixture): no worker.
+    const small = fs.mkdtempSync(path.join(os.tmpdir(), 'erd-warm-small-'));
+    try {
+      fs.cpSync(path.resolve(__dirname, '../fixtures/dbml-native/.erd-studio'), path.join(small, '.erd-studio'), { recursive: true });
+      const smallProvider = buildLargeLibraryProvider(small).provider;
+      const smallPool = pool();
+      smallProvider.useParsePool(smallPool);
+      await resolveOnly(smallProvider, path.join(small, '.erd-studio', 'gold', 'diagrams', 'sales.dbml'));
+      expect(smallPool.started).toBe(0);
+      smallPool.dispose();
+    } finally {
+      fs.rmSync(small, { recursive: true, force: true });
+    }
   });
 });
 

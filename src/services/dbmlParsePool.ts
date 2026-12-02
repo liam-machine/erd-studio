@@ -172,6 +172,18 @@ export class DbmlParsePool {
     });
   }
 
+  /**
+   * Start one worker now, if none is running, so its start-up (a thread and
+   * a cold load of the bundle: about 30 ms here, 150–400 ms on a slow
+   * machine) overlaps whatever comes before the first job, such as a
+   * webview loading. It ends after `idleMs` like any idle worker.
+   */
+  warm(): void {
+    if (this.disposed || this.slots.length > 0 || !this.available()) return;
+    this.start();
+    this.scheduleIdle();
+  }
+
   /** End every worker now; jobs not finished resolve to nothing. */
   dispose(): void {
     if (this.disposed) return;

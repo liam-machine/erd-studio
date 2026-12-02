@@ -139,6 +139,30 @@ describe('the pool', () => {
     expect(pool.started).toBe(0);
   });
 
+  it('warm starts one worker ahead of the first job, which then runs on it; nothing when one runs or the pool cannot', async () => {
+    const pool = new DbmlParsePool({ workerPath: 'fake', size: 2, createWorker: () => new FakeParseWorker() });
+    pool.warm();
+    expect(pool.started).toBe(1);
+    pool.warm();
+    expect(pool.started).toBe(1);
+    expect((await pool.parse(job()))?.filePath).toBe(file);
+    expect(pool.started).toBe(1);
+    pool.dispose();
+    pool.warm();
+    expect(pool.started).toBe(1);
+    const missing = new DbmlParsePool({ workerPath: path.join(root, 'missing.js') });
+    missing.warm();
+    expect(missing.started).toBe(0);
+  });
+
+  it('a warmed worker nobody uses ends after the idle time', async () => {
+    const workers: FakeParseWorker[] = [];
+    const pool = new DbmlParsePool({ workerPath: 'fake', idleMs: 20, createWorker: () => { const w = new FakeParseWorker(); workers.push(w); return w; } });
+    pool.warm();
+    await vi.waitFor(() => expect(workers[0].terminated).toBe(true));
+    pool.dispose();
+  });
+
   it('two callers of one file share one job', async () => {
     const pool = new DbmlParsePool({ workerPath: 'fake', size: 2, createWorker: () => new FakeParseWorker() });
     const [a, b] = await Promise.all([pool.parse(job()), pool.parse(job())]);

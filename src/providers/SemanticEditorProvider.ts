@@ -284,7 +284,7 @@ import { withRelationshipHomes } from '../services/diagramRelationshipHomes';
 import { normaliseName } from '../services/nameUtils';
 import { yieldToEventLoop } from '../services/libraryWarmUp';
 import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
-import { prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
+import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
 import { SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from '../services/showLogs';
@@ -1730,6 +1730,45 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   }
 
   /**
+   * Start a parse worker while a DBML diagram's page loads, when the library
+   * holds at least `PREFETCH_MIN_BYTES` of relationships files (the files an
+   * open's prefetch reads first): its start-up (a thread and a cold load of
+   * its bundle, about 30 ms here and 150–400 ms on a slow machine) then
+   * overlaps the page's load instead of coming before the first parse. On a
+   * later turn, so the page's HTML goes out first. Measured on the d365
+   * repro: the pooled open about 30 ms quicker here, about 300 ms on a slow
+   * stand-in. An unused worker ends after the pool's idle time. Never throws.
+   */
+  private warmParsePool(document: vscode.TextDocument): void {
+    if (!this.isDbmlDocument(document)) return;
+    const timer = setTimeout(() => {
+      try {
+        const pool = this.parsePoolOrNull();
+        if (!pool) return;
+        const key = this.tableLibraryService.libraryStateKey();
+        if (this.relationshipsBytesKnown?.key !== key) {
+          let bytes = 0;
+          for (const filePath of this.tableLibraryService.listRelationshipsFiles()) {
+            try {
+              bytes += fs.statSync(filePath).size;
+            } catch {
+              // Gone: nothing to read.
+            }
+          }
+          this.relationshipsBytesKnown = { key, large: bytes >= PREFETCH_MIN_BYTES };
+        }
+        if (this.relationshipsBytesKnown.large) pool.warm();
+      } catch {
+        // The open starts a worker when it needs one.
+      }
+    }, 0);
+    (timer as { unref?: () => void }).unref?.();
+  }
+
+  /** Whether the relationships files reach `PREFETCH_MIN_BYTES`, for the library state {@link warmParsePool} last sized them in. */
+  private relationshipsBytesKnown: { key: string; large: boolean } | undefined;
+
+  /**
    * Before work that reads the whole DBML library (every relationships file
    * and table file: the relationship survey, the canvas context told apart by
    * identity), parse what is not read yet in the parse pool when it is a lot
@@ -2885,6 +2924,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     webviewPanel.webview.html = this.getHtmlForWebview(webviewPanel.webview);
     // A canvas is opening: the background read of the library waits.
     this.libraryWarmUp?.noteForegroundWork();
+    // While the page loads, a parse worker starts, when the open may well use one.
+    this.warmParsePool(document);
 
     // Track this panel — default to logical stage (v3 unified files have no stage in path)
     const panelKey = document.uri.toString();
