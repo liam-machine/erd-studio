@@ -1138,7 +1138,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
       pool = null;
     }
     if (!pool || !pool.available() || typeof service.acceptReading !== 'function' || typeof service.hasCurrentReading !== 'function'
-      || typeof service.tableParseJob !== 'function' || !service.dirExists?.()) return;
+      || typeof service.tableParseJob !== 'function' || typeof service.relationshipsParseJob !== 'function' || !service.dirExists?.()) return;
     const jobs: DbmlParseJob[] = [];
     let bytes = 0;
     const size = (filePath: string): number => { try { return fs.statSync(filePath).size; } catch { return 0; } };
@@ -1146,7 +1146,8 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
       const listed = (): void => {
         for (const filePath of service.listRelationshipsFiles?.() ?? []) {
           if (service.hasCurrentReading!(filePath)) continue;
-          jobs.push({ kind: 'relationships', filePath });
+          // Stamped by the library, as a table's job is: `acceptReading` refuses a job it did not plan.
+          jobs.push(service.relationshipsParseJob!(filePath));
           bytes += size(filePath);
         }
         for (const entry of service.unreadTableFiles?.() ?? []) {

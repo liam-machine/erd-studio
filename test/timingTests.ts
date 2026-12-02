@@ -20,6 +20,7 @@
  */
 export const TIMING_TEST_FILES: readonly string[] = [
   'packages/core/test/unit/dbmlFormat.test.ts',
+  'packages/core/test/unit/dbmlLineAt.test.ts',
   'packages/core/test/unit/dbmlReadRelationships.test.ts',
   'packages/core/test/unit/erdLayoutDbml.test.ts',
   'packages/core/test/unit/loadDisplayDomain.test.ts',
