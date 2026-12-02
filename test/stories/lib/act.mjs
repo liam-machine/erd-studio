@@ -300,21 +300,36 @@ export class Webview {
     const until = Date.now() + timeout;
     for (;;) {
       const candidates = (await Webview.list(wb.port)).filter((t) => t.url.includes(match));
-      let best;
-      for (const t of candidates) {
-        const id = new URL(t.url).searchParams.get('id');
-        const area = await wb.ev(`(() => { const f=[...document.querySelectorAll('iframe')].find(f => (f.src||'').includes(${JSON.stringify(id)}));
-          const g=document.querySelector('.editor-group-container.active .editor-container') ?? document.querySelector('.editor-group-container.active');
-          if(!f||!g) return 0; const cs=getComputedStyle(f.parentElement ?? f); if(cs.visibility==='hidden'||cs.display==='none') return 0;
-          const a=f.getBoundingClientRect(), b=g.getBoundingClientRect();
-          const w=Math.min(a.right,b.right)-Math.max(a.left,b.left), h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
-          return w>0&&h>0 ? w*h : 0; })()`).catch(() => 0);
-        if (area > 0 && (!best || area > best.area)) best = { t, area };
-      }
-      if (best) return new Webview(wb, best.t);
+      const best = await Webview.showingOver(wb, candidates, `document.querySelector('.editor-group-container.active .editor-container') ?? document.querySelector('.editor-group-container.active')`);
+      if (best) return new Webview(wb, best);
       if (Date.now() > until) throw new Error(`no webview matching ${match} is showing in the active editor (${candidates.length} candidate${candidates.length === 1 ? '' : 's'})`);
       await sleep(300);
     }
+  }
+
+  /** The target among `candidates` that is visible and covers most of the workbench element `areaExpr`, or undefined. */
+  static async showingOver(wb, candidates, areaExpr) {
+    let best;
+    for (const t of candidates) {
+      const id = new URL(t.url).searchParams.get('id');
+      const area = await wb.ev(`(() => { const f=[...document.querySelectorAll('iframe')].find(f => (f.src||'').includes(${JSON.stringify(id)}));
+        const g=${areaExpr};
+        if(!f||!g) return 0; const cs=getComputedStyle(f.parentElement ?? f); if(cs.visibility==='hidden'||cs.display==='none') return 0;
+        const a=f.getBoundingClientRect(), b=g.getBoundingClientRect();
+        const w=Math.min(a.right,b.right)-Math.max(a.left,b.left), h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+        return w>0&&h>0 ? w*h : 0; })()`).catch(() => 0);
+      if (area > 0 && (!best || area > best.area)) best = { t, area };
+    }
+    return best?.t;
+  }
+
+  /**
+   * The glass sidebar (a webview view) showing in the side bar `sidebarExpr`
+   * now, or undefined: the side bar is hidden, or shows something else. Never waits.
+   */
+  static async findInSidebar(wb, sidebarExpr, { match = 'extensionId=liamwynne.erd-studio' } = {}) {
+    const t = await Webview.showingOver(wb, (await Webview.list(wb.port)).filter((c) => c.url.includes(match)), sidebarExpr);
+    return t && new Webview(wb, t);
   }
 
   /** Every webview target on the port. */

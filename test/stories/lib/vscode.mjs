@@ -5,7 +5,7 @@
 // Selectors are VS Code's own DOM, which can change between VS Code releases:
 // keep them here, in one place, so a VS Code update is fixed once.
 
-import { PRIMARY, sleep } from './act.mjs';
+import { PRIMARY, Webview, sleep } from './act.mjs';
 
 const q = JSON.stringify;
 
@@ -92,9 +92,19 @@ export class VSCodeUI {
     await this.wb.waitFor(`${sel.sidebar} && (${sel.sidebar}.innerText || '').toUpperCase().includes(${q(label.toUpperCase())})`, { what: `the ${label} sidebar` });
   }
 
-  /** The sidebar's visible text. */
-  sidebarText() {
-    return this.wb.ev(`${sel.sidebar}?.innerText ?? ''`);
+  /**
+   * The sidebar's visible text: VS Code's own, then the glass sidebar's (ERD
+   * Studio's default), a webview whose text VS Code's page does not hold.
+   */
+  async sidebarText() {
+    const own = await this.wb.ev(`${sel.sidebar}?.innerText ?? ''`);
+    const glass = await Webview.findInSidebar(this.wb, sel.sidebar);
+    if (!glass) return own;
+    try {
+      return `${own}\n${(await glass.ev(`doc.querySelector('.gs-app')?.innerText`)) ?? ''}`;
+    } finally {
+      glass.close();
+    }
   }
 
   /** The open quick pick / input box: `{ title, placeholder, value, items: [label], message }`, or null. */
