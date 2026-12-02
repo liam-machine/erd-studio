@@ -10,6 +10,8 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ## Unreleased
 
+## 2.0.14 — 2026-12-02
+
 ### Added
 
 - **Check a table's sample rows from the diagram.** A table whose DBML file holds sample rows (a `records` block) now has a small grid icon in its header on the Logical tab. Point at it, or move to it with Tab, and a card shows the first 5 rows of up to 12 columns, laid out as the Detail panel's **Sample data** section lays them out, without selecting the table. The card says when there are more rows or columns, and selecting the table still shows up to 10 rows in the Detail panel. Pressing anywhere, scrolling or zooming the canvas, or Escape closes it. The icon's label gives only the number of rows, and the card shows the values only while it is open. (#384)
