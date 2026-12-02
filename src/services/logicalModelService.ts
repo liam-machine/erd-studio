@@ -629,6 +629,13 @@ export class TableLibraryService {
     relFiles: readonly string[];
     dirs: readonly string[];
     result: DbmlAttachResult;
+    /**
+     * The index snapshot (`snapshotEpoch`) and table-cache generation the
+     * quick key was last found to hold in: within that snapshot, while no
+     * table is read anew, the memo stands without the stats again
+     * ({@link attachMemoHolds}).
+     */
+    checkedIn?: { readonly epoch: number; readonly generation: number };
   } | undefined;
   /**
    * Bumped whenever a table's cache entry changes (a file read anew, dropped,
@@ -1539,7 +1546,7 @@ export class TableLibraryService {
    */
   private scopedAttachment(keys: ReadonlySet<string>): DbmlAttachResult | undefined {
     const memo = this.attachMemo;
-    if (memo && memo.quickKey === this.attachQuickKey(memo.relFiles, memo.dirs)) return memo.result;
+    if (memo && this.attachMemoHolds(memo)) return memo.result;
     if (this.listRelationshipsFiles().length === 0) return undefined;
     const entries = this.index.get().entries;
     if (entries.some((e) => !e.shadowedBy && e.storage !== 'dbml')) return this.libraryAttachment();
@@ -1653,9 +1660,27 @@ export class TableLibraryService {
     return this.index.withSnapshot(() => this.libraryAttachmentNow());
   }
 
+  /**
+   * Whether the attach memo still holds: its quick key (a stat of every
+   * relationships file, `layers.json` and every library folder, with the
+   * table-cache generation) is unchanged. Checked once per index snapshot
+   * (`withIndexSnapshot`, as the index itself is): a read-only pass that
+   * asks for the attach once per table (the Relationships view's build, a
+   * diagram's load) stats those files once, not once per table. A table read
+   * anew in the snapshot (the generation moves) or an invalidation (the
+   * snapshot's epoch moves, or the memo is dropped) checks again at once.
+   */
+  private attachMemoHolds(memo: NonNullable<TableLibraryService['attachMemo']>): boolean {
+    const epoch = this.index.snapshotEpoch();
+    if (epoch !== undefined && memo.checkedIn?.epoch === epoch && memo.checkedIn.generation === this.tableCacheGeneration) return true;
+    if (memo.quickKey !== this.attachQuickKey(memo.relFiles, memo.dirs)) return false;
+    memo.checkedIn = epoch === undefined ? undefined : { epoch, generation: this.tableCacheGeneration };
+    return true;
+  }
+
   private libraryAttachmentNow(): DbmlAttachResult | undefined {
     const memo = this.attachMemo;
-    if (memo && memo.quickKey === this.attachQuickKey(memo.relFiles, memo.dirs)) return memo.result;
+    if (memo && this.attachMemoHolds(memo)) return memo.result;
     const relFiles = this.listRelationshipsFiles();
     if (relFiles.length === 0) {
       this.attachMemo = undefined;
