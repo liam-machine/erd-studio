@@ -15,7 +15,7 @@
 
 import { DRAFT, waitForDraft } from '../lib/draft.mjs';
 import { givenVSCode, installStep, nothingPopsUp } from '../lib/firstMinute.mjs';
-import { GUIDE_TARGET, markButton, nextMark, restOnEmptyCanvas, waitForMark } from '../lib/guide.mjs';
+import { markButton, nextMark, restOnEmptyCanvas, waitForMark } from '../lib/guide.mjs';
 import { story } from '../lib/story.mjs';
 
 const STAR_URL = 'https://github.com/liam-machine/erd-studio';
@@ -38,15 +38,15 @@ export default story({
     await s.step('The ERD Studio icon: an example, and the guide says why (1 of 3)', async () => {
       await s.ui.openSidebar('ERD Studio');
       draft = await waitForDraft(s, 'Example: Coffee shop');
-      s.assert.deepEqual(draft.buttons, ['New Diagram…', 'Import Your Data Model…', 'Keep This Example', 'More ways to start', 'Discard']);
-      const mark = await waitForMark(s, draft.page, 'An example', { progress: '1 of 3' });
+      s.assert.deepEqual(draft.buttons, ['Import Your Data Model…', 'New Diagram…', 'Keep This Example', 'More ways to start', 'Discard']);
+      const mark = await waitForMark(s, draft.page, 'An example', { progress: 'Part 1 · 1 of 3' });
       s.assert.equal(mark.text, 'Nothing here to draw from yet, so this is an example: 6 tables, 8 relationships. Nothing is saved yet.');
       s.expectNoFile('.erd-studio');
       await s.pause(2000);
     }, { say: 'I click the ERD Studio icon. An example opens as a draft, and a short guide starts on it. There is nothing here to draw from yet, so this is an example: 6 tables and 8 relationships. Nothing is saved.' });
 
     await s.step('2 of 3, More ways to start: how to bring my own data model in', async () => {
-      const mark = await nextMark(s, draft.page, 'More ways to start', { progress: '2 of 3' });
+      const mark = await nextMark(s, draft.page, 'More ways to start', { progress: 'Part 1 · 2 of 3' });
       s.assert.equal(mark.text, 'Is your data model somewhere else? Import… reads SQL scripts, Power BI and Fabric models, and DBML. Import Your Data Model… shows how to get it out of Databricks, Snowflake, SQL Server, Fabric and more, into an open format.');
       await s.pause(1500);
       // The other start it names, beside the menu it points at.
@@ -56,15 +56,15 @@ export default story({
     }, { say: 'Next, how to bring my own data model in. Import reads SQL scripts, Power BI and Fabric models, and DBML. Import Your Data Model shows how to get it out of Databricks, Snowflake, SQL Server and more, into an open format.' });
 
     await s.step('3 of 3, Keep it: I keep the example, to learn on it', async () => {
-      const mark = await nextMark(s, draft.page, 'Keep it', { progress: '3 of 3' });
-      s.assert.equal(mark.text, 'Keep This Example makes it a diagram in this folder: one DBML file per table in .erd-studio/, ready to commit. Press it to continue.');
-      s.expect(!mark.buttons.includes('Next'), `no Next on the Keep step: ${mark.buttons.join(', ')}`);
+      const mark = await nextMark(s, draft.page, 'Keep it to continue', { progress: 'Part 1 · 3 of 3' });
+      s.assert.equal(mark.text, 'Keep This Example makes it a diagram in this folder: one DBML file per table in .erd-studio/, ready to commit. Press Keep This Example to continue the guide on the diagram.');
+      s.assert.deepEqual(mark.buttons, ['Back', 'Keep This Example', 'Skip guide'], 'the card has the button that continues');
       await s.pause(1800);
     }, { say: 'Next. Keep This Example makes it a diagram in this folder, one DBML file per table. I keep it, to learn on it.' });
 
     let canvas;
     await s.step('Keep This Example: the diagram opens, and the guide names fct_order_items, one of 6 tables', async () => {
-      await draft.page.click(GUIDE_TARGET('draft-keep'));
+      await draft.page.click(markButton('Keep This Example'));
       draft.page.close();
       await s.ui.waitForActiveTab('coffee-shop.dbml', { timeout: 45000 });
       canvas = await s.webview();
@@ -74,7 +74,7 @@ export default story({
       s.expect(mark.side !== 'centre', 'the callout is anchored to the table');
       await s.expectFile('.erd-studio/main/diagrams/coffee-shop.dbml');
       await s.pause(2000);
-    }, { say: 'I press Keep This Example. The diagram opens, and the guide carries on. Fact order items is one of its 6 tables. Click a table to change its columns, types and keys.' });
+    }, { say: 'I press Keep This Example on the card itself. The diagram opens, and the guide carries on. Fact order items is one of its 6 tables. Click a table to change its columns, types and keys.' });
 
     await s.step('A relationship: fct_order_items → dim_customers (many-to-one)', async () => {
       const mark = await nextMark(s, canvas, 'A relationship', { progress: '2 of 6' });

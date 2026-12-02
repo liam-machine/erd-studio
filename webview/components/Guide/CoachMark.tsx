@@ -13,7 +13,8 @@
  * CSP allows; there is no inline style attribute.
  *
  * Keyboard: the step's primary button (else Next) takes the focus when the
- * step shows (the callout itself on a step that waits for a click elsewhere); Tab moves
+ * step shows (the callout itself when Next is a deliberate act, such as Keep,
+ * so pressing Enter through the steps never saves anything); Tab moves
  * through Back, Next and Skip guide; Esc skips (on the last step, finishes),
  * unless the key was meant for a field, a menu or another dialog.
  */
@@ -57,8 +58,12 @@ export interface CoachMarkProps {
   /** Draw the ring around the anchor (off for the sidebar step, whose anchor is the editor's edge). */
   ring?: boolean;
   onBack?: () => void;
-  /** Absent: the step waits for a click on its anchor (no Next). */
-  next?: { label: string; onClick(): void; quiet?: boolean };
+  /**
+   * Next, Done, or (`deliberate`) an act that does something of its own, such
+   * as Keep: it never takes the focus by itself, and ignores the second click
+   * of a double-click on the Next that was there.
+   */
+  next?: { label: string; onClick(): void; quiet?: boolean; deliberate?: boolean };
   buttons?: readonly CoachMarkButton[];
   skipLabel: string;
   onSkip(): void;
@@ -143,7 +148,7 @@ export function CoachMark({
     };
   }, [stepKey, prefer, showRing]);
 
-  // The focus follows the step: its first button, or the callout itself while it waits for a click elsewhere.
+  // The focus follows the step: its first button, or the callout itself when Next is a deliberate act.
   useEffect(() => {
     const mark = markRef.current;
     if (!mark) return;
@@ -165,7 +170,7 @@ export function CoachMark({
 
   // The focus goes to the step's primary button (Star on GitHub), else Next / Done, else its first button.
   const primaryButton = buttons.findIndex((b) => b.primary);
-  const focusFirst = primaryButton >= 0 ? `button${primaryButton}` : next !== undefined ? 'next' : buttons.length > 0 ? 'button0' : undefined;
+  const focusFirst = primaryButton >= 0 ? `button${primaryButton}` : next !== undefined && !next.deliberate ? 'next' : buttons.length > 0 ? 'button0' : undefined;
 
   return (
     <>
@@ -208,7 +213,7 @@ export function CoachMark({
               type="button"
               className={`guide-mark__button${next.quiet ? '' : ' guide-mark__button--primary'}`}
               data-guide-focus={focusFirst === 'next' ? 'true' : undefined}
-              onClick={next.onClick}
+              onClick={(event) => { if (!next.deliberate || event.detail <= 1) next.onClick(); }}
             >
               {next.label}
             </button>

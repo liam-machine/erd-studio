@@ -49,7 +49,7 @@ export default story({
     await s.step('Show Me: a draft of my gold models, and the guide starts on it (1 of 3)', async () => {
       await s.ui.notificationButton(FOUND, 'Show Me');
       draft = await waitForDraft(s, 'Draft: gold');
-      const mark = await waitForMark(s, draft.page, 'Your draft', { progress: '1 of 3' });
+      const mark = await waitForMark(s, draft.page, 'Your draft', { progress: 'Part 1 · 1 of 3' });
       s.assert.equal(mark.text, 'This is a draft of your model, drawn from your dbt models in gold: 2 tables, no relationships. Nothing is saved yet.');
       s.expectNoFile('.erd-studio');
       await s.pause(1800);
@@ -62,21 +62,21 @@ export default story({
       await chooseScope(s, draft.page, 'silver');
       await draft.page.waitFor(`(${DRAFT.headline} ?? '').startsWith('Draft from your dbt models in silver') && !${DRAFT.busy} && doc.querySelectorAll('.react-flow__node').length === ${SILVER.length}`, { timeout: 45000, what: 'the silver draft' });
       await s.ui.waitForActiveTab('Draft: silver');
-      const mark = await waitForMark(s, draft.page, 'Your draft', { progress: '1 of 3' });
+      const mark = await waitForMark(s, draft.page, 'Your draft', { progress: 'Part 1 · 1 of 3' });
       s.assert.equal(mark.text, 'This is a draft of your model, drawn from your dbt models in silver: 5 tables, 5 relationships. Nothing is saved yet.');
       s.expectNoFile('.erd-studio');
       await s.pause(2000);
     }, { say: 'My silver folder holds more, so I switch the draft to it. The guide follows: 5 tables and 5 relationships, from my dbt models.' });
 
     await s.step('2 of 3, More ways to start: Import… for a model kept somewhere else', async () => {
-      const mark = await nextMark(s, draft.page, 'More ways to start', { progress: '2 of 3' });
+      const mark = await nextMark(s, draft.page, 'More ways to start', { progress: 'Part 1 · 2 of 3' });
       s.assert.equal(mark.text, 'Is your data model somewhere else? Import… reads SQL scripts, Power BI and Fabric models, and DBML.');
       await s.pause(1800);
     }, { say: 'Next. If part of my model lives somewhere else, Import reads SQL scripts, Power BI and Fabric models, and DBML.' });
 
     await s.step('3 of 3, Keep it: the guide waits for me to press Keep as Diagram', async () => {
-      const mark = await nextMark(s, draft.page, 'Keep it', { progress: '3 of 3' });
-      s.assert.equal(mark.text, 'Keep as Diagram makes it your first logical model: one DBML file per table in .erd-studio/, ready to commit. Press it to continue.');
+      const mark = await nextMark(s, draft.page, 'Keep it to continue', { progress: 'Part 1 · 3 of 3' });
+      s.assert.equal(mark.text, 'Keep as Diagram makes it your first logical model: one DBML file per table in .erd-studio/, ready to commit. Press Keep as Diagram to continue the guide on the diagram.');
       s.expect(!mark.buttons.includes('Next'), `no Next on the Keep step: ${mark.buttons.join(', ')}`);
       await s.pause(1800);
     }, { say: 'Next. Keep as Diagram makes it my first logical model: one DBML file per table, ready to commit. The guide waits for me to press it.' });
