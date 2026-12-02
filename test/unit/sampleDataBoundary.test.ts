@@ -72,6 +72,10 @@ const SAMPLE_DATA_FILES: readonly string[] = [
   'packages/core/src/domain.ts',
   // The host: the one table read that asks for rows, and Convert's guard that drops them before a YAML text.
   'src/services/logicalModelService.ts',
+  // The same table read, shared with the DBML parse worker (dist/dbmlParseWorker.js): it asks for the rows
+  // exactly as the host's read does and hands the reading back whole; it logs nothing and a worker's error
+  // never crosses the thread boundary as text (the job is read in the host thread instead).
+  'src/services/dbmlParseJob.ts',
   'src/services/dbmlConversion.ts',
   // The draft's strip: a reused Table Library table reaches a draft without its rows; an import's new tables get theirs.
   'src/services/draftDisplay.ts',
@@ -86,6 +90,11 @@ const SAMPLE_DATA_FILES: readonly string[] = [
   // The renderer: the Detail panel's read-only Sample data section, and the panel that places it.
   'packages/renderer/src/components/DetailPanel/SampleDataSection.tsx',
   'packages/renderer/src/components/DetailPanel/DetailPanel.tsx',
+  // The canvas card's sample-rows icon (#384): the transformer counts the rows (only the count reaches
+  // node data), and the icon's hover card reads them from the store while it is open, drawn with the
+  // section's own table.
+  'packages/renderer/src/lib/graphTransformer.ts',
+  'packages/renderer/src/components/Graph/SampleRowsPeek.tsx',
 ];
 
 /**

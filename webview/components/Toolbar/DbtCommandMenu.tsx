@@ -17,14 +17,11 @@ import type { TableFlowNode, AnnotationFlowNode } from '@erd-studio/renderer/edi
 import { useSend } from '../../hooks/useMessageBus';
 import { DBT_COMMAND_VERBS, type DbtCommandVerb } from '../../../src/types/dbtCommand';
 import { IconChevronDown, IconTerminal } from './toolbarIcons';
+import { selectedTableNames } from '../../lib/canvasSelection';
 import './DbtCommandMenu.css';
 
-/** The canvas names of the tables selected on the canvas, in canvas order. */
-export function selectedTableNames(nodes: ReadonlyArray<TableFlowNode | AnnotationFlowNode>): string[] {
-  return nodes
-    .filter((n): n is TableFlowNode => n.type === 'model' && n.selected === true)
-    .map((n) => n.data.modelName);
-}
+// Shared with the Delete key and the right-click menu (#389); tests import it from here.
+export { selectedTableNames };
 
 /** The menu's heading: which tables a pick copies the command for. */
 export function dbtCommandScopeLabel(selected: number, total: number): string {

@@ -535,6 +535,16 @@
   line-height: 14px;
 }
 
+/* The sample-rows icon, as ModelNode draws it at rest. */
+.legend__sample-rows-sample {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-tertiary);
+}
+
 /* A role name on a line and a composite key's chip, as FkEdge draws them. */
 .legend__role-sample,
 .legend__composite-sample {

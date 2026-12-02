@@ -25,8 +25,9 @@ import {
   altStageShortcut,
   resolveSingleDeleteTarget,
 } from '../lib/keyboardShortcuts';
+import { removableSelectedTables } from '../lib/canvasSelection';
 import { applyClickAway, foldComposites, relationshipEdgeId } from '@erd-studio/renderer/editor';
-import type { TableFlowNode, AnnotationFlowNode } from '@erd-studio/renderer/editor';
+import type { AnnotationFlowNode } from '@erd-studio/renderer/editor';
 import type { WebviewMessage, RelationshipKey } from '../../src/types/messages';
 import type { AnnotationColor } from '../../src/types/semantic';
 
@@ -232,9 +233,10 @@ export function useCanvasShortcuts(): void {
         // Priority -1: Multi-select delete (2+ items selected) — immediate, no confirmation.
         // Read React Flow's selection from the nodes array (source of truth for multi-select).
         const allSelectedNodes = s.nodes.filter((n) => n.selected);
-        const selectedModelNames = allSelectedNodes
-          .filter((n): n is TableFlowNode => n.type === 'model')
-          .map((n) => n.data.modelName);
+        // Shared with the right-click menu (#389): tables on this diagram only,
+        // never a comparison ghost (its name would make the host offer to
+        // delete a table file that was never on the diagram).
+        const selectedModelNames = removableSelectedTables(s.nodes, domain.models.map((m) => m.name));
         // graphTransformer namespaces annotation node IDs as `annotation-${id}` —
         // unwrap to the raw domain ID for the wire protocol.
         const selectedAnnotationIds = allSelectedNodes

@@ -98,6 +98,8 @@ export async function main(argv: readonly string[], io: CliIo = processIo()): Pr
           trustVenv: opts.trustVenv,
           cwd: io.cwd,
           env: io.env,
+          // A sign of life during a long check, on stderr and only in the human-readable mode (stdout is unchanged).
+          ...(!opts.json && !opts.quiet ? { onProgress: (message: string) => { io.stderr.write(`erd-studio: ${message}\n`); } } : {}),
         });
         // A dbt flag says the user is after a dbt project: a missing one may say so.
         out(result, () => formatDoctor(result, paint, { mentionDbt: opts.noDbt || opts.dbt !== undefined || opts.trustVenv }));

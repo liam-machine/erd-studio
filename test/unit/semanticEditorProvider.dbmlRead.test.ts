@@ -195,14 +195,14 @@ describe('a DBML diagram on the canvas', () => {
     expect(provider.parseSubjectAreaFile(doc).parsed.viewConfig.positions.fct_order).toEqual({ x: 400, y: 200 });
   });
 
-  it('the relationship survey reads a DBML diagram as v5 through the codec: the library is surveyed, nothing JSON.parsed or failed', () => {
+  it('the relationship survey reads a DBML diagram as v5 through the codec: the library is surveyed, nothing JSON.parsed or failed', async () => {
     const provider = buildProvider(root) as any;
     const doc = openDoc('gold/diagrams/sales.dbml');
     const parse = vi.spyOn(JSON, 'parse');
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const survey = vi.spyOn(telemetry, 'relationshipState');
-    const listTables = vi.spyOn(provider.tableLibraryService, 'listTables');
-    provider.recordRelationshipState(doc);
+    const listTables = vi.spyOn(provider.tableLibraryService, 'listTablesWithFilesSliced');
+    await provider.recordRelationshipState(doc);
     expect(error).not.toHaveBeenCalled();
     expect(listTables).toHaveBeenCalledTimes(1);
     expect(survey).toHaveBeenCalledTimes(1);

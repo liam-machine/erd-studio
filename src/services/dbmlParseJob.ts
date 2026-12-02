@@ -1,0 +1,104 @@
+/**
+ * Reading one library file of a DBML project: a table file
+ * (`parseTableDbml`) or a relationships file (`readRelationshipsDbml`),
+ * exactly as `TableLibraryService` reads it, with the file's signature
+ * (`mtime:size`) taken before the text is read. The one implementation the
+ * service's own reads and the parse worker (`src/workers/dbmlParseWorker.ts`)
+ * share, so a reading made in a worker is the reading the service would make.
+ *
+ * No `vscode`, no state: the worker bundles it, and so may the CLI.
+ *
+ * Sample rows (D37): a table's reading carries its sample rows as a sidecar
+ * (`sampleData: true`, as the service has always asked). Nothing here logs,
+ * and an error's text is the parser's or the file system's message, as the
+ * service has always kept it on the reading (`{ ok: false, error }`); a
+ * value never reaches a log line from here.
+ */
+
+import * as fs from 'fs';
+import { parseTableDbml, readRelationshipsDbml } from '@erd-studio/core/dbml';
+import type { DbmlRelationshipsReading, DbmlTableReading } from '@erd-studio/core';
+
+/** A file's signature as the library's caches key it: `mtime:size`, or null when it is gone. */
+export function librarySignature(filePath: string): string | null {
+  try {
+    const stat = fs.statSync(filePath);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
+/** A table file's text, read as the service reads it: its schema folder is the schema of an unqualified Table (§1.2). */
+export function readTableDbmlText(text: string, stem: string, schemaFolder: string | undefined): DbmlTableReading {
+  return parseTableDbml(text, stem, {
+    ...(schemaFolder !== undefined ? { schemaFolder } : {}),
+    // The sidecar every service read carries (D37); see the service's readDbmlTableFile.
+    sampleData: true,
+  });
+}
+
+/** A table file's reading when the file cannot be read or parsed at all. */
+export function unreadableTable(err: unknown): DbmlTableReading {
+  return { ok: false, error: { kind: 'read', message: err instanceof Error ? err.message : String(err) } };
+}
+
+/** A relationships file's text, read as the service reads it; never throws. */
+export function readRelationshipsText(text: string): DbmlRelationshipsReading {
+  try {
+    return readRelationshipsDbml(text);
+  } catch (err) {
+    return unreadableRelationships(err);
+  }
+}
+
+/** A relationships file's reading when the file cannot be read at all. */
+export function unreadableRelationships(err: unknown): DbmlRelationshipsReading {
+  return { readable: false, refs: [], problems: [{ severity: 'error', message: err instanceof Error ? err.message : String(err) }] };
+}
+
+/**
+ * One file to read. `stem` and `schemaFolder` are the table's, worked out
+ * from its path by the host. `generation`: the library's invalidation clock
+ * when the job was planned (`TableLibraryService.tableParseJob` /
+ * `relationshipsParseJob`), handed back on the result so the library can
+ * refuse a reading of a file it was told changed after that
+ * (`acceptReading`); the worker only carries it.
+ */
+export type DbmlParseJob =
+  | { readonly kind: 'table'; readonly filePath: string; readonly stem: string; readonly schemaFolder?: string; readonly generation?: number }
+  | { readonly kind: 'relationships'; readonly filePath: string; readonly generation?: number };
+
+/**
+ * What a job read: the signature taken before the read (null: the file is
+ * gone, and nothing was read), and the reading. A relationships reading
+ * travels between threads as JSON text (`readingJson`), which the host
+ * parses in a fraction of the time a structured clone of tens of thousands
+ * of Refs takes to arrive; a table reading as itself.
+ */
+export type DbmlParseResult =
+  | { readonly kind: 'table'; readonly filePath: string; readonly signature: string | null; readonly generation?: number; readonly reading?: DbmlTableReading }
+  | { readonly kind: 'relationships'; readonly filePath: string; readonly signature: string | null; readonly generation?: number; readonly readingJson?: string };
+
+/** Run one job (in a worker, or in-process when there is none). Never throws. */
+export function runDbmlParseJob(job: DbmlParseJob): DbmlParseResult {
+  const signature = librarySignature(job.filePath);
+  const generation = job.generation !== undefined ? { generation: job.generation } : {};
+  if (signature === null) return { kind: job.kind, filePath: job.filePath, signature: null, ...generation };
+  if (job.kind === 'table') {
+    let reading: DbmlTableReading;
+    try {
+      reading = readTableDbmlText(fs.readFileSync(job.filePath, 'utf-8'), job.stem, job.schemaFolder);
+    } catch (err) {
+      reading = unreadableTable(err);
+    }
+    return { kind: 'table', filePath: job.filePath, signature, ...generation, reading };
+  }
+  let reading: DbmlRelationshipsReading;
+  try {
+    reading = readRelationshipsText(fs.readFileSync(job.filePath, 'utf-8'));
+  } catch (err) {
+    reading = unreadableRelationships(err);
+  }
+  return { kind: 'relationships', filePath: job.filePath, signature, ...generation, readingJson: JSON.stringify(reading) };
+}

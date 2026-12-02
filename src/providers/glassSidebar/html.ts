@@ -1512,6 +1512,12 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
   var pendingMenu = null;  // { section, id, anchor }
   var openMenuState = null;
   var pendingExpand = {};  // section/id -> true while the host lists children
+  // Tooltips the host builds only when asked (a row's lazyTooltip): section/id -> its text, and the ones asked for.
+  // A section sent with new rows drops its own (the text may have changed with them).
+  var lazyTips = {};
+  // A Select All waiting for the host to list the rows past a page (showAll → shownAll): { section, focusedId, tries }.
+  var selectAllPending = null;
+  var tipsAsked = {};
   var expandAsked = {};    // section/id -> true: asked for by the page itself (an open row restored unlisted); once per row
   var lastShownSig = null; // the open sections last told to the host (sectionsShown)
   var renderCtx = null;    // per render: which rows the previous DOM showed (new ones enter)
@@ -1801,7 +1807,7 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     var cv = n.contextValue || '';
     var cls = '';
     if ((n.icon && n.icon.kind === 'swatch') || /^(layer|tableLibraryLayer|relationshipsLayer)/.test(cv) || (n.icon && n.icon.kind === 'theme' && n.icon.id === 'layers')) cls += ' gs-row--group';
-    if (/^(newDomain|newLayer)$/.test(cv) || (n.icon && n.icon.kind === 'theme' && (n.icon.id === 'add' || n.icon.id === 'new-folder') && !n.collapsible)) cls += ' gs-row--action';
+    if (/^(newDomain|newLayer|glassShowMore)$/.test(cv) || (n.icon && n.icon.kind === 'theme' && (n.icon.id === 'add' || n.icon.id === 'new-folder') && !n.collapsible)) cls += ' gs-row--action';
     if (cv === 'filterNoMatch') cls += ' gs-row--quiet';
     return cls;
   }
@@ -1857,6 +1863,7 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     var aria = n.label + (n.description ? ', ' + n.description : '');
     row.setAttribute('aria-label', aria);
     if (n.tooltip) row.title = n.tooltip;
+    else if (n.lazyTooltip && lazyTips[section.key + '\u0000' + n.id]) row.title = lazyTips[section.key + '\u0000' + n.id];
 
     addGuides(row, r.depth);
     var tw = el('span', 'gs-row__twistie');
@@ -2646,6 +2653,8 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
   }
 
   function setSelection(key, ids, anchor) {
+    // A selection made meanwhile replaces a Select All still waiting for its rows.
+    selectAllPending = null;
     ui.sel = { section: key, ids: ids, anchor: anchor };
     paintSelection();
     persist();
@@ -2685,9 +2694,25 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     setSelection(key, ids, anchor);
   }
 
-  /** Cmd/Ctrl+A: every row the section shows. */
+  /**
+   * Cmd/Ctrl+A: every row the section shows, all of them: where a list shows
+   * a page of its rows (a Show more row), the host lists the rest first (the
+   * header's bar meanwhile, answered by shownAll), then every row is selected.
+   * A Show more row is never selected itself.
+   */
   function selectAll(key, focusedId) {
-    var order = visibleIds(key);
+    var map = index[key] || {};
+    var all = visibleIds(key);
+    var more = all.filter(function (id) { return map[id] && map[id].node.contextValue === 'glassShowMore'; });
+    if (more.length && !(selectAllPending && selectAllPending.section === key && selectAllPending.tries >= 3)) {
+      var tries = selectAllPending && selectAllPending.section === key ? selectAllPending.tries + 1 : 1;
+      selectAllPending = { section: key, focusedId: focusedId, tries: tries };
+      announce('Listing every row to select…');
+      post({ type: 'showAll', section: key, ids: more });
+      return;
+    }
+    selectAllPending = null;
+    var order = all.filter(function (id) { return more.indexOf(id) === -1; });
     if (!order.length) return;
     var anchor = ui.sel && ui.sel.section === key && order.indexOf(ui.sel.anchor) !== -1 ? ui.sel.anchor : (focusedId || order[0]);
     setSelection(key, order, anchor);
@@ -2882,9 +2907,26 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     requestItemMenu(row.dataset.section, row.dataset.id, anchor);
   });
 
+  /** A row whose tooltip the host builds only when asked: ask, once, as the pointer or the focus reaches it. */
+  function askTooltip(row) {
+    var key = row.dataset.section, id = row.dataset.id;
+    var info = index[key] && index[key][id];
+    if (!info || !info.node.lazyTooltip) return;
+    var k = key + '\u0000' + id;
+    if (lazyTips[k] !== undefined || tipsAsked[k]) return;
+    tipsAsked[k] = true;
+    post({ type: 'tooltip', section: key, id: id });
+  }
+
+  sectionsEl.addEventListener('mouseover', function (ev) {
+    var row = ev.target.closest && ev.target.closest('.gs-row[data-id]');
+    if (row) askTooltip(row);
+  });
+
   sectionsEl.addEventListener('focusin', function (ev) {
     var row = ev.target.closest && ev.target.closest('.gs-row[data-id]');
     if (!row) return;
+    askTooltip(row);
     lastFocus = { section: row.dataset.section, id: row.dataset.id };
     var tree = row.closest('.gs-tree');
     var rows = tree.querySelectorAll('.gs-row[data-id]');
@@ -3846,7 +3888,36 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'state') {
-      var sections = Array.isArray(msg.sections) ? msg.sections : [];
+      // Each row's icon and inline buttons come as an index into the message's tables: put them back.
+      var icons = Array.isArray(msg.icons) ? msg.icons : [];
+      var inlines = Array.isArray(msg.inlines) ? msg.inlines : [];
+      (function unpack(nodes) {
+        (Array.isArray(nodes) ? nodes : []).forEach(function (n) {
+          if (!n) return;
+          if (typeof n.icon === 'number') n.icon = icons[n.icon];
+          if (typeof n.inline === 'number') n.inline = inlines[n.inline];
+          if (n.children) unpack(n.children);
+        });
+      })((Array.isArray(msg.sections) ? msg.sections : []).reduce(function (all, s) { return s && Array.isArray(s.nodes) ? all.concat(s.nodes) : all; }, []));
+      // A section the host sends as { key, same: true } is the one this page already has;
+      // one with sameNodes keeps the rows this page already has for it.
+      (Array.isArray(msg.sections) ? msg.sections : []).forEach(function (s) {
+        if (!s || s.same === true || s.sameNodes === true) return;
+        Object.keys(lazyTips).concat(Object.keys(tipsAsked)).forEach(function (k) {
+          if (k.slice(0, k.indexOf('\u0000')) === s.key) { delete lazyTips[k]; delete tipsAsked[k]; }
+        });
+      });
+      var sections = (Array.isArray(msg.sections) ? msg.sections : []).map(function (s) {
+        if (s && s.same === true) return sectionByKey(s.key);
+        if (s && s.sameNodes === true) {
+          var had = sectionByKey(s.key);
+          var merged = {};
+          Object.keys(s).forEach(function (k) { if (k !== 'sameNodes') merged[k] = s[k]; });
+          merged.nodes = had ? had.nodes : [];
+          return merged;
+        }
+        return s;
+      }).filter(function (s) { return !!s; });
       pendingExpand = {};
       // The answer to the field's newest search, once it is in.
       var answered = typeof msg.searchSeq === 'number' && msg.searchSeq > search.ack;
@@ -3897,6 +3968,18 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
           if (!now || now === document.body || now === searchInput || (nowRow && ret.id && plainId(nowRow.dataset.id) === plainId(ret.id))) returnFromSearch(ret);
         }
       }
+    } else if (msg.type === 'shownAll') {
+      // Every row a Select All named is listed now (the state before this said so): select them.
+      if (!selectAllPending || selectAllPending.section !== msg.section) return;
+      selectAll(selectAllPending.section, selectAllPending.focusedId);
+    } else if (msg.type === 'tooltip') {
+      if (typeof msg.section !== 'string' || typeof msg.id !== 'string' || typeof msg.tooltip !== 'string') return;
+      var tipKey = msg.section + '\u0000' + msg.id;
+      // Asked for since this section's rows last changed: a late answer for rows sent since is dropped.
+      if (!tipsAsked[tipKey]) return;
+      lazyTips[tipKey] = msg.tooltip;
+      var tipRow = rowEl(msg.section, msg.id);
+      if (tipRow && msg.tooltip) tipRow.title = msg.tooltip;
     } else if (msg.type === 'itemMenu') {
       if (!pendingMenu || pendingMenu.section !== msg.section || pendingMenu.id !== msg.id) return;
       var p = pendingMenu;
@@ -3953,6 +4036,7 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     if (rendered) render();
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
-  post({ type: 'ready' });
+  // The cards this page folds or unfolds (its saved state): the host lists first what it will draw open.
+  post(Object.keys(ui.collapsedSections).length ? { type: 'ready', folded: ui.collapsedSections } : { type: 'ready' });
 })();
 `;

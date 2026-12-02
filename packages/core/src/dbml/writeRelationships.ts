@@ -31,7 +31,6 @@ import { DbmlEditRefused } from './errors.js';
 import type { DbmlParserModule } from './parserModule.js';
 import {
   PINNED_PARSER,
-  compileOne,
   elementType,
   isUseDeclaration,
   lineStartOf,
@@ -507,7 +506,8 @@ export interface DbmlWrittenRefEnd {
 export function refEndsDbml(text: string, parser: DbmlParserModule = PINNED_PARSER): Array<{ start: number; line: number; ends: DbmlWrittenRefEnd[] }> {
   let ast: AstNode | undefined;
   try {
-    ast = compileOne(text, parser).ast;
+    // The tree alone (as the reader reads it): no binding, nothing cached.
+    ast = parseSyntax(text, parser).ast;
   } catch {
     return [];
   }
@@ -674,7 +674,9 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
       const where = problem?.line !== undefined && !/^line \d/i.test(message) ? `line ${problem.line}: ` : '';
       refuse(file, `Fix the DBML in ${file} first (${where}${message}). ERD Studio never rewrites a file it cannot read.`, problem?.line);
     }
-    ast = compileOne(text, parser).ast;
+    // The tree alone, as `readRelationshipsDbml` just read it (a lex and parse: binding a large file's
+    // `use` lines is most of a compile, and a compile would be kept in the compile cache).
+    ast = parseSyntax(text, parser).ast;
     const refNodes = new Map<number, AstNode>();
     for (const node of topLevel(ast)) if (lower(elementType(node) ?? '') === 'ref') refNodes.set(node.start, node);
     for (const stored of reading.refs) {
@@ -1178,7 +1180,7 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
     if (renamed.size === 0 && columnRenames.size === 0 && requalified.size === 0) return refLine;
     let compiled;
     try {
-      compiled = compileOne(refLine, parser);
+      compiled = parseSyntax(refLine, parser);
     } catch {
       return refLine;
     }

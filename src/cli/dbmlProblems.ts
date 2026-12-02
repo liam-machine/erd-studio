@@ -229,7 +229,16 @@ export interface DbmlProblemsSink {
    * second parse.
    */
   tableReadings?: Map<string, DbmlTableReading>;
+  /**
+   * Told what doctor is doing when the parser check will take a while
+   * (`erd-studio: checking 31,308 relationships…` on stderr), so a long wait
+   * shows a sign of life. Never part of the result.
+   */
+  progress?: (message: string) => void;
 }
+
+/** From this many Refs the parser check takes several seconds, and doctor says what it is doing. */
+export const DBML_PROGRESS_REFS = 5000;
 
 /**
  * Every DBML problem of the project, in file order (project-wide checks
@@ -308,7 +317,11 @@ export function collectDbmlProblems(ctx: CliContext, storage: ProjectStorage, si
     // resolves each Ref against every file of one multi-file layout, which
     // took most of doctor's time on a large library (9 s at 1,100 tables);
     // this is the same answer in linear time (Convert's self-check uses it too).
-    diagnostics = compileDbmlFilesSeparately(sources, entries);
+    diagnostics = compileDbmlFilesSeparately(sources, entries, undefined, undefined, {
+      onChecking: ({ refs }) => {
+        if (refs >= DBML_PROGRESS_REFS) sink.progress?.(`checking ${String(refs).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} relationships…`);
+      },
+    });
   } catch {
     diagnostics = {};
   }

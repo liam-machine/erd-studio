@@ -19,6 +19,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { asThePageSeesIt } from './helpers/glassPageState';
 
 import {
   activate,
@@ -122,6 +123,7 @@ function glassView(register: ReturnType<typeof vi.spyOn>) {
   let receive: (m: unknown) => void = () => {};
   let visibility: () => void = () => {};
   const posted: GlassPosted[] = [];
+  const record = asThePageSeesIt<GlassPosted>((m) => posted.push(m));
   const view = {
     visible: true,
     show: () => {},
@@ -130,7 +132,7 @@ function glassView(register: ReturnType<typeof vi.spyOn>) {
     webview: {
       options: {}, html: '', cspSource: 'https://webview.test',
       asWebviewUri: (u: { path: string }) => ({ toString: () => `https://webview.test${u.path}` }),
-      postMessage: async (m: GlassPosted) => { posted.push(JSON.parse(JSON.stringify(m)) as GlassPosted); return true; },
+      postMessage: async (m: GlassPosted) => { record(JSON.parse(JSON.stringify(m)) as GlassPosted); return true; },
       onDidReceiveMessage: (fn: (m: unknown) => void) => { receive = fn; return { dispose() {} }; },
     },
   };
@@ -2314,7 +2316,9 @@ describe('selectors.yml at activation: checked, never written', () => {
       return regenerate.apply(this, args);
     });
     await vscode.commands.executeCommand('erdStudio.syncDomainTags');
-    expect(order).toEqual(['load', 'write']);
+    // Loaded before the write. (After it, the command reads dbt's files again to compare model names: cached.)
+    expect(order.slice(0, 2)).toEqual(['load', 'write']);
+    expect(order.filter((step) => step === 'write')).toHaveLength(1);
   });
 
   it('Regenerate dbt selectors.yml creates the file and says edits now keep it up to date; not again once it exists', async () => {

@@ -92,6 +92,46 @@ function SampleDataCell({ cell }: { cell: SampleCell | null }): JSX.Element {
   );
 }
 
+export interface SampleDataTableProps {
+  /** The table's own name, for the screen-reader caption. */
+  tableName: string;
+  /** The lines to draw ({@link sampleDataLines}), already cut to the rows shown. */
+  lines: readonly SampleDataLine[];
+  /** How many rows each line holds. */
+  shown: number;
+}
+
+/**
+ * The transposed rows themselves: a sticky column-name header per line and
+ * one column per row. The one drawing of sample rows, shared by this section
+ * and the canvas card's hover preview (`Graph/SampleRowsPeek.tsx`).
+ */
+export function SampleDataTable({ tableName, lines, shown }: SampleDataTableProps) {
+  return (
+    <table className="sample-data__table">
+      <caption className="sample-data__caption">
+        {`The first ${shown === 1 ? 'sample row' : `${shown} sample rows`} of ${tableName}: one line per column, one column per row.`}
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col" className="sample-data__corner">Column</th>
+          {Array.from({ length: shown }, (_, r) => (
+            <th scope="col" className="sample-data__row-number" key={r}>{r + 1}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {lines.map((line) => (
+          <tr key={line.column} className="sample-data__line">
+            <th scope="row" className="sample-data__column" title={line.column}>{line.column}</th>
+            {line.cells.map((cell, r) => <SampleDataCell key={r} cell={cell} />)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export interface SampleDataSectionProps {
   /** The table's own name, for the region's label. */
   tableName: string;
@@ -132,27 +172,7 @@ export function SampleDataSection({ tableName, columns, data, open, onOpenChange
           tabIndex={0}
           aria-label={`Sample data for ${tableName}`}
         >
-          <table className="sample-data__table">
-            <caption className="sample-data__caption">
-              {`The first ${shown === 1 ? 'sample row' : `${shown} sample rows`} of ${tableName}: one line per column, one column per row.`}
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col" className="sample-data__corner">Column</th>
-                {Array.from({ length: shown }, (_, r) => (
-                  <th scope="col" className="sample-data__row-number" key={r}>{r + 1}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((line) => (
-                <tr key={line.column} className="sample-data__line">
-                  <th scope="row" className="sample-data__column" title={line.column}>{line.column}</th>
-                  {line.cells.map((cell, r) => <SampleDataCell key={r} cell={cell} />)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <SampleDataTable tableName={tableName} lines={lines} shown={shown} />
         </div>
         {total > shown && (
           <p className="sample-data__more">{`Showing ${shown} of ${total} rows in the table file.`}</p>

@@ -259,6 +259,15 @@ export class TelemetryService implements vscode.Disposable {
     if (state && this.enabled() && heartbeatDue(state, today)) this.send(state, today);
   }
 
+  /**
+   * Whether every one of `features` is flagged in today's counters already,
+   * so recording any of them once a day would change nothing. Reads only.
+   */
+  recordedToday(features: readonly TelemetryFeature[]): boolean {
+    const state = this.context.globalState.get<DailyCounters>(COUNTERS_KEY);
+    return state?.day === utcDay(new Date()) && features.every((f) => (state.features?.[f] ?? 0) > 0);
+  }
+
   update(reducer: (state: DailyCounters) => DailyCounters): void {
     if (!this.enabled()) return;
     this.rollover();
@@ -739,6 +748,14 @@ export const telemetry = {
   /** Whether anything would be recorded now, so a caller can skip work whose only use is telemetry. */
   enabled(): boolean {
     return active?.enabled() === true;
+  },
+  /**
+   * Whether every one of `features` is flagged today already (a once-a-day
+   * flag of each would record nothing), so a caller can skip working them
+   * out. False while telemetry is off or not started.
+   */
+  recordedToday(features: readonly TelemetryFeature[]): boolean {
+    return active?.enabled() === true && active.recordedToday(features);
   },
   stage(stage: TelemetryStage): void {
     active?.update(s => recordStage(s, stage));

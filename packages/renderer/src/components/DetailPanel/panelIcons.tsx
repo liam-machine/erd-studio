@@ -97,3 +97,8 @@ export function IconGrip({ size = 14, className }: IconProps) {
 export function IconTable(props: IconProps) {
   return <Svg {...props}><rect x="2.5" y="3" width="11" height="10" rx="2" /><path d="M2.5 6.5h11M6.5 6.5V13" /></Svg>;
 }
+
+/** A grid of rows: a table's sample rows (the canvas card's header icon). */
+export function IconRows(props: IconProps) {
+  return <Svg {...props}><rect x="2.5" y="2.5" width="11" height="11" rx="2" /><path d="M2.5 6h11M2.5 9.5h11M6.5 6v7.5" /></Svg>;
+}

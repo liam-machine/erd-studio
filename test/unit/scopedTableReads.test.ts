@@ -255,13 +255,14 @@ describe('memberAttachment', () => {
   });
   const table = (name: string) => ({ table: { name, columns: [{ name: 'id', dataType: 'INT', isPrimaryKey: true }, { name: 'x', dataType: 'INT' }] }, folder: '', storage: 'dbml' as const });
 
-  it('resolves only the ends of Refs that name a member', () => {
+  it('resolves only the ends of Refs a member may own: a Ref another table owns into a member is never resolved', () => {
     const asked: string[] = [];
     const resolve = (key: string) => { asked.push(key); return table(key); };
     const result = memberAttachment([{ path: 'gold/relationships/gold.dbml', reading: reading([['a', 'b'], ['c', 'd'], ['e', 'a']]) as never }], new Set(['a']), resolve);
     expect(result?.byOwner.get('a')).toHaveLength(1);
-    expect(result?.byOwner.get('e')).toHaveLength(1);
-    expect(new Set(asked)).toEqual(new Set(['a', 'b', 'e']));
+    // `e.x > a.id` is e's: a diagram showing a needs nothing of it (and reads no e).
+    expect(result?.byOwner.get('e')).toBeUndefined();
+    expect(new Set(asked)).toEqual(new Set(['a', 'b']));
   });
 
   it('gives up (null) when an end it needs does not resolve by name', () => {

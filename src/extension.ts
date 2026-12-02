@@ -13,7 +13,7 @@ import { TemplateService } from './services/templateService';
 import { DIAGRAMS_DROP_MIME_TYPES, LAYER_DRAG_MIME_TYPE, SubjectAreaTreeProvider, type TreeElement } from './providers/DomainTreeProvider';
 import { DeferredTreeDataProvider } from './providers/deferredTreeDataProvider';
 import { DBML_CONVERSION_DECLINED_KEY, DBML_OFFER_CONVERT_SETTING, SemanticEditorProvider } from './providers/SemanticEditorProvider';
-import { SemanticFileDecorationProvider } from './providers/SemanticFileDecorationProvider';
+import { cachedRelationshipsCount, SemanticFileDecorationProvider } from './providers/SemanticFileDecorationProvider';
 import { DiagramMembers } from './services/diagramMembers';
 import { CodeOwnersReader } from './services/codeOwners';
 import { tableHomesById, tableHomesOf, type TableHome } from './services/tableHomes';
@@ -34,7 +34,7 @@ import {
 } from './services/modelShareTelemetry';
 import { askGitExtension } from './services/gitExtensionApi';
 import { HarnessService, HARNESS_TARGETS, HARNESS_VERSION, extractHarnessVersion, recommendedHookAssistants, type HarnessInstallResult, type HarnessTarget } from './services/harnessService';
-import { SelectorsService } from './services/selectorsService';
+import { SelectorsService, type WrittenSelector } from './services/selectorsService';
 import { LegacyTagCleanupService } from './services/legacyTagCleanupService';
 import { TABLES_DIR, TableLibraryService } from './services/logicalModelService';
 import { detectLegacyDbmlTree, legacyDbmlTreeMessage } from './services/legacyDbmlTree';
@@ -265,7 +265,8 @@ import { dirtyFiles, openOrDiskText } from './providers/dirtyDocuments';
 import { log, elapsedMs, setLogSink } from './services/logger';
 import { registerDbmlFormatting } from './providers/dbmlFormattingProvider';
 import { dbmlFileIcon } from './providers/dbmlFileKinds';
-import { LOG_CHANNEL_NAME, SHOW_LOGS_COMMAND } from './services/showLogs';
+import { LOG_CHANNEL_NAME, SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from './services/showLogs';
+import { selectorNameGaps, selectorNameGapsNote, type SelectorNameGap } from './services/dbtCommand';
 import { pickActivationPrompt, SessionPromptGate, type SessionPromptKind } from './services/activationPrompts';
 import {
   MAJOR_NOTICE_NOT_NOW,
@@ -908,6 +909,13 @@ const NOT_DBT_SELECTORS_MESSAGE = 'This folder is not a dbt project, so there is
 
 /** Added to Regenerate dbt selectors.yml's message when it created the file: from now on edits keep it up to date. */
 export const SELECTORS_CREATED_SENTENCE = 'ERD Studio now updates it whenever you edit a diagram.';
+
+/**
+ * The longest Regenerate dbt selectors.yml waits, after it wrote the file,
+ * for dbt's files to be read so it can name the tables dbt names otherwise.
+ * Past it the command says what it wrote and nothing about names.
+ */
+export const SELECTOR_NAMES_CHECK_MS = 8000;
 
 /**
  * Who is told that a guarded refresh failed ({@link guardRefresh}): the
@@ -2325,6 +2333,66 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       },
     },
   );
+  /**
+   * The tables the selectors just written do not select because dbt names
+   * their model otherwise (`selectorNameGaps`), for Regenerate dbt
+   * selectors.yml's note. Advisory only, and only ever run by that command:
+   * it reads dbt's files as the canvas's dbt command does, never writes, and
+   * nothing the read-only check or the file's content depends on comes from
+   * it. Answers none (so the command says what it wrote and no more) when
+   * dbt's files cannot be read in `SELECTOR_NAMES_CHECK_MS`, the read fails,
+   * or the manifest in hand is an older one kept after a failed parse. The
+   * file is already written by then: this never fails the command.
+   */
+  const selectorNameGapsOf = async (selectors: readonly WrittenSelector[]): Promise<SelectorNameGap[]> => {
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // The wait starts before the read: reading the schema yml files is
+      // synchronous, so a timer started after it would add to it.
+      const waitedLongEnough = new Promise<undefined>((resolve) => { giveUp = setTimeout(() => resolve(undefined), SELECTOR_NAMES_CHECK_MS); });
+      const read = (async () => {
+        const ymlData = await ymlParserService.loadYmlData(workspaceRoot);
+        const manifest = await manifestService.loadManifest(workspaceRoot);
+        // Asked of this load, before anyone else's load can change the answer.
+        const manifestIsStale = manifestService.isStale;
+        const catalog = await catalogService.loadCatalog(workspaceRoot);
+        return { ymlData, manifest, manifestIsStale, catalog };
+      })();
+      // A read that outlives the wait may still fail: nobody is listening by then.
+      read.catch(() => undefined);
+      const dbt = await Promise.race([read, waitedLongEnough]);
+      if (!dbt) {
+        log.info('[Selectors] dbt\'s files were not read in time to compare model names; none reported.');
+        return [];
+      }
+      if (dbt.manifestIsStale) {
+        log.info('[Selectors] The manifest could not be read just now, so model names were not compared.');
+        return [];
+      }
+      const gaps: SelectorNameGap[] = [];
+      for (const selector of selectors) {
+        try {
+          const unified = subjectAreaService.getSubjectArea(selector.diagramPath);
+          const dbtNodes = subjectAreaService.dbtNodeNamesOf(unified, dbt.ymlData, dbt.manifest, dbt.catalog);
+          const tables = unified.logical.models.map((model) => ({ name: model.name, dbtModel: dbtNodes.get(model.name.toLowerCase()) ?? null }));
+          // The diagram is read again here: a table added since the write is
+          // not among the members yet, under its own name too. Only a table
+          // dbt names otherwise is one to report.
+          const found = selectorNameGaps(tables, selector.members).filter((gap) => gap.table !== gap.dbtModel);
+          for (const gap of found) log.info(`[Selectors] ${selector.name} lists ${gap.table}; dbt names that model ${gap.dbtModel}.`);
+          gaps.push(...found);
+        } catch (err) {
+          log.warn(`[Selectors] Could not compare model names for ${selector.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      return gaps;
+    } catch (err) {
+      log.warn(`[Selectors] Could not read dbt's files to compare model names: ${err instanceof Error ? err.message : String(err)}`);
+      return [];
+    } finally {
+      if (giveUp) clearTimeout(giveUp);
+    }
+  };
   const legacyTagCleanupService = new LegacyTagCleanupService(workspaceRoot);
 
   // Activation never writes selectors.yml: it checks the file against the
@@ -2499,6 +2567,8 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   editorProviderForFeedback = editorProvider;
   // The detail panel's "Reviewed by" reads the same CODEOWNERS as the Table Library's tooltips.
   editorProvider.useCodeOwners(codeOwners);
+  // The Relationships view parses the files its build reads in the canvases' worker pool (a 3 MB relationships file off the host thread).
+  relationshipsProvider.useParsePool(() => editorProvider.dbmlParsePool());
   // A watcher's refresh that throws is said on the open canvases, not only in the log.
   setRefreshFailureSink((kind) => editorProvider.noteRefreshFailed(kind));
 
@@ -2558,16 +2628,15 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     diagramMembers: (filePath) => diagramMembers.of(filePath),
     usage: tableUsage,
     listRelationshipsFiles: () => tableLibraryService.listRelationshipsFiles(),
-    relationshipsCount: (filePath) => {
-      const reading = tableLibraryService.readRelationshipsFile(filePath);
-      return reading && reading.readable ? reading.refs.length : undefined;
-    },
+    // Never a parse: a file's count shows once something has read it (onRelationshipsRead below).
+    relationshipsCount: cachedRelationshipsCount(tableLibraryService),
   }, {
     // Only this project's semantic dir: a same-named folder elsewhere in the workspace is not decorated.
     semanticRoot: path.join(workspaceRoot, semanticDir),
     tablesDirIsLayer: () => tableLibraryService.tablesDirIsLayer(),
   });
-  // A table, relationship or diagram changed: the counts are read again.
+  // A table, relationship or diagram changed, or a relationships file was read: the counts are read again.
+  tableLibraryService.onRelationshipsRead = () => decorationProvider.refreshFacts();
   context.subscriptions.push(
     tableLibraryProvider.onDidChangeTreeData(() => decorationProvider.refreshFacts()),
     treeProvider.onDidChangeTreeData(() => decorationProvider.refreshFacts()),
@@ -2914,11 +2983,13 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
 
   // A DBML relationships file changed externally: its Refs may belong to any
   // table (a Ref attaches wherever its owner is, from any file), so every open
-  // canvas is redrawn (§5.4). Never a table event.
+  // canvas is redrawn (§5.4). Never a table event. Only that file's reading is
+  // dropped (with the attach memo): the other files are checked against the
+  // disk on every read regardless, so a redraw never parses an unchanged one.
   const relationshipsChangedSubscription = fileWatcherService.onRelationshipsChanged(guardRefresh('Table', async ({ uri }) => {
     noteOutsideChange('change', uri.fsPath);
     draftGeneration.bump();
-    tableLibraryService.invalidateRelationships();
+    tableLibraryService.invalidateRelationships(uri.fsPath);
     await editorProvider.refreshAllOpenSubjectAreas();
     treeProvider.refresh();
     tableLibraryProvider.refresh();
@@ -4003,7 +4074,8 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         // Let go outside the sidebar: the canvas under that point adds the drag at once (not at the pointer's next move).
         released: (at) => editorProvider.libraryDragReleased(at),
       });
-      glassSidebar.setSource('relationships', relationshipsProvider);
+      // Listed only while its card is open: working the relationships out reads every table file.
+      glassSidebar.setSource('relationships', relationshipsProvider, undefined, { onlyWhileShown: true });
       glassSidebar.setSource('help', helpProvider);
       return { dispose: () => {} };
     })(),
@@ -5162,10 +5234,18 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
             const result = await selectorsService.regenerateWhenReady();
             if (result.status === 'written') {
               const relPath = path.relative(workspaceRoot, result.filePath);
-              void vscode.window.showInformationMessage(
-                `Wrote ${result.selectorsWritten} selector(s) covering ${result.modelsReferenced} dbt model reference(s) to ${relPath}.` +
-                  (result.created ? ` ${SELECTORS_CREATED_SENTENCE}` : ''),
-              );
+              const wrote = `Wrote ${result.selectorsWritten} selector(s) covering ${result.modelsReferenced} dbt model reference(s) to ${relPath}.` +
+                (result.created ? ` ${SELECTORS_CREATED_SENTENCE}` : '');
+              // The file lists each table by its name on the diagram. Where dbt
+              // names the model otherwise, say so: its selector does not select it.
+              const note = selectorNameGapsNote(await selectorNameGapsOf(result.selectors));
+              if (note) {
+                void vscode.window.showWarningMessage(`${wrote} ${note}`, SHOW_LOGS_BUTTON).then((choice) => {
+                  if (choice === SHOW_LOGS_BUTTON) void vscode.commands.executeCommand(SHOW_LOGS_COMMAND);
+                });
+              } else {
+                void vscode.window.showInformationMessage(wrote);
+              }
             } else if (result.status === 'noop') {
               void vscode.window.showInformationMessage(
                 'No diagrams with tables found — selectors.yml was not created.',
