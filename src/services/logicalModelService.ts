@@ -53,7 +53,11 @@ import { relationshipsTextNames, textMayName, type RelationshipsTextNames } from
 import { refuseAmbiguousTableName } from './ambiguousTableName';
 import { TableLibraryIndex, foldersOf, holdsTableFiles, isLayerFolder, layersListTables, listDir, tableIdOfEntry } from './tableLibraryIndex';
 import type { LibraryRefMatch } from './tableLibraryIndex';
-import { log } from './logger';
+import { createLogger, log } from './logger';
+import { timedSync } from './trace';
+
+/** Timings of the library's own reads (what took long in the extension host, and why). */
+const libraryLog = createLogger('Table Library');
 
 /** Table file writes an editor edit bundles with its diagram change (one WorkspaceEdit). */
 export interface TableFileOps {
@@ -1304,7 +1308,12 @@ export class TableLibraryService {
     this.relationshipsNames.delete(filePath);
     let reading: DbmlRelationshipsReading;
     try {
-      reading = readRelationshipsText(text ?? fs.readFileSync(filePath, 'utf-8'));
+      reading = timedSync(
+        libraryLog,
+        `Parsed ${filePath} (no reading of it was cached)`,
+        () => readRelationshipsText(text ?? fs.readFileSync(filePath, 'utf-8')),
+        (read) => `${read.refs.length} Ref(s)`,
+      );
     } catch (err) {
       reading = unreadableRelationships(err);
     }
@@ -1451,7 +1460,13 @@ export class TableLibraryService {
     if (result.readingJson === undefined) return false;
     let reading: DbmlRelationshipsReading;
     try {
-      reading = JSON.parse(result.readingJson) as DbmlRelationshipsReading;
+      const json = result.readingJson;
+      reading = timedSync(
+        libraryLog,
+        `Took a worker's reading of ${filePath}`,
+        () => JSON.parse(json) as DbmlRelationshipsReading,
+        (read) => `${read.refs.length} Ref(s), ${json.length} characters of JSON`,
+      );
     } catch {
       return false;
     }
@@ -1729,7 +1744,12 @@ export class TableLibraryService {
    */
   libraryAttachment(): DbmlAttachResult | undefined {
     // One look at the listing for every table it asks about (each one's identity and library reference).
-    return this.index.withSnapshot(() => this.libraryAttachmentNow());
+    return timedSync(
+      libraryLog,
+      'Attached every relationship to its table (the whole library)',
+      () => this.index.withSnapshot(() => this.libraryAttachmentNow()),
+      () => `${this.listRelationshipsFiles().length} relationships file(s), ${this.tableFileReadCount} table file(s) read so far in this window`,
+    );
   }
 
   /**
@@ -2151,7 +2171,7 @@ export class TableLibraryService {
 
   /** The project's relationships files as one index (`relationshipsIndexOf` over {@link dbmlSnapshot}). */
   relationshipsIndex(): RelationshipsIndex {
-    return relationshipsIndexOf(this.dbmlSnapshot());
+    return timedSync(libraryLog, 'Built the relationships index (every table and relationships file)', () => relationshipsIndexOf(this.dbmlSnapshot()));
   }
 
   /** Whether the library holds a DBML table or a relationships file (`usesLibraryRelationships`' DBML clause, §5.1). */
@@ -2182,7 +2202,12 @@ export class TableLibraryService {
    */
   dbmlSnapshot(readText?: (filePath: string) => string | null, moved: ReadonlyArray<{ from: string; to: string }> = []): DbmlLibrarySnapshot {
     // One look at the listing for every table it asks about (each one's identity and library reference).
-    return this.index.withSnapshot(() => this.dbmlSnapshotNow(readText, moved));
+    return timedSync(
+      libraryLog,
+      'Read the whole library for a write plan or the relationships index',
+      () => this.index.withSnapshot(() => this.dbmlSnapshotNow(readText, moved)),
+      (snapshot) => `${snapshot.tables.size} table(s), ${this.tableFileReadCount} table file(s) read so far in this window`,
+    );
   }
 
   private dbmlSnapshotNow(readText: ((filePath: string) => string | null) | undefined, moved: ReadonlyArray<{ from: string; to: string }>): DbmlLibrarySnapshot {

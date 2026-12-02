@@ -977,6 +977,19 @@ const FEATURES = [
   'dbtLookStopped',
   'dbtLookLonger',
   'dbtLookLongerFound',
+  // Added after 2.0.14: how often the extension host's one thread was held for 1 s or more
+  // while the process ran (busy), per fixed duration range, split by whether ERD Studio work
+  // overlapped it; and how often it got no turn at all for 1 s to 2 min (a starved machine;
+  // longer is sleep and never counted). Counts per range, never a time or what was running.
+  'hostBusyErd1to5s',
+  'hostBusyErd5to30s',
+  'hostBusyErd30to120s',
+  'hostBusyErdOver120s',
+  'hostBusyOther1to5s',
+  'hostBusyOther5to30s',
+  'hostBusyOther30to120s',
+  'hostBusyOtherOver120s',
+  'hostStarved',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */

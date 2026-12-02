@@ -73,7 +73,10 @@ import {
   sourcePathsGlob,
   type DbtProjectConfig,
 } from '../services/dbtProjectConfig';
-import { log, plural } from '../services/logger';
+import { createLogger, log, plural } from '../services/logger';
+import { timedSync } from '../services/trace';
+
+const watcherLog = createLogger('Watcher');
 import { telemetry } from '../services/telemetryService';
 
 const DEBOUNCE_DELAY_MS = 300;
@@ -716,7 +719,8 @@ export class FileWatcherService implements vscode.Disposable {
 
     const timer = setTimeout(() => {
       try {
-        fn();
+        // What the change set off, when it held the host (the asynchronous work it starts says so itself).
+        timedSync(watcherLog, `Handled the file change "${key}"`, fn);
       } finally {
         // Delete timer after callback completes to prevent race conditions —
         // unless the callback debounced the key again (see debounceOwnWrite).

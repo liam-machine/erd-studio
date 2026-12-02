@@ -25,6 +25,41 @@ import * as os from 'os';
 import { Worker } from 'worker_threads';
 import type { DbmlParseJob, DbmlParseResult } from './dbmlParseJob';
 import { librarySignature } from './dbmlParseJob';
+import { createLogger, logLevelEnabled } from './logger';
+import { formatMs } from './trace';
+
+const poolLog = createLogger('Parse Pool');
+
+/**
+ * What the pool has done since it was made, in numbers (the log's summaries
+ * read the difference between two of these). Times are in ms.
+ */
+export interface ParsePoolStats {
+  workersStarted: number;
+  /** Jobs handed to a worker. */
+  jobsRun: number;
+  /** Jobs a worker answered. */
+  jobsDone: number;
+  /** Jobs given up because their worker did not answer in time. */
+  jobsTimedOut: number;
+  /** Jobs given up because their worker died, or that never ran (no worker): read in the host thread. */
+  jobsGivenUp: number;
+  /** Time jobs spent queued before a worker took them, summed. */
+  queuedMs: number;
+  /** The longest any job waited in the queue. */
+  longestQueuedMs: number;
+  /** Time between handing a job to a worker and its answer, summed. */
+  ranMs: number;
+  /** The longest of those. */
+  longestRanMs: number;
+  /** Characters of DBML the workers parsed. */
+  chars: number;
+}
+
+const emptyStats = (): ParsePoolStats => ({
+  workersStarted: 0, jobsRun: 0, jobsDone: 0, jobsTimedOut: 0, jobsGivenUp: 0,
+  queuedMs: 0, longestQueuedMs: 0, ranMs: 0, longestRanMs: 0, chars: 0,
+});
 
 /** What the pool needs of a worker thread (a test passes its own). */
 export interface ParseWorkerLike {
@@ -73,11 +108,16 @@ interface Job {
   readonly done: Promise<DbmlParseResult | undefined>;
   settle(result: DbmlParseResult | undefined): void;
   started: boolean;
+  readonly queuedAt: number;
 }
 
 interface Slot {
   readonly worker: ParseWorkerLike;
-  running?: { id: number; job: Job; timer: ReturnType<typeof setTimeout> };
+  readonly number: number;
+  readonly startedAt: number;
+  /** Whether the worker has answered anything yet (its first answer includes its start-up). */
+  answered: boolean;
+  running?: { id: number; job: Job; timer: ReturnType<typeof setTimeout>; at: number };
   ended: boolean;
 }
 
@@ -104,6 +144,19 @@ export class DbmlParsePool {
   private workerExists: boolean | undefined;
   /** How many workers were started, ever (tests, the report). */
   started = 0;
+  private readonly counts = emptyStats();
+  private saidGivenUp = false;
+
+  /** A copy of the pool's counts so far, plus what is waiting now. */
+  stats(): ParsePoolStats & { queued: number; running: number; workers: number; size: number } {
+    return {
+      ...this.counts,
+      queued: this.queue.length,
+      running: this.slots.filter((s) => s.running).length,
+      workers: this.slots.length,
+      size: this.size,
+    };
+  }
 
   constructor(private readonly options: DbmlParsePoolOptions) {
     this.size = Math.max(1, options.size ?? defaultParsePoolSize());
@@ -114,7 +167,17 @@ export class DbmlParsePool {
 
   /** Whether jobs can run: the worker file is there, the pool is not disposed and has not given up. */
   available(): boolean {
-    if (this.disposed || this.failures >= this.maxFailures) return false;
+    if (this.disposed) return false;
+    if (this.failures >= this.maxFailures) {
+      if (!this.saidGivenUp) {
+        this.saidGivenUp = true;
+        poolLog.warn(
+          `${this.failures} parse workers failed or did not answer: no more are started in this window, ` +
+          'and DBML files are read in the extension host from here on (slower opens in a large project). Reload the window to try workers again.',
+        );
+      }
+      return false;
+    }
     if (this.options.createWorker) return true;
     this.workerExists ??= fs.existsSync(this.options.workerPath);
     return this.workerExists;
@@ -137,7 +200,7 @@ export class DbmlParsePool {
       let settle!: (result: DbmlParseResult | undefined) => void;
       const done = new Promise<DbmlParseResult | undefined>((resolve) => { settle = resolve; });
       const created: Job = {
-        key, job, waiters: new Set(), done, started: false,
+        key, job, waiters: new Set(), done, started: false, queuedAt: performance.now(),
         settle: (result) => {
           if (this.jobs.get(key) === created) this.jobs.delete(key);
           settle(result);
@@ -224,6 +287,8 @@ export class DbmlParsePool {
     }
     // Nothing could start (no worker): what is queued is read in the host thread.
     if (this.queue.length > 0 && this.slots.length === 0) {
+      this.counts.jobsGivenUp += this.queue.length;
+      poolLog.debug(`No parse worker could take ${this.queue.length} queued file(s): read in the extension host instead`);
       for (const job of this.queue.splice(0)) job.settle(undefined);
     }
     this.scheduleIdle();
@@ -235,15 +300,18 @@ export class DbmlParsePool {
       worker = this.options.createWorker ? this.options.createWorker(this.options.workerPath) : new Worker(this.options.workerPath) as unknown as ParseWorkerLike;
     } catch {
       this.failures++;
+      poolLog.warn(`A parse worker could not be started (failure ${this.failures} of ${this.maxFailures}); reading in the extension host instead`);
       return undefined;
     }
     this.started++;
+    this.counts.workersStarted++;
     worker.unref?.();
-    const slot: Slot = { worker, ended: false };
+    const slot: Slot = { worker, number: this.started, startedAt: performance.now(), answered: false, ended: false };
+    poolLog.debug(`Worker ${slot.number} started (${this.slots.length + 1} of at most ${this.size} running)`);
     worker.on('message', (message) => this.finished(slot, message));
     // A worker's error is never logged with its text: the job is read in the host thread instead.
-    worker.on('error', () => this.failed(slot));
-    worker.on('exit', () => this.failed(slot));
+    worker.on('error', () => this.failed(slot, 'reported an error'));
+    worker.on('exit', (code) => this.failed(slot, `exited with code ${Number(code)}`));
     this.slots.push(slot);
     return slot;
   }
@@ -251,13 +319,18 @@ export class DbmlParsePool {
   private run(slot: Slot, job: Job): void {
     const id = this.nextId++;
     job.started = true;
-    const timer = setTimeout(() => this.failed(slot), this.timeoutMs);
+    const at = performance.now();
+    const queued = at - job.queuedAt;
+    this.counts.jobsRun++;
+    this.counts.queuedMs += queued;
+    this.counts.longestQueuedMs = Math.max(this.counts.longestQueuedMs, queued);
+    const timer = setTimeout(() => this.failed(slot, 'timeout'), this.timeoutMs);
     (timer as { unref?: () => void }).unref?.();
-    slot.running = { id, job, timer };
+    slot.running = { id, job, timer, at };
     try {
       slot.worker.postMessage({ id, job: job.job });
     } catch {
-      this.failed(slot);
+      this.failed(slot, 'could not be sent a job');
     }
   }
 
@@ -267,20 +340,53 @@ export class DbmlParsePool {
     if (!running || !reply || reply.id !== running.id) return;
     clearTimeout(running.timer);
     slot.running = undefined;
+    const now = performance.now();
+    const ran = now - running.at;
+    this.counts.jobsDone++;
+    this.counts.ranMs += ran;
+    this.counts.longestRanMs = Math.max(this.counts.longestRanMs, ran);
+    this.counts.chars += reply.result?.timing?.chars ?? 0;
+    const first = !slot.answered;
+    slot.answered = true;
+    // One line per large or slow job (and each worker's first, which includes its start-up); every job at trace.
+    const job = running.job.job;
+    const level = job.kind === 'relationships' || ran >= 1000 || first ? 'debug' : 'trace';
+    if (logLevelEnabled(level)) {
+      const timing = reply.result?.timing;
+      poolLog[level](
+        `Worker ${slot.number} read ${job.filePath}: queued ${formatMs(running.at - running.job.queuedAt)}, answered in ${formatMs(ran)}` +
+        (timing ? ` (read ${formatMs(timing.readMs)}, parse ${formatMs(timing.parseMs)}, ${timing.chars} characters)` : ' (no reading)') +
+        (first ? `; its first job, ${formatMs(now - slot.startedAt)} after the worker was started` : ''),
+      );
+    }
     running.job.settle(reply.result);
     this.pump();
   }
 
   /** A worker died, exited or timed out: its job is given up (read in the host thread), and it is ended. */
-  private failed(slot: Slot): void {
+  private failed(slot: Slot, why: string): void {
     if (slot.ended) return;
     const running = slot.running;
     slot.running = undefined;
+    if (!this.disposed) this.failures++;
     if (running) {
       clearTimeout(running.timer);
+      if (why === 'timeout') this.counts.jobsTimedOut++;
+      else this.counts.jobsGivenUp++;
+      if (!this.disposed) {
+        const waited = formatMs(performance.now() - running.at);
+        poolLog.warn(
+          (why === 'timeout'
+            ? `Worker ${slot.number} did not answer in ${waited} for ${running.job.job.filePath}`
+            : `Worker ${slot.number} ${why} after ${waited} on ${running.job.job.filePath}`) +
+          `; that file is read in the extension host instead (failure ${this.failures} of ${this.maxFailures}; ` +
+          `${this.queue.length} more queued, ${this.slots.filter((s) => s.running).length} running)`,
+        );
+      }
       running.job.settle(undefined);
+    } else if (!this.disposed) {
+      poolLog.warn(`Idle worker ${slot.number} ${why} (failure ${this.failures} of ${this.maxFailures})`);
     }
-    if (!this.disposed) this.failures++;
     this.end(slot);
     const at = this.slots.indexOf(slot);
     if (at >= 0) this.slots.splice(at, 1);

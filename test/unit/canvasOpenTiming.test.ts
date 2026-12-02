@@ -120,6 +120,10 @@ describe('the ranges (#333)', () => {
       'canvasLoadSlowPositions', 'canvasLoadSlowPhysical', 'canvasLoadSlowDisplay', 'canvasLoadSlowOther',
       // #357: a look that stopped early, and looking for longer.
       'dbtLookStopped', 'dbtLookLonger', 'dbtLookLongerFound',
+      // The host-lag monitor: how often the host was held or starved.
+      'hostBusyErd1to5s', 'hostBusyErd5to30s', 'hostBusyErd30to120s', 'hostBusyErdOver120s',
+      'hostBusyOther1to5s', 'hostBusyOther5to30s', 'hostBusyOther30to120s', 'hostBusyOtherOver120s',
+      'hostStarved',
     ]);
     // canvasLoadOver20s stays where 2.0.0 put it.
     expect(FEATURES.indexOf('canvasLoadOver20s')).toBeLessThan(FEATURES.indexOf('draftDropTimeLimit'));
