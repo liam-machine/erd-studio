@@ -167,6 +167,7 @@ export function DraftApp({ host, layout = defaultLayout }: DraftAppProps) {
   }, []);
   const onImportReport = useCallback(() => hostRef.current.post({ type: 'importReport' }), []);
   const postToHost = useCallback((message: Parameters<DraftHost['post']>[0]) => hostRef.current.post(message), []);
+  const onGuidePress = useCallback((action: 'keep' | 'openFolder') => (action === 'keep' ? onKeep() : onOtherStart(action)), [onKeep, onOtherStart]);
   const endGuide = useCallback(() => setGuide(undefined), []);
   // The canvas fitted a draft it was handed laid out: report the layout (2.0 B17).
   const onCanvasReady = useCallback(() => {
@@ -249,6 +250,7 @@ export function DraftApp({ host, layout = defaultLayout }: DraftAppProps) {
           {...guide}
           hidden={busy || layingOut}
           post={postToHost}
+          onPress={onGuidePress}
           onEnd={endGuide}
         />
       )}

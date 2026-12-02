@@ -24,6 +24,7 @@
 
 import type { DisplayRelationship, DisplaySubjectArea } from './display';
 import type { DraftOtherStart, DraftView } from './draft';
+import { OPEN_FOLDER_LABEL } from './startActions';
 
 // ---------------------------------------------------------------------------
 // Names
@@ -142,10 +143,11 @@ export interface GuideStep {
   note?: string;
   anchor: GuideAnchor;
   /**
-   * The step ends when the user presses the control it points at (Keep):
-   * no Next. Back and Skip guide stay.
+   * The step ends when the user presses the control it points at (Keep), or
+   * this button, in Next's place on the callout, which does the same. Its
+   * label is the control's own. Back and Skip guide stay.
    */
-  waitsForClick?: true;
+  press?: { action: 'keep' | 'openFolder'; label: string };
   /** The last step: **Done** instead of Next (and Esc finishes rather than skips). */
   finish?: true;
   buttons?: GuideStepButton[];
@@ -165,6 +167,11 @@ export const GUIDE_LABELS = {
 /** "2 of 5". */
 export function guideProgress(index: number, total: number): string {
   return `${index + 1} of ${total}`;
+}
+
+/** "Part 1 · 3 of 3", on the draft page: its last step is not the guide's end (it carries on on the diagram). */
+export function draftGuideProgress(index: number, total: number): string {
+  return `Part 1 · ${guideProgress(index, total)}`;
 }
 
 const thousands = (n: number): string => n.toLocaleString('en-US');
@@ -256,32 +263,32 @@ export function draftGuideSteps(input: DraftGuideInput): GuideStep[] {
     });
   }
 
-  // 3. Keep: the step waits for the click.
+  // 3. Keep: the step waits for the click, on the control or on the callout's own button.
   const keepLabel = view.banner.keepLabel;
   if (noFolder || keepLabel === undefined) {
     steps.push({
       id: 'draftKeep',
       title: 'Open your folder',
-      text: `Open Folder… opens the folder your data model lives in. ERD Studio draws what it finds there, and keeping it saves your first logical model as DBML files in ${dir}, ready to commit. Press it to continue.`,
+      text: `${OPEN_FOLDER_LABEL} opens the folder your data model lives in. ERD Studio draws what it finds there, and keeping it saves your first logical model as DBML files in ${dir}, ready to commit. Press ${OPEN_FOLDER_LABEL} to continue the guide there.`,
       anchor: { kind: 'target', targets: [GUIDE_TARGETS.draftPrimary] },
-      waitsForClick: true,
+      press: { action: 'openFolder', label: OPEN_FOLDER_LABEL },
     });
   } else if (view.source === 'exampleProject') {
     steps.push({
       id: 'draftKeep',
-      title: 'Keep it',
-      text: `${keepLabel} copies it to a folder of its own and opens it there, ready to explore. Press it to continue.`,
+      title: 'Keep it to continue',
+      text: `${keepLabel} copies it to a folder of its own and opens it there, ready to explore. Press ${keepLabel} to continue the guide on the diagram.`,
       anchor: { kind: 'target', targets: [GUIDE_TARGETS.draftKeep, GUIDE_TARGETS.draftPrimary] },
-      waitsForClick: true,
+      press: { action: 'keep', label: keepLabel },
     });
   } else {
     const what = view.source === 'example' ? 'a diagram in this folder' : 'your first logical model';
     steps.push({
       id: 'draftKeep',
-      title: 'Keep it',
-      text: `${keepLabel} makes it ${what}: one DBML file per table in ${dir}, ready to commit. Press it to continue.`,
+      title: 'Keep it to continue',
+      text: `${keepLabel} makes it ${what}: one DBML file per table in ${dir}, ready to commit. Press ${keepLabel} to continue the guide on the diagram.`,
       anchor: { kind: 'target', targets: [GUIDE_TARGETS.draftKeep, GUIDE_TARGETS.draftPrimary] },
-      waitsForClick: true,
+      press: { action: 'keep', label: keepLabel },
     });
   }
   return steps;

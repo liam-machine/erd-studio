@@ -162,10 +162,18 @@ describe('the callout', () => {
     expect(document.activeElement?.textContent).toBe('Star on GitHub');
   });
 
-  it('a step that waits for a click elsewhere has no Next, and the callout itself takes the focus', () => {
-    const { mark } = renderMark({ next: undefined });
-    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+  it('a deliberate Next (Keep) is the primary button but never takes the focus, and ignores the second click of a double-click', () => {
+    const onClick = vi.fn();
+    const { mark } = renderMark({ next: { label: 'Keep as Diagram', onClick, deliberate: true } });
+    const keep = screen.getByRole('button', { name: 'Keep as Diagram' });
+    expect(keep.className).toContain('guide-mark__button--primary');
     expect(document.activeElement).toBe(mark);
+    fireEvent.click(keep, { detail: 2 });
+    expect(onClick).not.toHaveBeenCalled();
+    fireEvent.click(keep, { detail: 1 });
+    // The keyboard's click (Enter, Space) has detail 0.
+    fireEvent.click(keep, { detail: 0 });
+    expect(onClick).toHaveBeenCalledTimes(2);
   });
 
   it('Esc skips, from the callout or the page, but not from a field or another dialog', () => {
@@ -255,7 +263,7 @@ describe('phase A on the draft page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(mark().textContent).toContain('Keep as Diagram makes it your first logical model');
     expect(mark().textContent).toContain('3 of 3');
-    // It waits for the click on Keep itself: no Next.
+    // Keep, on the card or in the banner, is the way on: no Next.
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
     act(() => { window.dispatchEvent(new Event('resize')); });
     expect(mark().style.getPropertyValue('--guide-x')).toBe('610px');
@@ -277,6 +285,21 @@ describe('phase A on the draft page', () => {
     expect(container.querySelector('.guide-mark')?.textContent).toContain('3 of 3');
   });
 
+  it('the Keep step has its own Keep button, which does what the banner\'s does', async () => {
+    const { posts, container } = await renderDraft(fixture('small'));
+    sendToPage({ type: 'guide' });
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    const mark = container.querySelector('.guide-mark') as HTMLElement;
+    expect(mark.textContent).toContain('Press Keep as Diagram to continue the guide on the diagram.');
+    const buttons = [...mark.querySelectorAll('button')];
+    expect(buttons.map((b) => b.textContent)).toEqual(['Back', 'Keep as Diagram', 'Skip guide']);
+    expect(posts.some((p) => p.type === 'keep')).toBe(false);
+    fireEvent.click(buttons[1]);
+    expect(posts.at(-1)).toEqual({ type: 'keep' });
+  });
+
   it('Skip guide (and Esc) posts skip once and ends it on this page', async () => {
     const { posts, container } = await renderDraft(fixture('small'));
     sendToPage({ type: 'guide' });
@@ -289,13 +312,16 @@ describe('phase A on the draft page', () => {
   });
 
   it('the example with no folder: says so, and its last step is Open Folder…', async () => {
-    await renderDraft(fixture('example-no-folder'));
+    const { posts, container } = await renderDraft(fixture('example-no-folder'));
     sendToPage({ type: 'guide', nothingFound: true });
     const mark = await screen.findByRole('dialog', { name: 'An example' });
     expect(mark.textContent).toContain('No folder is open, so this is an example: 2 tables, 1 relationship.');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByRole('dialog').textContent).toContain('Open Folder… opens the folder your data model lives in');
-    expect(screen.getByRole('dialog').textContent).toContain('2 of 2');
+    expect(screen.getByRole('dialog').textContent).toContain('Part 1 · 2 of 2');
+    const open = [...container.querySelectorAll('.guide-mark button')].find((b) => b.textContent === 'Open Folder…')!;
+    fireEvent.click(open);
+    expect(posts.at(-1)).toEqual({ type: 'otherStart', start: 'openFolder' });
   });
 });
 
