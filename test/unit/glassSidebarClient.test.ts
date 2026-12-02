@@ -529,6 +529,61 @@ describe('selecting several rows (a section the host marks multiSelect)', () => 
   });
 });
 
+describe('Select All over a list shown a page at a time (Show more)', () => {
+  /** A Table Library of `listed` table rows, then a Show more row when `left` are not listed. */
+  function paged(listed: number, left: number): GlassSection[] {
+    const nodes = Array.from({ length: listed }, (_, i) => row(`tables:t${i}`, `t${i}`));
+    if (left > 0) {
+      nodes.push({
+        id: 'tables:more:', label: `Show ${Math.min(500, left)} more`, description: `${left} not shown`,
+        collapsible: 0, hasCommand: true, contextValue: 'glassShowMore', icon: { kind: 'theme', id: 'ellipsis' },
+      });
+    }
+    return [{
+      key: 'tables', title: 'Table Library', visible: true, defaultCollapsed: false, multiSelect: true,
+      actions: { navigation: [], groups: [] }, welcome: [], nodes,
+    }];
+  }
+  const shownAll = (win: Win) => win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'shownAll', section: 'tables' } }));
+
+  it('asks the host for the rows past the page, then selects every row (never the Show more row)', () => {
+    const { win, posted } = load();
+    sendState(win, paged(5, 3));
+    click(win, rowEl(win, 'tables:t1')!);
+    expect(key(win, rowEl(win, 'tables:t1')!, 'a', { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(lastPost(posted)).toEqual({ type: 'showAll', section: 'tables', ids: ['tables:more:'] });
+    // Nothing selected on part of the list meanwhile.
+    expect(selectedIds(win)).toEqual(['tables:t1']);
+    sendState(win, paged(8, 0));
+    shownAll(win);
+    expect(selectedIds(win)).toEqual(Array.from({ length: 8 }, (_, i) => `tables:t${i}`));
+  });
+
+  it('selects at once when every row is listed, and leaves the Show more row out if the host cannot list them', () => {
+    const { win, posted } = load();
+    sendState(win, paged(4, 0));
+    key(win, rowEl(win, 'tables:t0')!, 'a', { ctrlKey: true });
+    expect(posted.some((m) => (m as { type: string }).type === 'showAll')).toBe(false);
+    expect(selectedIds(win)).toEqual(['tables:t0', 'tables:t1', 'tables:t2', 'tables:t3']);
+    // A host that answers without listing them: asked a few times, then what is listed, never the Show more row.
+    sendState(win, paged(4, 2));
+    key(win, rowEl(win, 'tables:t0')!, 'a', { ctrlKey: true });
+    for (let i = 0; i < 5; i++) shownAll(win);
+    expect(posted.filter((m) => (m as { type: string }).type === 'showAll')).toHaveLength(3);
+    expect(selectedIds(win)).toEqual(['tables:t0', 'tables:t1', 'tables:t2', 'tables:t3']);
+  });
+
+  it('a click while the rows are listed wins: the late answer selects nothing', () => {
+    const { win } = load();
+    sendState(win, paged(5, 3));
+    key(win, rowEl(win, 'tables:t0')!, 'a', { ctrlKey: true });
+    click(win, rowEl(win, 'tables:t2')!);
+    sendState(win, paged(8, 0));
+    shownAll(win);
+    expect(selectedIds(win)).toEqual(['tables:t2']);
+  });
+});
+
 describe('the drag picture of several rows', () => {
   /** A Table Library whose rows carry the host's table counts: a schema of 3, its tables, another schema of 2 (folded). */
   function counted(): GlassSection[] {

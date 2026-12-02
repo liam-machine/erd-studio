@@ -365,6 +365,14 @@ describe('the sidebar on a 2,000-table library with one 30,000-Ref relationships
     expect(twoPages.at(-1)).toMatchObject({ contextValue: SHOW_MORE_CONTEXT, description: '1,000 not shown' });
     expect(tableFileParses).toBeLessThan(2 * ROW_PAGE + 50);
 
+    // Select All (Cmd/Ctrl+A) means all 2,000: the page asks for the rest (showAll), and they are listed whole.
+    page.send({ type: 'showAll', section: 'tables', ids: [twoPages.at(-1)!.id] });
+    for (let i = 0; i < 400 && !page.posted().some((m) => m.type === 'shownAll'); i++) await vi.advanceTimersByTimeAsync(20);
+    const whole = page.section('tables').nodes.find((n) => n.label === 'CRM')!.children!;
+    expect(whole).toHaveLength(2_000);
+    expect(whole.some((n) => n.contextValue === SHOW_MORE_CONTEXT)).toBe(false);
+    expect(page.posted().filter((m) => m.type === 'shownAll')).toEqual([{ type: 'shownAll', section: 'tables' }]);
+
     // The Relationships card, opened: its CRM layer shows 500 of its 2,000 table rows, and Show more.
     page.show(['diagrams', 'tables', 'relationships']);
     await untilRelationshipsListed(page);

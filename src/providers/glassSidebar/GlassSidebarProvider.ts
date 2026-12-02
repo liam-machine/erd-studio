@@ -320,6 +320,10 @@ export function parseGlassInbound(raw: unknown): Inbound | undefined {
     case 'tooltip':
     case 'drop':
       return isId(m.id) ? { type: m.type, section, id: m.id } : undefined;
+    case 'showAll':
+      // Show more rows' ids: at most one per listed row, far past any page.
+      if (!Array.isArray(m.ids) || m.ids.length === 0 || m.ids.length > MAX_ROWS_SENT || !m.ids.every(isId)) return undefined;
+      return { type: 'showAll', section, ids: [...new Set(m.ids as string[])] };
     case 'dragStart':
       if (!Array.isArray(m.ids) || m.ids.length === 0 || m.ids.length > MAX_ROWS_SENT || !m.ids.every(isId)) return undefined;
       return { type: 'dragStart', section, ids: [...new Set(m.ids as string[])] };
@@ -1318,6 +1322,28 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         if (!item) return;
         const command = item.command;
         if (command?.command) await vscode.commands.executeCommand(command.command, ...(command.arguments ?? []));
+        return;
+      }
+      case 'showAll': {
+        // Select All: every row of the lists these Show more rows continue, listed whole (and asked for, so
+        // none is left out for the listing's budget), with the header's bar meanwhile; then the page selects.
+        const parents = msg.ids.map((id) => section.moreRows.get(id)).filter((p): p is string => p !== undefined);
+        if (parents.length > 0) {
+          for (const parent of parents) {
+            section.pages.set(parent, Number.POSITIVE_INFINITY);
+            if (parent !== '') section.requested.add(parent);
+          }
+          this.busy.set(section.key, (this.busy.get(section.key) ?? 0) + 1);
+          this.post();
+          try {
+            await this.walkSettled(section);
+          } finally {
+            const left = (this.busy.get(section.key) ?? 1) - 1;
+            if (left > 0) this.busy.set(section.key, left); else this.busy.delete(section.key);
+          }
+          this.post();
+        }
+        this.send({ type: 'shownAll', section: section.key });
         return;
       }
       case 'doubleClick': {

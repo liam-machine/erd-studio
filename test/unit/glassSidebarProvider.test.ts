@@ -600,7 +600,7 @@ describe('the glass sidebar\'s multi-selection (the Table Library selects many)'
     expect(exec).toHaveBeenLastCalledWith('erdStudio.renameDomain', diagrams[0].children![0]);
   });
 
-  it('runs a row action on every selected row, however many (800 tables after Cmd/Ctrl+A); more than it takes runs on none, and says so', async () => {
+  it('runs a row action on every selected row, however many (800 tables after Cmd/Ctrl+A, past a page of 500); more than it takes runs on none, and says so', async () => {
     const many: Row[] = Array.from({ length: 800 }, (_, i) => t(`t${i}`));
     const provider = new GlassSidebarProvider(vscode.Uri.file('/ext') as vscode.Uri, pkg.contributes);
     const v = fakeView();
@@ -616,10 +616,19 @@ describe('the glass sidebar\'s multi-selection (the Table Library selects many)'
     });
     v.send({ type: 'ready' });
     await flush();
-    // The rows come 500 at a time: Show more lists the other 300 (a selection holds only rows listed).
-    v.send({ type: 'activate', section: 'tables', id: section(v.posted, 'tables').nodes.at(-1)!.id });
+    // The rows come 500 at a time, then Show more. Cmd/Ctrl+A means all 800: the page asks for the rest
+    // (showAll, with the Show more row's id), the host lists them whole, says so, and the page selects them.
+    const more = section(v.posted, 'tables').nodes.at(-1)!;
+    expect(section(v.posted, 'tables').nodes).toHaveLength(501);
+    v.send({ type: 'showAll', section: 'tables', ids: [more.id] });
     await flush();
     expect(section(v.posted, 'tables').nodes).toHaveLength(800);
+    expect(section(v.posted, 'tables').nodes.some((n) => n.contextValue === 'glassShowMore')).toBe(false);
+    const shownAt = v.posted.findIndex((m) => m.type === 'shownAll');
+    expect(v.posted[shownAt]).toEqual({ type: 'shownAll', section: 'tables' });
+    // After the state that lists them, and the header's bar was up meanwhile.
+    expect(v.posted.slice(0, shownAt).filter((m) => m.type === 'state').at(-1)).toMatchObject({ sections: expect.arrayContaining([expect.objectContaining({ key: 'tables', nodes: expect.arrayContaining([expect.objectContaining({ label: 't799' })]) })]) });
+    expect(v.posted.slice(0, shownAt).some((m) => m.type === 'state' && (m.sections as GlassSection[]).find((s) => s.key === 'tables')?.busy)).toBe(true);
     const index = pkg.contributes.menus!['view/item/context'].findIndex((e) => e.command === 'erdStudio.deleteLogicalModel' && (e.when ?? '').includes('erdStudio.modelLibrary'));
     const ids = many.map((r) => `tables:model:${r.name}`);
     v.send({ type: 'invoke', section: 'tables', id: ids[700], menu: 'view/item/context', index, selection: ids });
@@ -633,6 +642,16 @@ describe('the glass sidebar\'s multi-selection (the Table Library selects many)'
     expect(exec.mock.calls.filter((c) => c[0] === 'erdStudio.deleteLogicalModel')).toEqual([]);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${(MAX_ROWS_SENT + 1).toLocaleString('en-US')} rows are selected`));
     expect(warn.mock.calls[0][0]).toContain('Nothing was changed');
+  });
+
+  it('parses showAll (Select All past a page) as Show more row ids only; anything else is refused', () => {
+    expect(parseGlassInbound({ type: 'showAll', section: 'tables', ids: ['tables:more:', 'tables:more:', 'tables:more:x'] }))
+      .toEqual({ type: 'showAll', section: 'tables', ids: ['tables:more:', 'tables:more:x'] });
+    expect(parseGlassInbound({ type: 'showAll', section: 'tables', ids: [] })).toBeUndefined();
+    expect(parseGlassInbound({ type: 'showAll', section: 'tables', ids: ['x', 7] })).toBeUndefined();
+    expect(parseGlassInbound({ type: 'showAll', section: 'nope', ids: ['x'] })).toBeUndefined();
+    expect(parseGlassInbound({ type: 'tooltip', section: 'relationships', id: 'r' })).toEqual({ type: 'tooltip', section: 'relationships', id: 'r' });
+    expect(parseGlassInbound({ type: 'tooltip', section: 'relationships', id: '' })).toBeUndefined();
   });
 
   it('parses a selection as row ids only: deduplicated, every one kept (never part of it); anything else is refused', () => {

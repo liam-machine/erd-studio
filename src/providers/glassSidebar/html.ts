@@ -1515,6 +1515,8 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
   // Tooltips the host builds only when asked (a row's lazyTooltip): section/id -> its text, and the ones asked for.
   // A section sent with new rows drops its own (the text may have changed with them).
   var lazyTips = {};
+  // A Select All waiting for the host to list the rows past a page (showAll → shownAll): { section, focusedId, tries }.
+  var selectAllPending = null;
   var tipsAsked = {};
   var expandAsked = {};    // section/id -> true: asked for by the page itself (an open row restored unlisted); once per row
   var lastShownSig = null; // the open sections last told to the host (sectionsShown)
@@ -2651,6 +2653,8 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
   }
 
   function setSelection(key, ids, anchor) {
+    // A selection made meanwhile replaces a Select All still waiting for its rows.
+    selectAllPending = null;
     ui.sel = { section: key, ids: ids, anchor: anchor };
     paintSelection();
     persist();
@@ -2690,9 +2694,25 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     setSelection(key, ids, anchor);
   }
 
-  /** Cmd/Ctrl+A: every row the section shows. */
+  /**
+   * Cmd/Ctrl+A: every row the section shows, all of them: where a list shows
+   * a page of its rows (a Show more row), the host lists the rest first (the
+   * header's bar meanwhile, answered by shownAll), then every row is selected.
+   * A Show more row is never selected itself.
+   */
   function selectAll(key, focusedId) {
-    var order = visibleIds(key);
+    var map = index[key] || {};
+    var all = visibleIds(key);
+    var more = all.filter(function (id) { return map[id] && map[id].node.contextValue === 'glassShowMore'; });
+    if (more.length && !(selectAllPending && selectAllPending.section === key && selectAllPending.tries >= 3)) {
+      var tries = selectAllPending && selectAllPending.section === key ? selectAllPending.tries + 1 : 1;
+      selectAllPending = { section: key, focusedId: focusedId, tries: tries };
+      announce('Listing every row to select…');
+      post({ type: 'showAll', section: key, ids: more });
+      return;
+    }
+    selectAllPending = null;
+    var order = all.filter(function (id) { return more.indexOf(id) === -1; });
     if (!order.length) return;
     var anchor = ui.sel && ui.sel.section === key && order.indexOf(ui.sel.anchor) !== -1 ? ui.sel.anchor : (focusedId || order[0]);
     setSelection(key, order, anchor);
@@ -3948,6 +3968,10 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
           if (!now || now === document.body || now === searchInput || (nowRow && ret.id && plainId(nowRow.dataset.id) === plainId(ret.id))) returnFromSearch(ret);
         }
       }
+    } else if (msg.type === 'shownAll') {
+      // Every row a Select All named is listed now (the state before this said so): select them.
+      if (!selectAllPending || selectAllPending.section !== msg.section) return;
+      selectAll(selectAllPending.section, selectAllPending.focusedId);
     } else if (msg.type === 'tooltip') {
       if (typeof msg.section !== 'string' || typeof msg.id !== 'string' || typeof msg.tooltip !== 'string') return;
       var tipKey = msg.section + '\u0000' + msg.id;

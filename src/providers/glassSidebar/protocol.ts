@@ -294,6 +294,11 @@ export type GlassHostMessage =
   }
   /** The answer to `itemMenu`: the row's context menu, in groups (separators between them). */
   | { type: 'itemMenu'; section: GlassSectionKey; id: string; groups: GlassMenuEntry[][] }
+  /**
+   * The answer to `showAll`, sent after the `state` that lists every row of
+   * the lists it named: the page now selects them all.
+   */
+  | { type: 'shownAll'; section: GlassSectionKey }
   /** The answer to `tooltip`: the row's tooltip, plain text (`''` when it has none). */
   | { type: 'tooltip'; section: GlassSectionKey; id: string; tooltip: string }
   /**
@@ -341,6 +346,13 @@ export type GlassWebviewMessage =
   | { type: 'expand'; section: GlassSectionKey; id: string }
   /** Right-click / More / Shift+F10 on a row: the host answers with `itemMenu`. */
   | { type: 'itemMenu'; section: GlassSectionKey; id: string }
+  /**
+   * Select All (Cmd/Ctrl+A) in a section whose open lists show a page of
+   * their rows: `ids` are those lists' **Show more** rows. The host lists
+   * every row of each (not a page) and answers with `state`, then
+   * `shownAll`. Ids it did not list are ignored.
+   */
+  | { type: 'showAll'; section: GlassSectionKey; ids: string[] }
   /** A row with `lazyTooltip` was hovered or focused: the host builds its tooltip and answers with `tooltip`. */
   | { type: 'tooltip'; section: GlassSectionKey; id: string }
   /**
@@ -396,4 +408,4 @@ export type GlassWebviewMessage =
 /** The longest search text the host takes (longer is refused). */
 export const GLASS_SEARCH_MAX_LENGTH = 512;
 
-export const GLASS_WEBVIEW_MESSAGE_TYPES: ReadonlyArray<GlassWebviewMessage['type']> = ['ready', 'activate', 'doubleClick', 'expand', 'itemMenu', 'tooltip', 'invoke', 'welcomeLink', 'statusAction', 'dragStart', 'drop', 'dragEnd', 'search', 'sectionsShown'];
+export const GLASS_WEBVIEW_MESSAGE_TYPES: ReadonlyArray<GlassWebviewMessage['type']> = ['ready', 'activate', 'doubleClick', 'expand', 'itemMenu', 'tooltip', 'showAll', 'invoke', 'welcomeLink', 'statusAction', 'dragStart', 'drop', 'dragEnd', 'search', 'sectionsShown'];
