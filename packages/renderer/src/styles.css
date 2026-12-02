@@ -14,6 +14,7 @@
 @import './components/common/DataTypeSelect.css';
 @import './components/Graph/ColumnTooltip.css';
 @import './components/Graph/HoverTip.css';
+@import './components/Graph/SampleRowsPeek.css';
 @import './components/Graph/ModelNode.css';
 @import './components/Graph/FkEdge.css';
 @import './components/Graph/AnnotationNode.css';

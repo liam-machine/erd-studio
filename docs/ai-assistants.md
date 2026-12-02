@@ -96,7 +96,7 @@ Change the lists to your own. Each column's Detail panel then shows a yes or no 
 
 ## Sample rows
 
-A table can hold a few sample rows, a `records` block at the end of its `Table`, which ERD Studio shows in the Detail panel's **Sample data** section. Your assistant writes rows only when you ask, invents them unless you give it real ones, and never queries a warehouse for them. When it renames or removes a column, it changes the block's column list and every row to match, as ERD Studio does on the canvas. Rows may be real data, so it never copies them into an issue, a pull request, a commit message, feedback or a summary: it gives a row count instead. Before it pushes a Rich DBML export to dbdiagram.io, it tells you the export may carry those rows.
+A table can hold a few sample rows, a `records` block at the end of its `Table`, which ERD Studio shows in the Detail panel's **Sample data** section and when you point at the grid icon in the table's header on the canvas. Your assistant writes rows only when you ask, invents them unless you give it real ones, and never queries a warehouse for them. When it renames or removes a column, it changes the block's column list and every row to match, as ERD Studio does on the canvas. Rows may be real data, so it never copies them into an issue, a pull request, a commit message, feedback or a summary: it gives a row count instead. Before it pushes a Rich DBML export to dbdiagram.io, it tells you the export may carry those rows.
 
 ## Where the instructions go
 
