@@ -43,6 +43,7 @@ import {
   type AnnotationFlowEdge,
 } from '@erd-studio/renderer/editor';
 import { isStaleStageReply } from './lib/stageRequest';
+import { removableSelectedTables, selectionContextMenuTarget } from './lib/canvasSelection';
 import { answerDropTrace, noteDomainLoaded } from './lib/dropTrace';
 import { notePayloadReceived } from './lib/paintTiming';
 import { useDiagramDrawn, useFirstPaintTiming } from './hooks/useFirstPaintTiming';
@@ -693,6 +694,35 @@ function EditorCanvas() {
     [openAnnotationContextMenu, openNodeContextMenu],
   );
 
+  // Right-click on a box selection (#389). After a Shift+drag, React Flow lays
+  // its selection rectangle over the whole box, so the right-click lands on
+  // the rectangle and no card's own handler runs. Open the menu the card
+  // under the cursor would have opened (a note's, or a table's: with two or
+  // more selected, ContextMenu makes that the selection's menu); on empty
+  // space in the box, the first selected table's.
+  const onSelectionContextMenu = useCallback(
+    (event: React.MouseEvent) => {
+      event.preventDefault();
+      const { nodes: canvasNodes, domain: current } = useEditorStore.getState();
+      if (!current) return;
+      // The card under the rectangle: elementsFromPoint sees through it.
+      const card = typeof document.elementsFromPoint === 'function'
+        ? document.elementsFromPoint(event.clientX, event.clientY)
+          .map((el) => el.closest('.react-flow__node'))
+          .find((el): el is Element => el !== null)
+        : undefined;
+      const cardNode = card ? canvasNodes.find((n) => n.id === card.getAttribute('data-id')) : undefined;
+      if (cardNode?.type === 'annotation') {
+        openAnnotationContextMenu(event.clientX, event.clientY, cardNode.data.annotationId);
+        return;
+      }
+      const selection = removableSelectedTables(canvasNodes, current.models.map((m) => m.name));
+      const target = selectionContextMenuTarget(selection, cardNode?.type === 'model' ? cardNode.data.modelName : null);
+      if (target) openNodeContextMenu(event.clientX, event.clientY, target);
+    },
+    [openAnnotationContextMenu, openNodeContextMenu],
+  );
+
   // Handle right-click on edges to show context menu (F401)
   const onEdgeContextMenu = useCallback(
     (event: React.MouseEvent, edge: FkFlowEdge | AnnotationFlowEdge) => {
@@ -983,6 +1013,7 @@ function EditorCanvas() {
         onPaneClick={handlePaneClick}
         onDoubleClick={onPaneDoubleClick}
         onNodeContextMenu={onNodeContextMenu}
+        onSelectionContextMenu={onSelectionContextMenu}
         onSelectionChange={onSelectionChange}
         onMoveEnd={onMoveEnd}
         onEdgeContextMenu={onEdgeContextMenu}

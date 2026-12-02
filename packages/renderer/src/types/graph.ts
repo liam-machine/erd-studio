@@ -127,6 +127,14 @@ export type TableNodeData = {
   subtitle?: string | null;
   /** Model's role in the data warehouse architecture. Shown as badge on node. */
   modelRole?: TableRole;
+  /**
+   * How many sample rows the table file holds (its DBML `records` block's
+   * `totalRows`), set by `transformSubjectArea` on the logical stage only
+   * when the table has a row. Draws the header's sample-rows icon, whose
+   * hover card reads the rows from the store while it is open: the rows
+   * themselves never ride on node data. Absent from an older core.
+   */
+  sampleRowCount?: number;
   /** Structured metadata (`meta:`) — shown in the name's hover tip. Absent when empty. */
   meta?: Meta;
   /** Whether this stage is read-only (physical). */

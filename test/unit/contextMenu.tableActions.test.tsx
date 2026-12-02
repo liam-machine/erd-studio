@@ -9,6 +9,9 @@
  * Related Tables (n) (#365) is the exception: it posts the detail panel's
  * `addExistingModel(s)` for the related tables off the diagram.
  *
+ * Right-clicking one of two or more selected tables gives the selection's
+ * menu (#389): Remove N Tables from Diagram, asked twice, one `removeModels`.
+ *
  * And the toolbar search's "Not on this diagram" count (`searchElsewhere`).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -24,6 +27,7 @@ import { otherProjectMatches, searchElsewhereLabel } from '../../webview/compone
 import { useEditorStore } from '../../webview/store/editorStore';
 import type { DisplaySubjectArea, ExistingTablePreview } from '../../src/types/display';
 import type { CanvasContext } from '@erd-studio/core';
+import type { TableFlowNode, AnnotationFlowNode } from '@erd-studio/renderer/editor';
 import { ADD_TABLES_LIMIT } from '@erd-studio/renderer/editor';
 import { ADD_EXISTING_TABLES_LIMIT } from '../../src/types/messages';
 
@@ -128,6 +132,97 @@ describe('a table\'s context menu', () => {
     render(<ContextMenu />);
     expect(items()).not.toContain('Move Table…');
     expect(items()).toContain('Remove from Diagram');
+  });
+});
+
+describe('several selected tables (#389)', () => {
+  const tableNode = (name: string, selected: boolean, extra: Partial<TableFlowNode['data']> = {}): TableFlowNode => ({
+    id: name, type: 'model', selected, position: { x: 0, y: 0 },
+    data: { modelName: name, stage: 'logical', layer: 'gold', columns: [], isStub: false, ...extra },
+  } as TableFlowNode);
+  const noteNode = (id: string): AnnotationFlowNode => ({
+    id: `annotation-${id}`, type: 'annotation', selected: true, position: { x: 0, y: 0 },
+    data: { annotationId: id, text: 'note' },
+  } as unknown as AnnotationFlowNode);
+
+  /** Pan Mode, four tables on the diagram, three selected (Shift+click or Shift+drag), plus a note. */
+  function openOn(clicked: string, options: { readOnly?: boolean; nodes?: Array<TableFlowNode | AnnotationFlowNode> } = {}): void {
+    useEditorStore.setState({
+      canvasMode: 'pan',
+      domain: {
+        schemaVersion: 5, domain: 'sales', layer: 'gold', stage: options.readOnly ? 'physical' : 'logical',
+        models: ['dim_customer', 'dim_date', 'fct_order', 'fct_sale'].map((name) => ({ name, columns: [] })),
+        relationships: [], viewConfig: { positions: {} }, readOnly: options.readOnly ?? false,
+      } as unknown as DisplaySubjectArea,
+      nodes: options.nodes ?? [
+        tableNode('dim_customer', true), tableNode('dim_date', true), tableNode('fct_order', true),
+        tableNode('fct_sale', false), noteNode('n1'),
+      ],
+    });
+    useEditorStore.getState().openNodeContextMenu(20, 20, clicked);
+  }
+
+  it('right-clicking one of them removes them all, asked twice, in one message', () => {
+    openOn('dim_date');
+    render(<ContextMenu />);
+    expect(screen.getByText('3 tables selected')).toBeTruthy();
+    expect(items()).toEqual(['Remove 3 Tables from Diagram']);
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove 3 Tables from Diagram' }));
+    expect(mockPostMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove 3 tables' }));
+
+    // Tables only: the selected note stays (the Delete key is the way to remove everything).
+    expect(mockPostMessage).toHaveBeenCalledTimes(1);
+    expect(mockPostMessage).toHaveBeenCalledWith({
+      type: 'removeModels',
+      payload: { modelNames: ['dim_customer', 'dim_date', 'fct_order'] },
+    });
+    expect(useEditorStore.getState().contextMenu).toBeNull();
+  });
+
+  it('right-clicking a table outside the selection is about that table alone', () => {
+    openOn('fct_sale');
+    render(<ContextMenu />);
+    expect(screen.queryByText('3 tables selected')).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Diagram' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove' }));
+    expect(mockPostMessage).toHaveBeenCalledWith({ type: 'removeModel', payload: { modelName: 'fct_sale' } });
+  });
+
+  it('one selected table keeps its own menu', () => {
+    openOn('dim_date', { nodes: [tableNode('dim_date', true), tableNode('fct_order', false)] });
+    render(<ContextMenu />);
+    expect(items()).toContain('Remove from Diagram');
+    expect(items()).toContain('Open Table File');
+  });
+
+  it('never counts a comparison ghost (a table only the other stage has)', () => {
+    openOn('dim_date', {
+      nodes: [tableNode('dim_date', true), tableNode('fct_order', true), tableNode('dim_ghost', true, { isGhost: true })],
+    });
+    render(<ContextMenu />);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove 2 Tables from Diagram' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove 2 tables' }));
+    expect(mockPostMessage).toHaveBeenCalledWith({ type: 'removeModels', payload: { modelNames: ['dim_date', 'fct_order'] } });
+  });
+
+  it('removes the selection as it is at the second click, and says so', () => {
+    openOn('dim_date');
+    render(<ContextMenu />);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove 3 Tables from Diagram' }));
+    // The diagram reloads while the menu waits: dim_customer is no longer selected.
+    act(() => {
+      useEditorStore.setState({ nodes: [tableNode('dim_customer', false), tableNode('dim_date', true), tableNode('fct_order', true)] });
+    });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove 2 tables' }));
+    expect(mockPostMessage).toHaveBeenCalledWith({ type: 'removeModels', payload: { modelNames: ['dim_date', 'fct_order'] } });
+  });
+
+  it('offers no remove on a read-only canvas (the physical stage)', () => {
+    openOn('dim_date', { readOnly: true });
+    render(<ContextMenu />);
+    expect(items()).toEqual(['Open Table File', 'Show on Other Diagrams…', 'Copy Path', 'Reveal in Table Library']);
   });
 });
 

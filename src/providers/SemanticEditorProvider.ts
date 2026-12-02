@@ -9569,16 +9569,23 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         const removedTables = this.schemaScoped() && this.isDbmlDocument(document)
           ? [...namesSet].flatMap((name) => {
             try {
-              return [this.canvasTable(document, name, members)];
+              return [{ text: name, table: this.canvasTable(document, name, members) }];
             } catch {
               return [];
             }
           })
           : undefined;
+        // The names this edit really took off the diagram. Only those are
+        // offered for file deletion: a name the diagram never held (a
+        // comparison ghost, a stale selection) must never put its table
+        // file up for deletion (#389).
+        const removedNames = new Set<string>();
         const success = await this.applySubjectAreaEdit(
           document,
           (sec, p) => {
             const models = (sec.models ?? []) as string[];
+            removedNames.clear();
+            for (const name of models) if (namesSet.has(name)) removedNames.add(name);
             sec.models = models.filter((name) => !namesSet.has(name));
 
             const relationships = (sec.relationships ?? []) as Array<Record<string, unknown>>;
@@ -9603,8 +9610,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         // names it, in diagrams and relationships files (D16).
         // Told apart by identity, each table is offered by its own file and deleted by its identity.
         const offered: Array<string | TableId> = removedTables
-          ? removedTables.flatMap((t): Array<string | TableId> => (t.id ? [t.id] : this.tableLibraryService.tableExists(t.name) ? [t.name] : []))
-          : [...namesSet].filter((name) => this.tableLibraryService.tableExists(name));
+          ? removedTables
+            .filter(({ text }) => removedNames.has(text))
+            .flatMap(({ table: t }): Array<string | TableId> => (t.id ? [t.id] : this.tableLibraryService.tableExists(t.name) ? [t.name] : []))
+          : [...removedNames].filter((name) => this.tableLibraryService.tableExists(name));
         const offeredFile = (t: string | TableId): string => (typeof t === 'string' ? this.tableLibraryService.tablePath(t) : this.tableLibraryService.findTableById(t)!.filePath);
         const filesToOffer = offered.map((t) => (typeof t === 'string' ? t : t.name));
         if (filesToOffer.length > 0) {

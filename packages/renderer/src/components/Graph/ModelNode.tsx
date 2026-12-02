@@ -30,6 +30,7 @@ import { KeyBadge } from '../common/KeyBadge';
 import { DataTypeSelect } from '../common/DataTypeSelect';
 import { ColumnTooltip, hasTooltipContent } from './ColumnTooltip';
 import { useHoverTip } from './HoverTip';
+import { SampleRowsPeek } from './SampleRowsPeek';
 import { metaRows } from '../../lib/metaFormat';
 import { tableFocusRole } from '../../lib/canvasFocus';
 import { STAGE_HEX } from '../../lib/stageColors';
@@ -574,7 +575,7 @@ function describeLoadWarning(warning: TableLoadWarning): string {
 }
 
 function TableNodeComponent({ id, data, selected }: NodeProps<TableFlowNode>) {
-  const { modelName, tableName, label, stage, layer, layerConfig, schema, tableLayer, tableLayerConfig, otherLayer, shownSchema, singleLayer, alias, columns, meta, dimmed, readOnly, isGhost, ghostReason, provenance, loadError, loadWarning, isStub, isExpanded = false, tableDetail, columnFilter, onToggleExpansion, discrepancy, discrepancySourceStage, discrepancyTargetStage } = data;
+  const { modelName, tableName, label, stage, layer, layerConfig, schema, tableLayer, tableLayerConfig, otherLayer, shownSchema, singleLayer, alias, columns, meta, sampleRowCount, dimmed, readOnly, isGhost, ghostReason, provenance, loadError, loadWarning, isStub, isExpanded = false, tableDetail, columnFilter, onToggleExpansion, discrepancy, discrepancySourceStage, discrepancyTargetStage } = data;
   const openNodeContextMenu = useEditorStore((s) => s.openNodeContextMenu);
   // The line under the name: the grain, or what the reader chose to show there.
   const subtitle = nodeSubtitle(data);
@@ -691,6 +692,10 @@ function TableNodeComponent({ id, data, selected }: NodeProps<TableFlowNode>) {
   // only (a primitive, so other tables never re-render). Never in the viewer.
   const offDiagramCount = useEditorStore((s) => (viewer ? 0 : offDiagramRows(s.canvasContext, s.domain, modelName).length));
   const offDiagramTip = useHoverTip<HTMLSpanElement>(offDiagramCount > 0 ? offDiagramChipTip(offDiagramCount) : '');
+  // The sample-rows icon (#384): a logical table whose file holds rows. Not
+  // in the viewer, which keeps its rows behind the Detail panel's closed
+  // Sample data fold rather than one pass of the pointer away.
+  const showSampleRows = viewer ? false : stage === 'logical' && !!sampleRowCount && sampleRowCount > 0;
   const sourceTip = useHoverTip<HTMLSpanElement>(
     provenance ? sourceTitle(provenance, columns, viewer) : '',
   );
@@ -756,6 +761,7 @@ function TableNodeComponent({ id, data, selected }: NodeProps<TableFlowNode>) {
           </span>
         )}
         {offDiagramCount > 0 && offDiagramTip.tip}
+        {showSampleRows && <SampleRowsPeek modelName={modelName} tableName={qualified} rowCount={sampleRowCount!} />}
         {provenance && (
           <span
             className={`model-node__source model-node__source--${provenance.types}`}

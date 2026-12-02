@@ -606,6 +606,25 @@ describe('Delete Table File after a remove (#205)', () => {
   });
 });
 
+describe('removeModels offers only the files of tables it took off the diagram (#389)', () => {
+  it('a selected name the diagram never held (a comparison ghost) is not offered for deletion', async () => {
+    const { panel, file } = await openShowcase();
+    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue(undefined as never);
+    // fct_sale has a table file in the library but is not on the showcase diagram.
+    expect(readSubjectArea(file).logical.models).not.toContain('fct_sale');
+
+    await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_task', 'fct_sale'] } });
+
+    await vi.waitFor(() => expect(info).toHaveBeenCalled());
+    expect(info.mock.calls[0]).toEqual([
+      'Removed "dim_task" from this diagram. It stays in the Table Library for other diagrams. Delete its table file too?',
+      'Delete Table File',
+      'Keep File',
+    ]);
+    expect(readSubjectArea(file).logical.models).not.toContain('dim_task');
+  });
+});
+
 describe('dead protocol surface (H35)', () => {
   it.each(['updateViewConfig', 'toggleStubColumns', 'updateAnnotationPosition', 'runAutoLayout', 'checkManifestStaleness'])(
     '%s is no longer handled — logged as unknown, nothing written',

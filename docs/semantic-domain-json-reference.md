@@ -139,7 +139,7 @@ A column's `not null`, `unique`, `increment` and `default` are DBML's own settin
 
 #### Sample rows (`records`)
 
-A table may show a few example rows: one DBML `records` block **inside** the Table, after the columns and any `indexes`. ERD Studio shows them read-only in the Detail panel's **Sample data** section (the Logical tab only; the first 10 rows, and at most 100 are read), and never adds, edits or checks a row. Write them only on purpose: rows may be real data, and a team's AI helper is told to write invented ones unless it is given real ones.
+A table may show a few example rows: one DBML `records` block **inside** the Table, after the columns and any `indexes`. ERD Studio shows them read-only in the Detail panel's **Sample data** section and, without selecting the table, in a card that opens when you point at the small grid icon in the table's header on the canvas (the Logical tab only; the panel shows the first 10 rows and the card the first 5, and at most 100 are read), and never adds, edits or checks a row. Write them only on purpose: rows may be real data, and a team's AI helper is told to write invented ones unless it is given real ones.
 
 ```dbml
 Table sales.fct_order {
@@ -774,7 +774,7 @@ It is guidance for AI assistants only. **The extension never parses it**: it is 
 
 ### Field list (`.erd-studio/fields.yml`)
 
-A table's grain, purpose and decisions, its owner and how sensitive it is: the **fields** a project records, in one optional YAML file directly in `.erd-studio/`, committed with the model so every teammate's canvas and every assistant use the same list. ERD Studio ships a catalogue of built-in fields; the file picks from it, rewords what it likes and adds the team's own. **Without the file a project uses the starting set**: on tables `grain`, `purpose`, `decisions`, `open_questions`, `role`, `scd_strategy`, `measures`; on columns `natural_key`, `scd_type`, `additive_type`. ERD Studio never writes `fields.yml`: write it by hand, let the `/erd-studio-setup` guide propose one, or run **ERD Studio: Customise Fields…**, which opens it (with no file, it opens the starting set as an unsaved file).
+A table's grain, purpose and decisions, its owner and how sensitive it is: the **fields** a project records, in one optional YAML file directly in `.erd-studio/`, committed with the model so every teammate's canvas and every assistant use the same list. ERD Studio ships a catalogue of built-in fields; the file picks from it, rewords what it likes and adds the team's own. **Without the file a project uses the starting set**: on tables `grain`, `purpose`, `decisions`, `open_questions`, `role`, `scd_strategy`, `measures`; on columns `natural_key`, `scd_type`, `additive_type`. ERD Studio never writes `fields.yml`: write it by hand, let the `/erd-studio-setup` guide propose one, or run **ERD Studio: Customise Fields…**, which opens it (with no file, it opens the starting set as an unsaved file, with examples of fields of your own, personal data among them, as comments to uncomment).
 
 ```yaml
 version: 1

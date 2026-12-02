@@ -90,6 +90,11 @@ const SAMPLE_DATA_FILES: readonly string[] = [
   // The renderer: the Detail panel's read-only Sample data section, and the panel that places it.
   'packages/renderer/src/components/DetailPanel/SampleDataSection.tsx',
   'packages/renderer/src/components/DetailPanel/DetailPanel.tsx',
+  // The canvas card's sample-rows icon (#384): the transformer counts the rows (only the count reaches
+  // node data), and the icon's hover card reads them from the store while it is open, drawn with the
+  // section's own table.
+  'packages/renderer/src/lib/graphTransformer.ts',
+  'packages/renderer/src/components/Graph/SampleRowsPeek.tsx',
 ];
 
 /**

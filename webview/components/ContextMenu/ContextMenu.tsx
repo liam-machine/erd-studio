@@ -1,12 +1,14 @@
 /**
  * ContextMenu — context menu for graph elements.
  *
- * Supports FK edges and model nodes.
+ * Supports FK edges and model nodes. Right-clicking one of two or more
+ * selected tables gives the selection's menu instead of the table's own
+ * (#389): Remove N Tables from Diagram, one `removeModels`, one undo step.
  * Shows relationship details, cardinality editing, edit option, and delete option.
  * Positioned at cursor location, closes on click-outside or Escape.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useEditorStore } from '../../store/editorStore';
 import { useVsCodeApi } from '../../hooks/useVsCodeApi';
 import type { FkEdgeData } from '@erd-studio/renderer/editor';
@@ -17,6 +19,7 @@ import { swapCardinality } from '@erd-studio/renderer/editor';
 import { ANNOTATION_COLORS } from '@erd-studio/renderer/editor';
 import { ADD_TABLES_LIMIT, addTablesMessage, relatedTablesToAdd } from '@erd-studio/renderer/editor';
 import { CARDINALITY_NAMES } from '../../lib/relationshipDialog';
+import { contextMenuSelection, removableSelectedTables } from '../../lib/canvasSelection';
 import './ContextMenu.css';
 
 // ---------------------------------------------------------------------------
@@ -84,6 +87,16 @@ export function tableMenuActions(options: { readOnly: boolean; dbml: boolean; re
   return actions;
 }
 
+/** The header of the menu for several selected tables (#389). */
+export function selectionMenuTitle(count: number): string {
+  return `${count} tables selected`;
+}
+
+/** Its one item, and what the item says while it waits for the second click. */
+export function removeSelectionLabel(count: number, confirming: boolean): string {
+  return confirming ? `Click again to remove ${count} tables` : `Remove ${count} Tables from Diagram`;
+}
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -99,7 +112,18 @@ export function ContextMenu() {
   const openFkDialogForEdit = useEditorStore((s) => s.openFkDialogForEdit);
   const domain = useEditorStore((s) => s.domain);
   const canvasContext = useEditorStore((s) => s.canvasContext);
+  const nodes = useEditorStore((s) => s.nodes);
+  const selectNode = useEditorStore((s) => s.selectNode);
   const isReadOnly = domain?.readOnly ?? false;
+  // Right-clicking one of several selected tables acts on all of them (#389).
+  // Read as the menu draws, never kept from the right-click: if the diagram
+  // reloads before the second click, the label and the removal still agree.
+  const selection = useMemo(
+    () => (contextMenu?.type === 'node' && domain && !isReadOnly
+      ? contextMenuSelection(removableSelectedTables(nodes, domain.models.map((m) => m.name)), contextMenu.modelName)
+      : []),
+    [contextMenu, domain, isReadOnly, nodes],
+  );
   // A table's related tables off the diagram (the host's context, logical stage only): Add Related Tables (n).
   const related = contextMenu?.type === 'node' ? relatedTablesToAdd(canvasContext, domain, contextMenu.modelName) : [];
 
@@ -153,7 +177,7 @@ export function ContextMenu() {
     newY = Math.max(VIEWPORT_PADDING, Math.min(newY, viewportHeight - menuRect.height - VIEWPORT_PADDING));
 
     setAdjustedPosition({ x: newX, y: newY });
-  }, [contextMenu, related.length]);
+  }, [contextMenu, related.length, selection.length]);
 
   // Adjust cardinality dropdown position when it opens
   useLayoutEffect(() => {
@@ -275,6 +299,52 @@ export function ContextMenu() {
 
   // --- Early return if not visible ---
   if (!contextMenu) return null;
+
+  // --- Several selected tables: the selection's menu ---
+  if (contextMenu.type === 'node' && selection.length > 0) {
+    const displayX = adjustedPosition?.x ?? contextMenu.x;
+    const displayY = adjustedPosition?.y ?? contextMenu.y;
+    const title = selectionMenuTitle(selection.length);
+
+    const removeSelection = () => {
+      if (!confirmingDelete) {
+        setConfirmingDelete(true);
+        return;
+      }
+      // The same message as the Delete key: one edit, one undo step, and the
+      // host's single "Delete their table files too?" question.
+      vscode.postMessage({ type: 'removeModels', payload: { modelNames: selection } });
+      selectNode(null);
+      closeContextMenu();
+    };
+
+    return (
+      <div
+        ref={menuRef}
+        className="context-menu"
+        style={{
+          left: displayX,
+          top: displayY,
+          visibility: adjustedPosition ? 'visible' : 'hidden',
+        }}
+        role="menu"
+        aria-label={`${title} actions`}
+      >
+        <div className="context-menu__header">
+          <span className="context-menu__title">{title}</span>
+        </div>
+        <div className="context-menu__divider" />
+        <button
+          className="context-menu__item context-menu__item--danger"
+          onClick={removeSelection}
+          role="menuitem"
+          title="Remove the selected tables from this diagram. Their files stay in the Table Library. (Delete)"
+        >
+          {removeSelectionLabel(selection.length, confirmingDelete)}
+        </button>
+      </div>
+    );
+  }
 
   // --- Node context menu ---
   if (contextMenu.type === 'node') {

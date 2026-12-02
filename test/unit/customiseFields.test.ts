@@ -10,7 +10,9 @@ import * as path from 'path';
 import type * as vscode from 'vscode';
 
 import { STARTING_FIELD_LIST, parseFieldsText } from '@erd-studio/core';
-import { CUSTOMISE_FIELDS_COMMAND, customiseFields, startingFieldsText, type CustomiseFieldsDeps } from '../../src/commands/customiseFields';
+import {
+  COLUMN_FIELD_EXAMPLES, CUSTOMISE_FIELDS_COMMAND, TABLE_FIELD_EXAMPLES, customiseFields, startingFieldsText, type CustomiseFieldsDeps,
+} from '../../src/commands/customiseFields';
 import { NO_LEGACY_ALIAS, PRE_REGISTERED_COMMANDS } from '../../src/extension';
 import type { CommandFailure } from '../../src/services/diagramCommandErrors';
 
@@ -89,6 +91,29 @@ describe('Customise Fields…', () => {
     expect(list.tables.map((d) => d.key)).toEqual(STARTING_FIELD_LIST.tables.map((d) => d.key));
     expect(list.columns.map((d) => d.key)).toEqual(STARTING_FIELD_LIST.columns.map((d) => d.key));
     expect(list.leftOut).toEqual([]);
+  });
+
+  // #385: the examples are how a team finds out it can record personal data (or an owner) on its own.
+  it('the starting text carries the examples as comments, each list keeping its own', () => {
+    const text = startingFieldsText();
+    expect(text).toContain(`  - measures\n${TABLE_FIELD_EXAMPLES}\ncolumns:\n`);
+    expect(text.endsWith(`  - additive_type\n${COLUMN_FIELD_EXAMPLES}\n`)).toBe(true);
+    for (const line of `${TABLE_FIELD_EXAMPLES}\n${COLUMN_FIELD_EXAMPLES}`.split('\n')) expect(line).toMatch(/^ {2}# /);
+  });
+
+  it('with the # taken out, the examples are fields of the team\'s own, with no problem', () => {
+    const uncommented = startingFieldsText().replace(/^ {2}# (?=(- |  )?[a-z_]+:)/gm, '  ');
+    const { list, problems } = parseFieldsText(uncommented);
+    expect(problems).toEqual([]);
+    expect(list.tables.map((d) => d.key)).toEqual([...STARTING_FIELD_LIST.tables.map((d) => d.key), 'owner', 'sensitivity']);
+    expect(list.columns.map((d) => d.key)).toEqual([...STARTING_FIELD_LIST.columns.map((d) => d.key), 'pii', 'pii_category', 'pii_treatment']);
+    const column = (key: string) => list.columns.find((d) => d.key === key)!;
+    expect(column('pii')).toMatchObject({ label: 'Personal data', type: 'yes-no', filledBy: 'anyone' });
+    expect(column('pii_category')).toMatchObject({ type: 'choice', values: expect.arrayContaining(['address', 'date_of_birth', 'gender']) });
+    expect(column('pii_treatment')).toMatchObject({
+      type: 'choice', filledBy: 'people', values: expect.arrayContaining(['mask', 'pseudonymise', 'anonymise', 'exclude']),
+    });
+    expect(list.tables.find((d) => d.key === 'sensitivity')).toMatchObject({ type: 'choice', filledBy: 'people' });
   });
 
   it('run again before saving: the unsaved document is not filled twice', async () => {
