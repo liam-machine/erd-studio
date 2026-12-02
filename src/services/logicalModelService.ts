@@ -1533,6 +1533,34 @@ export class TableLibraryService {
   }
 
   /**
+   * What reading the whole library ({@link listTablesWithFilesSliced}: the
+   * relationship survey) will parse that is not read in its current version:
+   * every relationships file and every DBML table file (not shadowed), each
+   * with its size, as jobs for the parse pool. Listed with no parse. Empty
+   * for a library holding YAML tables only.
+   */
+  libraryReadPlan(): Array<{ job: DbmlParseJob; size: number }> {
+    return this.index.withSnapshot(() => {
+      const sized = (filePath: string): number | undefined => {
+        const signature = fileSignature(filePath);
+        if (signature === null || this.hasCurrentReading(filePath)) return undefined;
+        return Number(signature.slice(signature.lastIndexOf(':') + 1)) || 0;
+      };
+      const out: Array<{ job: DbmlParseJob; size: number }> = [];
+      for (const filePath of this.listRelationshipsFiles()) {
+        const size = sized(filePath);
+        if (size !== undefined) out.push({ job: this.relationshipsParseJob(filePath), size });
+      }
+      for (const entry of this.listTableFiles()) {
+        if (entry.shadowedBy || entry.storage !== 'dbml') continue;
+        const size = sized(entry.filePath);
+        if (size !== undefined) out.push({ job: this.tableParseJob(entry.filePath), size });
+      }
+      return out;
+    });
+  }
+
+  /**
    * Run `fn`, which only reads, with `members` (a diagram's tables) in view:
    * the library index is checked once rather than on every lookup
    * (`TableLibraryIndex.withSnapshot`), and a member's relationships come

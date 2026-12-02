@@ -284,7 +284,7 @@ import { withRelationshipHomes } from '../services/diagramRelationshipHomes';
 import { normaliseName } from '../services/nameUtils';
 import { yieldToEventLoop } from '../services/libraryWarmUp';
 import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
-import { prefetchForOpen, type PrefetchProgress } from '../services/libraryPrefetch';
+import { prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
 import { SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from '../services/showLogs';
@@ -4492,10 +4492,22 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * {@link libraryTables}' models (every library table, named as the
    * library's relationships name it), read a slice at a time with a yield
    * between slices (`listTablesWithFilesSliced`): for the relationship survey,
-   * which only counts. Null when the library changed meanwhile.
+   * which only counts. Null when the library changed meanwhile. A large
+   * DBML library's files are parsed in the parse pool first (`prefetchPlan`
+   * over `libraryReadPlan`), so a large relationships file is never parsed
+   * in this thread; the slices are then served from the caches.
    */
   private async libraryTablesSliced(): Promise<SemanticTable[] | null> {
     const library = this.tableLibraryService;
+    const pool = this.parsePoolOrNull();
+    if (pool) {
+      try {
+        await prefetchPlan(library, pool, library.libraryReadPlan());
+      } catch (err) {
+        // The slices below read in this thread.
+        log.debug(`[SemanticEditorProvider] Survey prefetch skipped: ${err instanceof Error ? err.name : 'unknown'}`);
+      }
+    }
     const tables = await library.listTablesWithFilesSliced(yieldToEventLoop);
     if (tables === null) return null;
     if (!this.librarySharesNames()) return tables.map(({ model }) => model);

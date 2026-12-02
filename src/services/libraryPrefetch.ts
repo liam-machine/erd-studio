@@ -67,6 +67,28 @@ export async function prefetchReadings(
 }
 
 /**
+ * Read the files of `plan` in the pool, largest first (the longest parse
+ * starts first), when it is at least `minBytes` (default
+ * {@link PREFETCH_MIN_BYTES}) and the pool is available; below that the
+ * caller's own reads parse in the host thread, which is quicker for a little.
+ * Returns whether it used the pool. For work that reads the whole library
+ * (the relationship survey: `TableLibraryService.libraryReadPlan`).
+ */
+export async function prefetchPlan(
+  library: Pick<PrefetchLibrary, 'acceptReading'>,
+  pool: DbmlParsePool,
+  plan: ReadonlyArray<{ readonly job: DbmlParseJob; readonly size: number }>,
+  options: { cancellation?: ParseCancellation; minBytes?: number } = {},
+): Promise<boolean> {
+  if (!pool.available()) return false;
+  const bytes = plan.reduce((sum, item) => sum + item.size, 0);
+  if (bytes < (options.minBytes ?? PREFETCH_MIN_BYTES)) return false;
+  const jobs = [...plan].sort((a, b) => b.size - a.size).map((item) => item.job);
+  await prefetchReadings(library, pool, jobs, options.cancellation ? { cancellation: options.cancellation } : {});
+  return true;
+}
+
+/**
  * Prefetch what opening a diagram of `members` reads (`openReadPlan`): the
  * relationships files that may name a member and the members' table files
  * at once; then, from the relationships readings, the tables at the other

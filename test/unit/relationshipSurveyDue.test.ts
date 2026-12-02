@@ -8,20 +8,26 @@
  *   an unchanged library is not surveyed again, a changed one is;
  * - the library is read a slice at a time with a yield between slices
  *   (`listTablesWithFilesSliced`), giving exactly what `listTablesWithFiles`
- *   gives, or nothing when the library changes meanwhile.
+ *   gives, or nothing when the library changes meanwhile;
+ * - with the parse pool, a large DBML library's files (its relationships
+ *   file above all) are parsed in worker threads first, never in the host
+ *   thread, and the survey counts the same.
  *
  * Counts only; no time is asserted.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
+import * as DbmlParse from '@dbml/parse';
 import * as os from 'os';
 import * as path from 'path';
 
 import { _resetMockWorkspace } from '../__mocks__/vscode';
 import { telemetry } from '../../src/services/telemetryService';
 import { TableLibraryService } from '../../src/services/logicalModelService';
+import { DbmlParsePool } from '../../src/services/dbmlParsePool';
 import { buildLargeLibraryProvider, openCanvas, writeLargeLibrary } from './largeLibraryOpenFixture';
+import { FakeParseWorker, inFakeWorker } from './parseWorkerFakes';
 
 const NATIVE = path.resolve(__dirname, '../fixtures/dbml-native');
 
@@ -111,3 +117,54 @@ describe('listTablesWithFilesSliced', () => {
     expect(result).toBeNull();
   });
 });
+
+describe('the survey with the parse pool', () => {
+  it('parses a large library\'s relationships and table files in worker threads, never in the host thread, and counts the same', async () => {
+    const lib = writeLargeLibrary(600, 5);
+    try {
+      const survey = async (withPool: boolean) => {
+        _resetMockWorkspace();
+        const { provider } = buildLargeLibraryProvider(lib.root);
+        // Only the survey run below: the open's own scheduled one finds nothing due.
+        vi.spyOn(telemetry, 'recordedToday').mockReturnValue(true);
+        const parses = withPool ? new DbmlParsePool({ workerPath: 'fake', size: 2, createWorker: () => new FakeParseWorker() }) : null;
+        provider.useParsePool(parses);
+        // The small diagram: its open reads (and prefetches) almost nothing, so the survey reads the library.
+        await openCanvas(provider, lib.smallDiagram);
+        const state = vi.spyOn(telemetry, 'relationshipState').mockImplementation(() => undefined);
+        // Host-thread parses from here on (the fake worker's are marked).
+        const proto = (DbmlParse as unknown as { MemoryProjectLayout: { prototype: { setSource(fp: unknown, text: string): unknown } } }).MemoryProjectLayout.prototype;
+        const original = proto.setSource;
+        const texts: string[] = [];
+        proto.setSource = function setSource(this: unknown, fp: unknown, text: string) {
+          if (!inFakeWorker.active) texts.push(text);
+          return original.call(this, fp, text);
+        };
+        try {
+          await (provider as unknown as { recordRelationshipState(d: unknown): Promise<void> }).recordRelationshipState(
+            { uri: { fsPath: lib.smallDiagram, toString: () => lib.smallDiagram }, getText: () => fs.readFileSync(lib.smallDiagram, 'utf-8') },
+          );
+        } finally {
+          proto.setSource = original;
+          parses?.dispose();
+        }
+        expect(state).toHaveBeenCalledTimes(1);
+        return { counts: state.mock.calls[0], texts };
+      };
+      const inline = await survey(false);
+      FakeParseWorker.jobs = [];
+      const pooled = await survey(true);
+      expect(pooled.counts).toEqual(inline.counts);
+      // In the host thread without the pool: the big relationships file and the tables.
+      expect(inline.texts.some((t) => t.startsWith('// ERD Studio relationships'))).toBe(true);
+      // With it: neither.
+      expect(pooled.texts.filter((t) => t.startsWith('// ERD Studio relationships'))).toEqual([]);
+      expect(pooled.texts.filter((t) => /^\s*Table\s/m.test(t))).toEqual([]);
+      // The largest file first: the relationships file.
+      expect(FakeParseWorker.jobs[0]).toMatchObject({ kind: 'relationships', filePath: lib.bigRelationshipsFile });
+    } finally {
+      fs.rmSync(lib.root, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
+
