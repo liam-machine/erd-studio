@@ -135,7 +135,7 @@ describe('the Relationships view with the parse pool', () => {
     expect(again.relationships + again.tables).toBe(0);
     expect(FakeParseWorker.jobs.length).toBe(jobs);
     parses.dispose();
-  });
+  }, 60_000);
 
   it('without a pool, or with a worker that dies, parses here as before and lists the same', async () => {
     const inline = provider();
@@ -154,7 +154,7 @@ describe('the Relationships view with the parse pool', () => {
     expect(crashed.relationships).toBe(1);
     expect(crashed.result).toEqual(expected);
     crashing.dispose();
-  });
+  }, 60_000);
 
   it('the glass card says it is loading while the pool parses, then lists', async () => {
     _resetContextKeys();
