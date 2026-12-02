@@ -298,7 +298,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
    * the view is folded or hidden costs nothing until it shows.
    */
   refresh(): void {
-    this.rowsOnly = false;
+    this.filesMayHaveChanged = true;
     this._onDidChangeTreeData.fire(undefined);
   }
 
@@ -306,14 +306,19 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
    * List again for a change of how the rows look (the filter, the grouping,
    * the row details): the next root listing filters or arranges the
    * overview it has, without checking the files (each keystroke of a search
-   * is one).
+   * is one) — unless a {@link refresh} since the last check said they may
+   * have changed, which no relist ever overrides.
    */
   private relist(): void {
-    this.rowsOnly = true;
     this._onDidChangeTreeData.fire(undefined);
   }
-  /** Set by {@link relist}, cleared by {@link refresh} and by the root listing it was for. */
-  private rowsOnly = false;
+  /**
+   * Sticky: set by {@link refresh} (and before the first listing), cleared
+   * only by a root listing that really checks the files (a stat of each), and
+   * set again when the build that check started fails. A listing for how the
+   * rows look reuses the overview only while it is clear.
+   */
+  private filesMayHaveChanged = true;
 
   /** How the view groups the relationships; lists again when it changes. */
   setGrouping(grouping: RelationshipsGrouping): void {
@@ -414,15 +419,27 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
    */
   async loadOverview(): Promise<RelationshipsOverview> {
     if (this.building) await this.building.catch(() => undefined);
-    // Listed for how the rows look (a filter keystroke): the files were checked by the listing before.
-    const rowsOnly = this.rowsOnly && this.data?.signature !== undefined;
-    this.rowsOnly = false;
-    const signature = rowsOnly ? this.data!.signature : this.inputSignature();
+    // Nothing said the files may have changed since a listing checked them (only how the rows look
+    // changed: a filter keystroke): the overview stands without a look at the disk.
+    const check = this.filesMayHaveChanged || this.data?.signature === undefined;
+    // Cleared before the stat, so a refresh() that lands while the build below runs is checked next time.
+    if (check) this.filesMayHaveChanged = false;
+    let signature: string | undefined;
+    try {
+      signature = check ? this.inputSignature() : this.data!.signature;
+    } catch (err) {
+      this.filesMayHaveChanged = true;
+      throw err;
+    }
     if (!this.data || signature === undefined || this.data.signature !== signature) {
       const build = this.build(signature);
       this.building = build;
       try {
         await build;
+      } catch (err) {
+        // Not worked out: the overview kept is still the old one, so the next listing looks again.
+        this.filesMayHaveChanged = true;
+        throw err;
       } finally {
         if (this.building === build) this.building = undefined;
       }
