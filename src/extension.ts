@@ -2567,6 +2567,8 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   editorProviderForFeedback = editorProvider;
   // The detail panel's "Reviewed by" reads the same CODEOWNERS as the Table Library's tooltips.
   editorProvider.useCodeOwners(codeOwners);
+  // The Relationships view parses the files its build reads in the canvases' worker pool (a 3 MB relationships file off the host thread).
+  relationshipsProvider.useParsePool(() => editorProvider.dbmlParsePool());
   // A watcher's refresh that throws is said on the open canvases, not only in the log.
   setRefreshFailureSink((kind) => editorProvider.noteRefreshFailed(kind));
 

@@ -91,6 +91,9 @@ import {
 } from '../services/treeSearch';
 import { FILTER_COMMANDS, noMatchItem } from './sidebarFilter';
 import { DEFAULT_ROW_DETAILS, type RowDetails } from './rowDetails';
+import { ParseCancellation, type DbmlParsePool } from '../services/dbmlParsePool';
+import type { DbmlParseJob } from '../services/dbmlParseJob';
+import { PREFETCH_MIN_BYTES, prefetchReadings } from '../services/libraryPrefetch';
 
 const treeLog = createLogger('Relationships');
 
@@ -282,6 +285,23 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
 
   /** Under each table (the default), or by the relationships file that stores them. */
   private grouping: RelationshipsGrouping = 'table';
+  /** The DBML parse pool (the editor provider's), asked for at each build; null or absent: everything parses here. */
+  private parsePool: (() => DbmlParsePool | null) | undefined;
+  /** The prefetch under way, cancelled when the view is disposed. */
+  private prefetchCancellation: ParseCancellation | undefined;
+  /** How many builds had their files parsed in the pool first (tests). */
+  prefetches = 0;
+
+  /**
+   * Parse the files a build reads that are not read yet in worker threads
+   * first (`prefetchReadings`), so the build that follows is served from
+   * the caches and the extension host never parses a 3 MB relationships
+   * file in one call. Without a pool (tests, a dev host before a build),
+   * or when it fails, the build parses here, in slices, as before.
+   */
+  useParsePool(pool: () => DbmlParsePool | null): void {
+    this.parsePool = pool;
+  }
   /** Told apart by identity: the homes {@link loadOverview} read, by lower-cased library reference. */
   private libraryHomes: ReadonlyMap<string, TableHome & { readonly name: string }> | undefined;
 
@@ -479,6 +499,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
 
   /** Work the overview out from the files, a slice at a time; `signature` is what they were when it began. */
   private async build(signature: string | undefined): Promise<void> {
+    await this.prefetchOffThread();
     await this.readUnreadTables();
     const start = Date.now();
     const service = this.tableLibraryService;
@@ -1099,6 +1120,59 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
   }
 
   /**
+   * Before a build: the relationships files and DBML table files it would
+   * parse here, parsed in the pool instead when there is enough of them to
+   * pay for it ({@link PREFETCH_MIN_BYTES}); each reading goes into the
+   * library's caches (`acceptReading`, which takes it only for the file as it
+   * still is). Never throws: a failed or cancelled job leaves its file to the
+   * build, which parses it here as before.
+   */
+  private async prefetchOffThread(): Promise<void> {
+    const service = this.tableLibraryService as Partial<TableLibraryService>;
+    let pool: DbmlParsePool | null | undefined;
+    try {
+      pool = this.parsePool?.();
+    } catch {
+      pool = null;
+    }
+    if (!pool || !pool.available() || typeof service.acceptReading !== 'function' || typeof service.hasCurrentReading !== 'function'
+      || typeof service.tableParseJob !== 'function' || !service.dirExists?.()) return;
+    const jobs: DbmlParseJob[] = [];
+    let bytes = 0;
+    const size = (filePath: string): number => { try { return fs.statSync(filePath).size; } catch { return 0; } };
+    try {
+      const listed = (): void => {
+        for (const filePath of service.listRelationshipsFiles?.() ?? []) {
+          if (service.hasCurrentReading!(filePath)) continue;
+          jobs.push({ kind: 'relationships', filePath });
+          bytes += size(filePath);
+        }
+        for (const entry of service.unreadTableFiles?.() ?? []) {
+          if (entry.storage !== 'dbml') continue;
+          jobs.push(service.tableParseJob!(entry.filePath));
+          bytes += size(entry.filePath);
+        }
+      };
+      if (typeof service.withIndexSnapshot === 'function') service.withIndexSnapshot(listed); else listed();
+    } catch {
+      return;
+    }
+    if (jobs.length === 0 || bytes < PREFETCH_MIN_BYTES) return;
+    const cancellation = new ParseCancellation();
+    this.prefetchCancellation = cancellation;
+    const start = Date.now();
+    try {
+      const taken = await prefetchReadings(service as TableLibraryService, pool, jobs, { cancellation });
+      this.prefetches++;
+      treeLog.debug(`Parsed ${plural(taken, 'file')} of ${jobs.length} off the host thread in ${elapsedMs(start)} ms`);
+    } catch {
+      // The build reads what is not cached, here.
+    } finally {
+      if (this.prefetchCancellation === cancellation) this.prefetchCancellation = undefined;
+    }
+  }
+
+  /**
    * Read the table files no render has read yet, a slice at a time, so the
    * first listing of a large library leaves the extension host responsive
    * (the view shows its progress bar meanwhile).
@@ -1134,6 +1208,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
   }
 
   dispose(): void {
+    this.prefetchCancellation?.cancel();
     this._onDidChangeTreeData.dispose();
     this._onDidFilter.dispose();
   }
