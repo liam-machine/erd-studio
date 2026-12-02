@@ -27,6 +27,7 @@
 import * as fs from 'fs';
 
 import { createLogger } from './logger';
+import { diskSpeedLine } from './trace';
 
 const warmUpLog = createLogger('Table Library');
 
@@ -182,7 +183,7 @@ export class LibraryWarmUp<E> {
         attached = true;
         this.library.warmLibraryAttachment();
       } else {
-        warmUpLog.info(`Background read of the Table Library finished: ${this.filesRead} file(s) in ${this.slices} slice(s), ${Math.round(this.now() - begun)} ms after it started`);
+        warmUpLog.info(`Background read of the Table Library finished: ${this.filesRead} file(s) in ${this.slices} slice(s), ${Math.round(this.now() - begun)} ms after it started. Disk: ${diskSpeedLine()}`);
         return 'done';
       }
       await yieldToEventLoop();

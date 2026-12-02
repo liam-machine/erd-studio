@@ -262,7 +262,9 @@ import { applyFileWrites } from './providers/applyFileWrites';
 import type { FileWrite } from './services/fileWrites';
 import { isErdStudioSaving, saveDocumentByUri } from './providers/documentSave';
 import { dirtyFiles, openOrDiskText } from './providers/dirtyDocuments';
-import { log, elapsedMs, setLogSink } from './services/logger';
+import { log, elapsedMs, setLogSink, setLogLevel, createLogger, type LogLevel } from './services/logger';
+import { startHostLagMonitor } from './services/hostLag';
+import { diskSpeedLine } from './services/trace';
 import { registerDbmlFormatting } from './providers/dbmlFormattingProvider';
 import { dbmlFileIcon } from './providers/dbmlFileKinds';
 import { LOG_CHANNEL_NAME, SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from './services/showLogs';
@@ -1556,6 +1558,18 @@ export function _activationOverForTests(): Promise<void> {
   return activationOver;
 }
 
+/** A `vscode.LogLevel` (0 Off … 5 Error) as the logger's own level. */
+function logLevelOfChannel(level: vscode.LogLevel | undefined): LogLevel | 'off' {
+  switch (level) {
+    case vscode.LogLevel.Off: return 'off';
+    case vscode.LogLevel.Trace: return 'trace';
+    case vscode.LogLevel.Debug: return 'debug';
+    case vscode.LogLevel.Warning: return 'warn';
+    case vscode.LogLevel.Error: return 'error';
+    default: return 'info';
+  }
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   resetHeldCommands();
   let carriedOn = false;
@@ -1625,10 +1639,23 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   void vscode.commands.executeCommand('setContext', WALKTHROUGH_READY_CONTEXT_KEY, true);
   const outputChannel = vscode.window.createOutputChannel(LOG_CHANNEL_NAME, { log: true });
   setLogSink(outputChannel);
-  context.subscriptions.push(outputChannel, { dispose: () => { setLogSink(undefined); } });
+  // The channel's own level (Developer: Set Log Level… → ERD Studio) decides
+  // which lines are built at all, so debug and trace cost nothing until asked for.
+  const followLogLevel = (): void => setLogLevel(logLevelOfChannel(outputChannel.logLevel));
+  followLogLevel();
+  const logLevelSubscription = outputChannel.onDidChangeLogLevel?.(() => {
+    followLogLevel();
+    log.info(`Log level is now ${logLevelOfChannel(outputChannel.logLevel)}`);
+  });
+  // Says in the log when the extension host stops answering, and what ERD Studio was doing.
+  // Each gap is also counted, in numbers only, by usage telemetry (a no-op until its service starts below).
+  const hostLag = startHostLagMonitor({ logger: createLogger('Host'), onBlock: (block) => telemetry.hostWait(block) });
+  context.subscriptions.push(outputChannel, hostLag, { dispose: () => { logLevelSubscription?.dispose(); setLogSink(undefined); } });
   log.info(
     `ERD Studio ${String(context.extension.packageJSON.version ?? 'unknown')} activating ` +
-      `(VS Code ${vscode.version}, ${process.platform} ${process.arch})`,
+      `(VS Code ${vscode.version}, ${process.platform} ${process.arch}, ${os.release()}, ` +
+      `${os.cpus().length} CPU threads, ${Math.round(os.totalmem() / 2 ** 30)} GB memory, Node ${process.versions.node}, ` +
+      `${vscode.env.remoteName ?? 'local'}, log level ${logLevelOfChannel(outputChannel.logLevel)})`,
   );
 
   // Auto-recover from extension updates that orphaned an open domain canvas.
@@ -6525,6 +6552,8 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     );
   }
   // The whole of activation, to its last statement (the summary above is part way).
+  // Before the last line (tests and readers take `Activated in` as activation's end): how quick the disk answered.
+  log.info(`Disk: ${diskSpeedLine()}`);
   log.info(`Activated in ${elapsedMs(activationStart)} ms`);
 }
 

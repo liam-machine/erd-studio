@@ -49,7 +49,8 @@ import { tableFileErrorTip } from '../commands/openModelFile';
 import type { LayerConfig } from '../types/layer';
 import type { DbmlFileIconResolver } from './dbmlFileKinds';
 import { layerSwatchIcon } from './layerSwatch';
-import { createLogger, elapsedMs, plural } from '../services/logger';
+import { createLogger, plural } from '../services/logger';
+import { took } from '../services/trace';
 import { FILTER_COMMANDS, noMatchItem } from './sidebarFilter';
 import { DEFAULT_ROW_DETAILS, type RowDetails } from './rowDetails';
 import {
@@ -531,7 +532,7 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
       // The library's own rows, not the filter's: "No tables yet" shows only for an empty library.
       rows = full.length;
       this.tableTotal = tablesIn(full);
-      treeLog.debug(`Listed ${plural(children.length, 'row')} in ${elapsedMs(start)} ms${cold ? ' (library read from scratch)' : ''}${query ? ' (filtered)' : ''}`);
+      took(treeLog, start, () => `Listed ${plural(children.length, 'row')}${cold ? ' (library read from scratch)' : ''}${query ? ' (filtered)' : ''}`);
       this._onDidFilter.fire(query && filtered
         ? { query, shown: filtered.shown, total: filtered.total, ...(this.filterRead ? { reading: true } : {}) }
         : undefined);

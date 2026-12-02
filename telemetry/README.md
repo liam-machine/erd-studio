@@ -1468,7 +1468,7 @@ Appended to `FEATURES` after the 2.0.0 list above (in
 the same terms: fixed keys, never a name, a path, a message or a count of
 tables (a size is one of a few fixed ranges: a failed layout's, below, and the
 project's, #331, near the end; a time is a fixed range too, #333, and so is how
-far a folder walk had got, #347, and how long a blank tab stayed open, #364,
+far a folder walk had got, #347, and how long a blank tab stayed open, #364, and how long the extension host was held,
 at the end). Deploy the
 Worker before the extension release that records them, or their counts are
 dropped. The failed-layout codes, the dbt search failure reasons and the canvas
@@ -2149,6 +2149,50 @@ Never a path, a folder count or a time.
 # How often the look stops early, and what users do then, per OS (installs, last 28 days)
 npx wrangler d1 execute erd-studio-telemetry --remote --command \
   "SELECT h.os, COUNT(DISTINCT h.install_id) AS installs, COUNT(DISTINCT CASE WHEN json_extract(h.features,'$.dbtLookStopped') IS NOT NULL THEN h.install_id END) AS stopped, COUNT(DISTINCT CASE WHEN json_extract(h.features,'$.dbtLookLonger') IS NOT NULL THEN h.install_id END) AS looked_longer, COUNT(DISTINCT CASE WHEN json_extract(h.features,'$.dbtLookLongerFound') IS NOT NULL THEN h.install_id END) AS found FROM heartbeats h WHERE COALESCE(h.dev, 0) = 0 AND h.day >= date('now','-28 day') AND json_extract(h.features,'$.versionMixed') IS NULL GROUP BY h.os"
+```
+
+**How often the extension host was held** (added after 2.0.14). A Windows
+user with a 2,202-table library reported minutes-long opens, 30 s before a
+diagram's first log line and 30 s saves: the shape of an extension host whose
+one thread was held, by us or by another extension, or never given a turn.
+`noReadyHostHeld` (#364) sees that only at a panel's 30 s mark. The host-lag
+monitor (`src/services/hostLag.ts`, started at activation) runs a 250 ms timer
+for the whole session and measures how late it fires. Every gap of 1 s or more
+is counted under one of these keys (`hostWaitFeature` in
+`telemetryPayload.ts`), whether or not the monitor wrote a log line for it.
+`busy` means the process used CPU for at least a quarter of the gap (the
+thread was really running something); `idle` means it hardly ran at all.
+"ERD Studio work" means a span from `src/services/trace.ts` (a diagram load, a
+save, a library read, …) overlapped the gap; the span's name stays in the
+user's log. Range edges as `canvasLoad*`: the upper edge is in the range.
+Counted each time (up to 100 a key a day), off the onboarding trail; never a
+time, a CPU figure, a span's name, a name or a path. An oversized body's trim
+(`trimHeartbeat`) keeps them (`HOST_WAIT_FEATURES`), like the #364 keys.
+
+- `hostBusyErd1to5s` — the host was busy for 1 to 5 s while ERD Studio work was running.
+- `hostBusyErd5to30s` — the same, over 5 s and at most 30 s.
+- `hostBusyErd30to120s` — the same, over 30 s and at most 2 min.
+- `hostBusyErdOver120s` — the same, over 2 min.
+- `hostBusyOther1to5s` — the host was busy for 1 to 5 s with no ERD Studio span open: another extension, VS Code's own work in the host, or ERD Studio work no span times yet.
+- `hostBusyOther5to30s` — the same, over 5 s and at most 30 s.
+- `hostBusyOther30to120s` — the same, over 30 s and at most 2 min.
+- `hostBusyOtherOver120s` — the same, over 2 min.
+- `hostStarved` — the host hardly ran for 1 s to 2 min (`idle`): the machine was too busy elsewhere to give it a turn (or a short sleep). An idle gap over 2 min is sleep or hibernation and counts nothing, so closing a laptop lid never counts. Whether ERD Studio work was open is not split for it: a starved host is not running anyone's work.
+
+How to read them:
+
+- **The key signal is `hostBusyErd30to120s` + `hostBusyErdOver120s`**: installs on which ERD Studio itself held the host for over 30 s. Read it beside `os`, `libraryTables*`, `diagramTables*`, `canvasLoad*`, `canvasLoadSlow*` and `noReadyHostHeld`: the fix is in how large projects are read.
+- **`hostBusyOther*` without `hostBusyErd*`** points at another extension (or at ERD Studio work with no span yet: when it comes with slow opens or saves, add spans before blaming others).
+- **Mostly `hostStarved`** says the machine, not the host's work: a busy or throttled computer, a virus scanner, a VM. No code change of ours helps that.
+- **Never count keys as events across a day boundary or as time.** A gap is counted on the UTC day the timer fires after it. One gap can overlap several spans; it counts once.
+- **On Windows a busy-looking long gap can still be sleep**: Node's monotonic clock may keep running while the machine sleeps there (unverified), but CPU does not, so a sleep reads `idle` and over 2 min counts nothing. A gap whose CPU is mostly another thread's (the manifest worker, a SQL import worker) reads `busy` although the main thread may have been free: CPU is the process's, every thread.
+- **A heartbeat may now carry only these keys** on a day with no activation (a window left open past midnight UTC): it is a reporting row, not an active one (`canvas_opens` is 0).
+- An older client sends none: read them only from the first release that carries them (`ext_version`). Gaps before the telemetry service starts, shortly after the monitor in `activate()`, are not counted.
+
+```bash
+# How often the host was held, by whom and how long, per OS (installs and counts, last 28 days)
+npx wrangler d1 execute erd-studio-telemetry --remote --command \
+  "SELECT h.os, j.key, COUNT(DISTINCT h.install_id) AS installs, SUM(j.value) AS gaps FROM heartbeats h, json_each(h.features) j WHERE h.day >= date('now','-28 days') AND h.day < date('now') AND COALESCE(h.dev, 0) = 0 AND j.key LIKE 'host%' GROUP BY 1, 2 ORDER BY 1, 2"
 ```
 
 ## The local archive
