@@ -276,8 +276,11 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
   private unreadQueue: Array<{ name: TableId | string; dbml: boolean }> = [];
   private unreadQueued = new Set<string>();
   private unreadFound = false;
-  /** The last root listing's unread table rows, each with its file: read when its parent is listed. */
-  private unreadRows = new WeakMap<TableLibraryTableNode, { name: TableId | string; dbml: boolean }>();
+  /**
+   * Every listed table row whose file its root listing had not read, with that file: read when the row is
+   * drawn. Kept across root listings (a row drawn from an earlier listing is still read), never replaced.
+   */
+  private readonly unreadRows = new WeakMap<TableLibraryTableNode, { name: TableId | string; dbml: boolean }>();
   /** The sidebar filter (session only), or undefined while every table shows. */
   private filterQuery: TreeQuery | undefined;
   /** Counts filter changes: part of a filtered row's id, so VS Code shows every ancestor expanded. */
@@ -664,8 +667,7 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
     const peek = typeof this.tableLibraryService.peekTableFileError === 'function';
     const unread: Array<{ name: TableId | string; dbml: boolean }> = [];
     // Each unread row's file: read when the row is drawn (its parent listed), not every one at once.
-    const unreadRows = new WeakMap<TableLibraryTableNode, { name: TableId | string; dbml: boolean }>();
-    this.unreadRows = unreadRows;
+    const unreadRows = this.unreadRows;
     const toNode = (entry: TableFileEntry): TableLibraryTableNode => {
       // Told apart by identity, each row reads its own file, never its namesake's in another schema folder.
       const id = usage.byIdentity && !entry.shadowedBy ? tableIdOfEntry(entry) : undefined;

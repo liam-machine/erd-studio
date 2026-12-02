@@ -183,6 +183,20 @@ describe('Table Library tree with the real library', () => {
     provider.dispose();
   });
 
+  it('reads a drawn row\'s file even when another root listing came between its listing and its drawing', async () => {
+    const { subjectAreaService, tableLibraryService } = services();
+    const provider = new TableLibraryTreeProvider(tableLibraryService, subjectAreaService, root, '.erd-studio');
+    const read = vi.spyOn(tableLibraryService, 'getTableFileError');
+    const listed = nodes(provider);
+    // Something else lists the root meanwhile (a reveal, the other sidebar); then the first listing's rows are drawn.
+    nodes(provider);
+    for (const row of listed) provider.getTreeItem(row);
+    await settle();
+    expect(read).toHaveBeenCalledTimes(21);
+    expect(nodes(provider).find((n) => n.name === 'broken')?.fileError?.kind).toMatch(/^dbml/);
+    provider.dispose();
+  });
+
   it('renders nothing again when every file it had not read is fine', async () => {
     fs.rmSync(path.join(semantic, 'gold/tables/gold/broken.dbml'));
     const { subjectAreaService, tableLibraryService } = services();
