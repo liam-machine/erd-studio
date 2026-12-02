@@ -19,6 +19,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
+import * as path from 'path';
 import * as DbmlParse from '@dbml/parse';
 
 import { _resetMockWorkspace, createMockTextDocument, createMockWebviewPanel } from '../__mocks__/vscode';
@@ -129,6 +130,27 @@ describe('opening the hub diagram with the parse pool', () => {
     expect(types.lastIndexOf('loading')).toBeLessThan(types.indexOf('domainLoaded'));
     parses.dispose();
   });
+
+  it('through the real built worker (dist/dbmlParseWorker.js, built by test/globalSetup.ts): draws what an open without the pool draws', async () => {
+    const builtWorker = path.resolve(__dirname, '../../dist/dbmlParseWorker.js');
+    expect(fs.existsSync(builtWorker)).toBe(true);
+    const inline = buildLargeLibraryProvider(lib.root);
+    const without = await openCanvas(inline.provider, lib.bigDiagram);
+    const { provider, library } = buildLargeLibraryProvider(lib.root);
+    const parses = new DbmlParsePool({ workerPath: builtWorker, size: 2 });
+    provider.useParsePool(parses);
+    try {
+      const { result: canvas, texts } = await hostParses(() => openCanvas(provider, lib.bigDiagram));
+      expect(parses.started).toBeGreaterThan(0);
+      // Every table and relationships file came from the worker threads.
+      expect(texts.filter((t) => /^\s*Table\s/m.test(t))).toEqual([]);
+      expect(texts.filter((t) => t.startsWith('// ERD Studio relationships'))).toEqual([]);
+      expect(tableFilesRead(library, lib.semantic)).toEqual(tableFilesRead(inline.library, lib.semantic));
+      expect(drawn(canvas.posted)).toEqual(drawn(without.posted));
+    } finally {
+      parses.dispose();
+    }
+  }, 60_000);
 
   it('a small diagram stays in the host thread: no worker, no progress', async () => {
     const { provider } = buildLargeLibraryProvider(lib.root);

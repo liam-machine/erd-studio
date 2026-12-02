@@ -21,7 +21,7 @@ import { TableLibraryService } from '../../src/services/logicalModelService';
 import { runDbmlParseJob } from '../../src/services/dbmlParseJob';
 import { DbmlParsePool, ParseCancellation } from '../../src/services/dbmlParsePool';
 import { prefetchReadings } from '../../src/services/libraryPrefetch';
-import { FakeParseWorker } from './parseWorkerFakes';
+import { FakeParseWorker, acrossThreads } from './parseWorkerFakes';
 
 const REPO = path.resolve(__dirname, '../..');
 const BUILT_WORKER = path.join(REPO, 'dist', 'dbmlParseWorker.js');
@@ -77,7 +77,7 @@ describe('a reading made by the parse job is the reading the library makes in th
     expect(all.length).toBeGreaterThan(8);
   });
 
-  it('for every DBML table and relationships file of every fixture and example project (the job in-process)', () => {
+  it('for every DBML table and relationships file of every fixture and example project (the job in-process, across the thread boundary)', () => {
     let files = 0;
     for (const root of all) {
       const { library, tables, relationships } = libraryFiles(root);
@@ -86,8 +86,8 @@ describe('a reading made by the parse job is the reading the library makes in th
       for (const f of tables) (own as unknown as { readDbmlTableFile(p: string): unknown }).readDbmlTableFile(f);
       for (const f of relationships) own.readRelationshipsFile(f);
       const viaJob = library();
-      for (const f of tables) expect(viaJob.acceptReading(runDbmlParseJob(viaJob.tableParseJob(f))), f).toBe(true);
-      for (const f of relationships) expect(viaJob.acceptReading(runDbmlParseJob({ kind: 'relationships', filePath: f })), f).toBe(true);
+      for (const f of tables) expect(viaJob.acceptReading(acrossThreads(runDbmlParseJob(viaJob.tableParseJob(f)))), f).toBe(true);
+      for (const f of relationships) expect(viaJob.acceptReading(acrossThreads(runDbmlParseJob({ kind: 'relationships', filePath: f }))), f).toBe(true);
       // Strictly equal: no key missing or added (a relationships reading crosses threads as JSON text).
       expect(cachedReadings(viaJob, [...tables, ...relationships]), root).toStrictEqual(cachedReadings(own, [...tables, ...relationships]));
       // And the library reads nothing again: the reading is current.
@@ -97,11 +97,14 @@ describe('a reading made by the parse job is the reading the library makes in th
     expect(files).toBeGreaterThan(100);
   });
 
-  it.skipIf(!fs.existsSync(BUILT_WORKER))('through the real built worker (dist/dbmlParseWorker.js)', async () => {
+  it('through the real built worker (dist/dbmlParseWorker.js), for every project', async () => {
+    // Built by test/globalSetup.ts: never skipped, so CI's test job (which runs no `npm run build`) loads it too.
+    expect(fs.existsSync(BUILT_WORKER)).toBe(true);
     const pool = new DbmlParsePool({ workerPath: BUILT_WORKER, size: 2 });
     try {
-      for (const root of all.slice(0, 6)) {
+      for (const root of all) {
         const { library, tables, relationships } = libraryFiles(root);
+        if (tables.length + relationships.length === 0) continue;
         const own = library();
         for (const f of tables) (own as unknown as { readDbmlTableFile(p: string): unknown }).readDbmlTableFile(f);
         for (const f of relationships) own.readRelationshipsFile(f);
@@ -114,7 +117,7 @@ describe('a reading made by the parse job is the reading the library makes in th
     } finally {
       pool.dispose();
     }
-  }, 60_000);
+  }, 120_000);
 });
 
 describe('the pool', () => {
