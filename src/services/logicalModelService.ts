@@ -640,6 +640,18 @@ export class TableLibraryService {
   /** Bumped by every invalidation (a file ERD Studio or someone else changed): {@link listTablesWithFilesSliced} gives up when it moves. */
   private invalidations = 0;
   /**
+   * When each file was last said to have changed (invalidated, or primed
+   * with a reading after an own write), by resolved path, on
+   * {@link readPlanClock}; and when every file, or every relationships file,
+   * was. A reading made elsewhere of a job planned before that is refused
+   * ({@link acceptReading}): the file may have been rewritten to the same
+   * size inside one mtime tick, which its signature cannot tell.
+   */
+  private readPlanClock = 0;
+  private readonly changedAt = new Map<string, number>();
+  private everythingChangedAt = 0;
+  private relationshipsChangedAt = 0;
+  /**
    * The mtime + size each `.yml` was last read at, whether it parsed or not
    * (a file that throws keeps no {@link cache} entry), so
    * {@link peekTableFileError} can tell a file read in this version from one
@@ -1007,6 +1019,8 @@ export class TableLibraryService {
     this.invalidations++;
     if (name === undefined) {
       log.debug('[Table Library] Every cached table read dropped (a bulk change)');
+      this.everythingChangedAt = ++this.readPlanClock;
+      this.changedAt.clear();
       this.namingMemo = undefined;
       this.storageMemo = undefined;
       this.attachMemo = undefined;
@@ -1064,6 +1078,7 @@ export class TableLibraryService {
     let indexStale = false;
     for (const given of paths) {
       const resolved = path.resolve(given);
+      this.noteChanged(resolved);
       let dropped = false;
       for (const key of new Set([given, resolved])) {
         if (this.cache.delete(key)) dropped = true;
@@ -1131,14 +1146,21 @@ export class TableLibraryService {
     this.invalidations++;
     this.attachMemo = undefined;
     if (filePath === undefined) {
+      this.relationshipsChangedAt = ++this.readPlanClock;
       this.relationshipsCache.clear();
       this.relationshipsNames.clear();
       return;
     }
+    this.noteChanged(path.resolve(filePath));
     for (const key of new Set([filePath, path.resolve(filePath)])) {
       this.relationshipsCache.delete(key);
       this.relationshipsNames.delete(key);
     }
+  }
+
+  /** Record that `resolved` changed now ({@link changedAt}). */
+  private noteChanged(resolved: string): void {
+    this.changedAt.set(resolved, ++this.readPlanClock);
   }
 
   /**
@@ -1362,10 +1384,25 @@ export class TableLibraryService {
   // Readings made elsewhere (the parse worker): a cache warmer, nothing more
   // -------------------------------------------------------------------------
 
-  /** The job that reads the DBML table file `filePath` exactly as {@link readDbmlTableFile} does (its stem and schema folder). */
+  /**
+   * The job that reads the DBML table file `filePath` exactly as
+   * {@link readDbmlTableFile} does (its stem and schema folder), stamped
+   * with the moment it was planned ({@link acceptReading}).
+   */
   tableParseJob(filePath: string): DbmlParseJob {
     const schemaFolder = dbmlTreePathOf(this.semanticRelative(filePath))?.schema;
-    return { kind: 'table', filePath, stem: dbmlStem(path.basename(filePath)), ...(schemaFolder !== undefined ? { schemaFolder } : {}) };
+    return { kind: 'table', filePath, stem: dbmlStem(path.basename(filePath)), ...(schemaFolder !== undefined ? { schemaFolder } : {}), generation: this.readPlanClock };
+  }
+
+  /** The job that reads the relationships file `filePath` as {@link readRelationshipsFile} does, stamped like {@link tableParseJob}. */
+  relationshipsParseJob(filePath: string): DbmlParseJob {
+    return { kind: 'relationships', filePath, generation: this.readPlanClock };
+  }
+
+  /** Whether `filePath` was said to have changed after the moment `generation` ({@link changedAt}). */
+  private changedSince(filePath: string, generation: number, kind: DbmlParseJob['kind']): boolean {
+    const at = Math.max(this.changedAt.get(path.resolve(filePath)) ?? 0, this.everythingChangedAt, kind === 'relationships' ? this.relationshipsChangedAt : 0);
+    return at > generation;
   }
 
   /** Whether the library holds a reading of `filePath` (a table or relationships file) for the file as it is now. */
@@ -1381,12 +1418,19 @@ export class TableLibraryService {
    * worker) into the cache the service's own read would have filled, with the
    * same bookkeeping. Taken only when the file's signature now is the one
    * taken before it was read (a file changed meanwhile is read again by the
-   * next lookup, in this thread) and no current reading is there already.
-   * Returns whether it was taken. The synchronous reads stay the one source
-   * of truth: this can only spare them a parse.
+   * next lookup, in this thread), no current reading is there already, and
+   * nothing said the file changed after its job was planned (an
+   * invalidation, or an own write's primed reading): a rewrite to the same
+   * size inside one mtime tick (1–2 s on HFS+, FAT, some network shares)
+   * keeps the signature, and the in-thread read, which always reads again
+   * after an invalidation, never served the old text. A result of a job not
+   * planned here (no `generation`) is refused. Returns whether it was taken.
+   * The synchronous reads stay the one source of truth: this can only spare
+   * them a parse.
    */
   acceptReading(result: DbmlParseResult): boolean {
     const { filePath } = result;
+    if (result.generation === undefined || this.changedSince(filePath, result.generation, result.kind)) return false;
     if (result.signature === null || fileSignature(filePath) !== result.signature || this.hasCurrentReading(filePath)) return false;
     const signature = result.signature;
     if (result.kind === 'table') {
@@ -1441,7 +1485,7 @@ export class TableLibraryService {
       });
       const relationships = this.relationshipsFilesNaming(members.map((m) => m.name)).flatMap((filePath) => {
         const size = sized(filePath);
-        return size === undefined ? [] : [{ job: { kind: 'relationships' as const, filePath }, size }];
+        return size === undefined ? [] : [{ job: this.relationshipsParseJob(filePath), size }];
       });
       return { tables, relationships };
     });
@@ -2461,6 +2505,8 @@ export class TableLibraryService {
         continue;
       }
       this.relationshipsCache.set(filePath, { signature, reading: readRelationshipsDbml(text) });
+      // A reading newer than any planned before now: one of those arriving later is refused.
+      this.noteChanged(path.resolve(filePath));
       this.onRelationshipsRead?.(filePath);
     }
   }
@@ -2476,6 +2522,7 @@ export class TableLibraryService {
       const signature = fileSignature(w.path);
       if (signature === null) continue;
       this.relationshipsCache.set(w.path, { signature, reading: readRelationshipsDbml(w.text) });
+      this.noteChanged(path.resolve(w.path));
       this.onRelationshipsRead?.(w.path);
     }
   }

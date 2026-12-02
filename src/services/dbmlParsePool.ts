@@ -129,7 +129,9 @@ export class DbmlParsePool {
    */
   parse(job: DbmlParseJob, cancellation?: ParseCancellation): Promise<DbmlParseResult | undefined> {
     if (!this.available()) return Promise.resolve(undefined);
-    const key = `${job.kind}\u0000${job.filePath}\u0000${librarySignature(job.filePath) ?? '-'}`;
+    // One job per file version and planning moment: a job planned after the library was told the file
+    // changed (same signature: a same-size rewrite inside one mtime tick) reads it again.
+    const key = `${job.kind}\u0000${job.filePath}\u0000${librarySignature(job.filePath) ?? '-'}\u0000${job.generation ?? '-'}`;
     let entry = this.jobs.get(key);
     if (!entry) {
       let settle!: (result: DbmlParseResult | undefined) => void;

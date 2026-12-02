@@ -47,7 +47,7 @@ export interface PrefetchProgress {
  * The API other host code uses ("parse these files, fill the caches, then
  * read as usual"): the background warm-up or the sidebar may pass any table
  * or relationships files (`TableLibraryService.tableParseJob(path)`,
- * `{ kind: 'relationships', filePath }`).
+ * `relationshipsParseJob(path)`: a job the library did not plan is refused).
  */
 export async function prefetchReadings(
   library: Pick<PrefetchLibrary, 'acceptReading'>,
