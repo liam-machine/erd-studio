@@ -27,6 +27,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Changed
 
+- **A diagram you open goes ahead of background reading, and never waits on it for long.** In a project with a very large table library, ERD Studio reads a diagram's files in the background. A diagram you open now goes ahead of the side panel's and other background reading, and when the background reading gives nothing back for 30 seconds (a very busy or very slow computer), the diagram stops waiting for it and is read the usual way. (#398)
 - **The Columns menu has no "All columns" tick any more: type `*` in Name matches to show every column.** The tick showed the same columns as `*` by a second route, and greyed out the rest of the menu while it was on. A diagram showing every column now opens the menu with `*` in the box; clear it to go back to the keys you had ticked. The button still reads **All**. (#408)
 
 ## 2.0.17 — 2026-12-03
