@@ -18,12 +18,23 @@ import { useSend } from './useMessageBus';
 import { useEditorStore } from '../store/editorStore';
 import { answerFirstPaint, notePageHidden } from '../lib/paintTiming';
 
-export function useFirstPaintTiming(): void {
-  const send = useSend();
+/**
+ * Whether the diagram is drawn: React Flow has measured every table, or the
+ * diagram has nothing to draw. The timing below and the loading screen's
+ * cover (App's `LoadingCover`) share it, so the cover lifts on the very
+ * render the timing calls drawn.
+ */
+export function useDiagramDrawn(): boolean {
   const domain = useEditorStore((s) => s.domain);
   const nodeCount = useEditorStore((s) => s.nodes.length);
-  const onScreen = useEditorStore((s) => s.canvasOnScreen);
   const nodesInitialized = useNodesInitialized();
+  const empty = !!domain && domain.models.length === 0 && (domain.viewConfig.annotations ?? []).length === 0;
+  return !!domain && (empty || (nodeCount > 0 && nodesInitialized));
+}
+
+export function useFirstPaintTiming(): void {
+  const send = useSend();
+  const onScreen = useEditorStore((s) => s.canvasOnScreen);
 
   // Behind another tab (the host's canvasVisibility) or a hidden window: not timed.
   useEffect(() => {
@@ -37,8 +48,7 @@ export function useFirstPaintTiming(): void {
     return () => document.removeEventListener('visibilitychange', onChange);
   }, []);
 
-  const empty = !!domain && domain.models.length === 0 && (domain.viewConfig.annotations ?? []).length === 0;
-  const drawn = !!domain && (empty || (nodeCount > 0 && nodesInitialized));
+  const drawn = useDiagramDrawn();
   useEffect(() => {
     if (drawn) answerFirstPaint(send);
   }, [drawn, send]);

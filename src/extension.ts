@@ -13,7 +13,7 @@ import { TemplateService } from './services/templateService';
 import { DIAGRAMS_DROP_MIME_TYPES, LAYER_DRAG_MIME_TYPE, SubjectAreaTreeProvider, type TreeElement } from './providers/DomainTreeProvider';
 import { DeferredTreeDataProvider } from './providers/deferredTreeDataProvider';
 import { DBML_CONVERSION_DECLINED_KEY, DBML_OFFER_CONVERT_SETTING, SemanticEditorProvider } from './providers/SemanticEditorProvider';
-import { SemanticFileDecorationProvider } from './providers/SemanticFileDecorationProvider';
+import { cachedRelationshipsCount, SemanticFileDecorationProvider } from './providers/SemanticFileDecorationProvider';
 import { DiagramMembers } from './services/diagramMembers';
 import { CodeOwnersReader } from './services/codeOwners';
 import { tableHomesById, tableHomesOf, type TableHome } from './services/tableHomes';
@@ -2626,16 +2626,15 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     diagramMembers: (filePath) => diagramMembers.of(filePath),
     usage: tableUsage,
     listRelationshipsFiles: () => tableLibraryService.listRelationshipsFiles(),
-    relationshipsCount: (filePath) => {
-      const reading = tableLibraryService.readRelationshipsFile(filePath);
-      return reading && reading.readable ? reading.refs.length : undefined;
-    },
+    // Never a parse: a file's count shows once something has read it (onRelationshipsRead below).
+    relationshipsCount: cachedRelationshipsCount(tableLibraryService),
   }, {
     // Only this project's semantic dir: a same-named folder elsewhere in the workspace is not decorated.
     semanticRoot: path.join(workspaceRoot, semanticDir),
     tablesDirIsLayer: () => tableLibraryService.tablesDirIsLayer(),
   });
-  // A table, relationship or diagram changed: the counts are read again.
+  // A table, relationship or diagram changed, or a relationships file was read: the counts are read again.
+  tableLibraryService.onRelationshipsRead = () => decorationProvider.refreshFacts();
   context.subscriptions.push(
     tableLibraryProvider.onDidChangeTreeData(() => decorationProvider.refreshFacts()),
     treeProvider.onDidChangeTreeData(() => decorationProvider.refreshFacts()),
@@ -2982,11 +2981,13 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
 
   // A DBML relationships file changed externally: its Refs may belong to any
   // table (a Ref attaches wherever its owner is, from any file), so every open
-  // canvas is redrawn (§5.4). Never a table event.
+  // canvas is redrawn (§5.4). Never a table event. Only that file's reading is
+  // dropped (with the attach memo): the other files are checked against the
+  // disk on every read regardless, so a redraw never parses an unchanged one.
   const relationshipsChangedSubscription = fileWatcherService.onRelationshipsChanged(guardRefresh('Table', async ({ uri }) => {
     noteOutsideChange('change', uri.fsPath);
     draftGeneration.bump();
-    tableLibraryService.invalidateRelationships();
+    tableLibraryService.invalidateRelationships(uri.fsPath);
     await editorProvider.refreshAllOpenSubjectAreas();
     treeProvider.refresh();
     tableLibraryProvider.refresh();
@@ -4071,7 +4072,8 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         // Let go outside the sidebar: the canvas under that point adds the drag at once (not at the pointer's next move).
         released: (at) => editorProvider.libraryDragReleased(at),
       });
-      glassSidebar.setSource('relationships', relationshipsProvider);
+      // Listed only while its card is open: working the relationships out reads every table file.
+      glassSidebar.setSource('relationships', relationshipsProvider, undefined, { onlyWhileShown: true });
       glassSidebar.setSource('help', helpProvider);
       return { dispose: () => {} };
     })(),

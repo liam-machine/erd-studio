@@ -375,7 +375,7 @@ describe('the Relationships view', () => {
     expect(new Set(ids).size).toBe(4);
     expect(ids).toContain('erdStudio.relationships.table:ccc/addresse');
     const ccc = tables.find((t) => provider.getTreeItem(t).label === 'ccc.addresse')!;
-    expect(String(provider.getTreeItem(ccc).tooltip).split('\n')[0]).toBe('ccc.addresse — Bronze layer');
+    expect(String(provider.resolveTreeItem(provider.getTreeItem(ccc), ccc).tooltip).split('\n')[0]).toBe('ccc.addresse — Bronze layer');
     // ccc.kunde points at it; it points at bqs.addresse.
     const children: RelationshipsNode[] = await provider.getChildren(ccc);
     expect(children.map((c) => provider.getTreeItem(c).label).sort()).toEqual(['bqs.addresse', 'ccc.kunde']);

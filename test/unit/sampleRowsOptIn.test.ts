@@ -1,7 +1,9 @@
 /**
  * Sample rows (D37) are opt-in (guard G4 of the sample-rows plan): the
  * reader attaches them only for a caller that asks, and the extension asks
- * in one place, its table read (`TableLibraryService`).
+ * in one place, its table read (`TableLibraryService`, through
+ * `readTableDbmlText` in `dbmlParseJob.ts`, which the DBML parse worker runs
+ * too, so a reading made off the host thread is the same read).
  *
  * - Every `TableLibraryService` read carries rows: the canvas's, and the
  *   CLI's (doctor, inventory, diff, changes) and the MCP server's, which
@@ -58,7 +60,8 @@ describe('the one place the extension asks for rows', () => {
       }
     };
     for (const dir of ['src', 'webview', 'webview-draft', 'mcp-server/src']) if (fs.existsSync(path.join(ROOT, dir))) walk(path.join(ROOT, dir));
-    expect(hits).toEqual(['src/services/logicalModelService.ts']);
+    // TableLibraryService's read, through the one function it shares with the DBML parse worker (the same read, off the host thread).
+    expect(hits).toEqual(['src/services/dbmlParseJob.ts']);
   });
 });
 

@@ -41,11 +41,18 @@
  *
  * Read-only, like every view here. The data is {@link buildRelationshipsOverview}
  * over the library's tables (and, for a YAML/JSON project, the relationships
- * still kept in diagram files); table files never read yet are read first, a
- * slice at a time, so a large library never blocks the extension host.
+ * still kept in diagram files), worked out only when a view lists the rows
+ * and kept until the files it was read from change (a stat of each file,
+ * at each root listing, says whether any did). It is read a slice at a
+ * time (table files, each relationships file, the attach, then the tables),
+ * so a large library never blocks the extension host for long, and the
+ * listings that only change how the rows look (the filter, the grouping, the
+ * row details, a row expanded) never read anything again. Tooltips are built
+ * when a row is hovered ({@link resolveTreeItem}).
  */
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 
 import { classifySemanticFile } from '@erd-studio/core';
@@ -87,8 +94,29 @@ import { DEFAULT_ROW_DETAILS, type RowDetails } from './rowDetails';
 
 const treeLog = createLogger('Relationships');
 
-/** How long one slice of reading unread table files may run before yielding. */
-const READ_SLICE_MS = 50;
+/** How long one slice of reading table files may run before giving the event loop back. */
+const READ_SLICE_MS = 20;
+
+/** Give the event loop back (the timer as it is when called, so a test's fake timers drive it). */
+const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * A clock for one piece of sliced work: `breathe()` gives the event loop back
+ * once the slice has run {@link READ_SLICE_MS}, and resolves at once before
+ * that, so a small library is worked out without a single wait.
+ */
+function sliceClock(): { breathe(): Promise<void>; due(): boolean } {
+  let started = Date.now();
+  const due = (): boolean => Date.now() - started >= READ_SLICE_MS;
+  return {
+    due,
+    async breathe() {
+      if (!due()) return;
+      await yieldToEventLoop();
+      started = Date.now();
+    },
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Tree element types
@@ -205,6 +233,17 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
 
   /** The last root listing's overview, which every child listing reads. */
   private overview: RelationshipsOverview | undefined;
+  /**
+   * The overview as last worked out, with what it was read from (each
+   * table, relationships and diagram file's stat) and the library's
+   * identity keys and homes then. Every root listing reuses it while those
+   * files are unchanged.
+   */
+  private data: { signature: string | undefined; overview: RelationshipsOverview; identityKeys: ReadonlyMap<string, string>; libraryHomes: ReadonlyMap<string, TableHome & { readonly name: string }> | undefined } | undefined;
+  /** The build under way: a second listing meanwhile waits for it rather than reading everything twice. */
+  private building: Promise<void> | undefined;
+  /** How many times the overview was worked out from the files (tests: a listing that reuses it reads nothing). */
+  builds = 0;
   /** What the last root listing shows: {@link overview}, or while filtered the part of it that matches. */
   private listed: RelationshipsOverview | undefined;
   /** The sidebar filter (session only), or undefined while every relationship shows. */
@@ -251,15 +290,36 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     return this.identityKeys.get(table.toLowerCase()) ?? table;
   }
 
+  /**
+   * List the rows again. The overview is worked out again only when a
+   * listing finds the files it was read from changed (a stat each); a
+   * listing for the filter, the grouping, the row details or a row expanded
+   * reads nothing. A view nobody shows is never listed, so a change while
+   * the view is folded or hidden costs nothing until it shows.
+   */
   refresh(): void {
+    this.rowsOnly = false;
     this._onDidChangeTreeData.fire(undefined);
   }
+
+  /**
+   * List again for a change of how the rows look (the filter, the grouping,
+   * the row details): the next root listing filters or arranges the
+   * overview it has, without checking the files (each keystroke of a search
+   * is one).
+   */
+  private relist(): void {
+    this.rowsOnly = true;
+    this._onDidChangeTreeData.fire(undefined);
+  }
+  /** Set by {@link relist}, cleared by {@link refresh} and by the root listing it was for. */
+  private rowsOnly = false;
 
   /** How the view groups the relationships; lists again when it changes. */
   setGrouping(grouping: RelationshipsGrouping): void {
     if (this.grouping === grouping) return;
     this.grouping = grouping;
-    this.refresh();
+    this.relist();
   }
 
   getGrouping(): RelationshipsGrouping {
@@ -278,7 +338,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     if (next?.text === this.filterQuery?.text) return;
     this.filterQuery = next;
     this.filterGeneration++;
-    this.refresh();
+    this.relist();
   }
 
   /** The filter as typed (`''` when none). */
@@ -294,7 +354,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
   setRowDetails(mode: RowDetails): void {
     if (mode === this.rowDetails) return;
     this.rowDetails = mode;
-    this.refresh();
+    this.relist();
   }
 
   getRowDetails(): RowDetails {
@@ -323,40 +383,138 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
    * reference (its relationships already name their other ends so), with the
    * homes and identity keys the rows look up by that reference.
    */
-  private tablesByLibraryRef(): { tables: SemanticTable[]; homes: Map<string, TableHome & { name: string }>; keys: Map<string, string> } {
+  private async tablesByLibraryRef(): Promise<{ tables: SemanticTable[]; homes: Map<string, TableHome & { name: string }>; keys: Map<string, string> }> {
     const service = this.tableLibraryService;
     const tables: SemanticTable[] = [];
     const homes = new Map<string, TableHome & { name: string }>();
     const keys = new Map<string, string>();
-    for (const entry of service.listTableFiles()) {
-      if (entry.shadowedBy || entry.id === undefined) continue;
-      const ref = service.libraryRef(entry.id) ?? entry.name;
-      keys.set(ref.toLowerCase(), tableIdKey(entry.id));
-      if (entry.layer !== undefined) homes.set(ref.toLowerCase(), { layer: entry.layer, schema: entry.folder, name: entry.name });
-      const model = service.getTable(entry.id);
-      if (model) tables.push(ref === model.name ? model : { ...model, name: ref });
+    const snapshot = <T>(fn: () => T): T => (typeof service.withIndexSnapshot === 'function' ? service.withIndexSnapshot(fn) : fn());
+    const queue = snapshot(() => service.listTableFiles()).filter((entry) => !entry.shadowedBy && entry.id !== undefined);
+    while (queue.length > 0) {
+      const started = Date.now();
+      snapshot(() => {
+        while (queue.length > 0 && Date.now() - started < READ_SLICE_MS) {
+          const entry = queue.shift()!;
+          const ref = service.libraryRef(entry.id!) ?? entry.name;
+          keys.set(ref.toLowerCase(), tableIdKey(entry.id!));
+          if (entry.layer !== undefined) homes.set(ref.toLowerCase(), { layer: entry.layer, schema: entry.folder, name: entry.name });
+          const model = service.getTable(entry.id!);
+          if (model) tables.push(ref === model.name ? model : { ...model, name: ref });
+        }
+      });
+      if (queue.length > 0) await yieldToEventLoop();
     }
     return { tables, homes, keys };
   }
 
-  /** The overview the view shows, computed afresh (reading unread table files first). */
+  /**
+   * The overview the view shows: the one already worked out while the files
+   * it was read from are unchanged, else worked out afresh, a slice at a
+   * time. Two listings at once share one build.
+   */
   async loadOverview(): Promise<RelationshipsOverview> {
+    if (this.building) await this.building.catch(() => undefined);
+    // Listed for how the rows look (a filter keystroke): the files were checked by the listing before.
+    const rowsOnly = this.rowsOnly && this.data?.signature !== undefined;
+    this.rowsOnly = false;
+    const signature = rowsOnly ? this.data!.signature : this.inputSignature();
+    if (!this.data || signature === undefined || this.data.signature !== signature) {
+      const build = this.build(signature);
+      this.building = build;
+      try {
+        await build;
+      } finally {
+        if (this.building === build) this.building = undefined;
+      }
+    }
+    const data = this.data!;
+    this.identityKeys = data.identityKeys;
+    this.libraryHomes = data.libraryHomes;
+    return data.overview;
+  }
+
+  /**
+   * What the overview is read from, as one string of stats: every listed
+   * table file and relationships file (`filesSignature`) and every JSON
+   * diagram. Undefined when the library cannot say (a test double): the
+   * overview is then worked out at every root listing, as before.
+   */
+  private inputSignature(): string | undefined {
+    const service = this.tableLibraryService as Partial<TableLibraryService>;
+    if (typeof service.filesSignature !== 'function' || typeof service.listTableFiles !== 'function') return undefined;
+    if (!service.dirExists?.()) return 'no library';
+    const entries = service.withIndexSnapshot ? service.withIndexSnapshot(() => service.listTableFiles!()) : service.listTableFiles();
+    const parts = [
+      this.schemaScoped() ? 'scoped' : 'by name',
+      service.filesSignature(entries.map((e) => ({ filePath: e.filePath }))),
+    ];
+    for (const summary of this.subjectAreaService.listSubjectAreas(this.projectPath, this.semanticDir)) {
+      if (summary.storage === 'dbml') continue;
+      try {
+        const stat = fs.statSync(summary.filePath);
+        parts.push(`${summary.filePath}@${stat.mtimeMs}:${stat.size}`);
+      } catch {
+        parts.push(`${summary.filePath}@-`);
+      }
+    }
+    return parts.join('\n');
+  }
+
+  /** Work the overview out from the files, a slice at a time; `signature` is what they were when it began. */
+  private async build(signature: string | undefined): Promise<void> {
     await this.readUnreadTables();
     const start = Date.now();
     const service = this.tableLibraryService;
-    const byRef = service.dirExists() && this.schemaScoped()
-      ? (typeof service.withIndexSnapshot === 'function' ? service.withIndexSnapshot(() => this.tablesByLibraryRef()) : this.tablesByLibraryRef())
-      : undefined;
-    this.identityKeys = byRef?.keys ?? new Map();
-    this.libraryHomes = byRef?.homes;
-    const tables = byRef ? byRef.tables : service.dirExists()
-      ? (typeof service.withIndexSnapshot === 'function' ? service.withIndexSnapshot(() => service.listTables()) : service.listTables())
-      : [];
+    const scoped = service.dirExists() && this.schemaScoped();
+    // The relationships files, one per turn of the event loop, then the attach over them in a turn of its own:
+    // each is one call into the library that cannot be cut smaller, and none waits on another.
+    const clock = sliceClock();
+    if (service.dirExists() && typeof service.listRelationshipsFiles === 'function' && typeof service.readRelationshipsFile === 'function') {
+      for (const file of service.listRelationshipsFiles()) {
+        await clock.breathe();
+        try { service.readRelationshipsFile(file); } catch { /* reported where it is used */ }
+      }
+      if (typeof service.libraryAttachment === 'function') {
+        await clock.breathe();
+        try { service.libraryAttachment(); } catch { /* reported where it is used */ }
+      }
+    }
+    const byRef = scoped ? await this.tablesByLibraryRef() : undefined;
+    const tables = byRef ? byRef.tables : service.dirExists() ? await this.libraryTables() : [];
     // A DBML diagram holds no relationships (they live in relationships/), so this reads JSON diagrams only.
     const diagrams = readSubjectAreaRelationships(this.subjectAreaService, this.projectPath, this.semanticDir);
+    await clock.breathe();
     const overview = buildRelationshipsOverview(tables, diagrams);
+    this.builds++;
+    this.data = { signature, overview, identityKeys: byRef?.keys ?? new Map(), libraryHomes: byRef?.homes };
     treeLog.debug(`Listed ${plural(overview.entries.length, 'relationship')} across ${plural(overview.tables.length, 'table')} in ${elapsedMs(start)} ms`);
-    return overview;
+  }
+
+  /**
+   * Every library table with its relationships (`listTables`), read a slice
+   * at a time: each table file through the library's cache, with what it
+   * owns from the attach already worked out.
+   */
+  private async libraryTables(): Promise<SemanticTable[]> {
+    const service = this.tableLibraryService as Partial<TableLibraryService> & TableLibraryService;
+    if (typeof service.getTableAt !== 'function' || typeof service.listTableFiles !== 'function') {
+      return typeof service.withIndexSnapshot === 'function' ? service.withIndexSnapshot(() => service.listTables()) : service.listTables();
+    }
+    const snapshot = <T>(fn: () => T): T => (typeof service.withIndexSnapshot === 'function' ? service.withIndexSnapshot(fn) : fn());
+    const queue = snapshot(() => service.listTableFiles()).filter((e) => !e.shadowedBy);
+    const tables: SemanticTable[] = [];
+    while (queue.length > 0) {
+      const started = Date.now();
+      snapshot(() => {
+        while (queue.length > 0 && Date.now() - started < READ_SLICE_MS) {
+          const entry = queue.shift()!;
+          const model = service.getTableAt(entry.filePath, entry.name);
+          if (model) tables.push(model);
+        }
+      });
+      if (queue.length > 0) await yieldToEventLoop();
+    }
+    return tables;
   }
 
   async getChildren(element?: RelationshipsNode): Promise<RelationshipsNode[]> {
@@ -366,12 +524,12 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
       this.homes = this.libraryHomes ?? this.tableHomes?.() ?? new Map();
       const query = this.filterQuery;
       // Filtered: the matching relationships, under the rows they sit in.
-      const overview = query ? this.filterOverview(full, query) : full;
+      const overview = query ? await this.filterOverview(full, query) : full;
       this.listed = overview;
       const rows: RelationshipsNode[] = [];
       if (overview.problems.length > 0) rows.push({ type: 'attention', entries: overview.problems });
       if (this.grouping === 'file') {
-        rows.push(...this.fileRows(overview));
+        rows.push(...(await this.fileRows(overview)));
       } else if (this.homes.size === 0) {
         for (const group of overview.tables) rows.push({ type: 'table', group });
       } else {
@@ -430,8 +588,11 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
    * own matching relationships (a table with none is left out), and the
    * matching problems.
    */
-  private filterOverview(overview: RelationshipsOverview, query: TreeQuery): RelationshipsOverview {
-    const keep = new Set(overview.entries.filter((entry) => matchTreeQuery(query, this.entrySubject(entry, ''))));
+  private async filterOverview(overview: RelationshipsOverview, query: TreeQuery): Promise<RelationshipsOverview> {
+    const keep = new Set<RelationshipEntry>();
+    await this.eachSliced(overview.entries, (entry) => {
+      if (matchTreeQuery(query, this.entrySubject(entry, ''))) keep.add(entry);
+    });
     const kept = (entries: readonly RelationshipEntry[]): RelationshipEntry[] => entries.filter((e) => keep.has(e));
     return {
       entries: kept(overview.entries),
@@ -452,7 +613,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
   private entrySubject(entry: RelationshipEntry, name: string): SearchSubject {
     const fromHome = this.homes.get(entry.fromModel.toLowerCase());
     const toHome = this.homes.get(entry.toModel.toLowerCase());
-    const at = entry.source.kind === 'library' ? this.relationshipLocation?.(entry.first) : undefined;
+    const at = this.locationOf(entry);
     const file = at
       ? path.basename(at.filePath, path.extname(at.filePath))
       : entry.source.kind === 'diagram' ? entry.source.label : entry.source.table;
@@ -515,7 +676,11 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     for (const group of overview.tables) {
       const layer = this.homes.get(group.table.toLowerCase())?.layer;
       if (layer === undefined) homeless.push(group);
-      else byLayer.set(layer, [...(byLayer.get(layer) ?? []), group]);
+      else {
+        const list = byLayer.get(layer);
+        if (list) list.push(group);
+        else byLayer.set(layer, [group]);
+      }
     }
     const rank = (id: string): number => {
       const i = order.indexOf(id);
@@ -538,24 +703,29 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
    * listed (and counted) in its file too, as a table row lists it, so a
    * file's count matches the Explorer's; it is also under "Needs attention".
    */
-  private fileRows(overview: RelationshipsOverview): RelationshipsLayerNode[] {
+  private async fileRows(overview: RelationshipsOverview): Promise<RelationshipsLayerNode[]> {
     const semanticRoot = path.join(this.projectPath, this.semanticDir);
     const files = new Map<string, { filePath: string; layer: string; entries: Array<{ entry: RelationshipEntry; line: number }> }>();
     const unfiled = new Map<string, RelationshipEntry[]>();
     const NO_LAYER = '\0';
-    for (const entry of overview.entries) {
-      const at = entry.source.kind === 'library' ? this.relationshipLocation?.(entry.first) : undefined;
-      const layer = at ? this.layerOfRelationshipsFile(semanticRoot, at.filePath) : undefined;
+    // Each file's layer, from its path, once (thousands of Refs share a file).
+    const layerOfFile = new Map<string, string | undefined>();
+    await this.eachSliced(overview.entries, (entry) => {
+      const at = this.locationOf(entry);
+      if (at && !layerOfFile.has(at.filePath)) layerOfFile.set(at.filePath, this.layerOfRelationshipsFile(semanticRoot, at.filePath));
+      const layer = at ? layerOfFile.get(at.filePath) : undefined;
       if (at && layer !== undefined) {
         const key = path.resolve(at.filePath);
         const file = files.get(key) ?? { filePath: at.filePath, layer, entries: [] };
         file.entries.push({ entry, line: at.line });
         files.set(key, file);
-        continue;
+        return;
       }
       const home = this.homes.get(entry.fromModel.toLowerCase())?.layer ?? NO_LAYER;
-      unfiled.set(home, [...(unfiled.get(home) ?? []), entry]);
-    }
+      const list = unfiled.get(home);
+      if (list) list.push(entry);
+      else unfiled.set(home, [entry]);
+    });
     const order = this.getLayers().map((l) => l.id);
     const rank = (id: string): number => {
       if (id === NO_LAYER) return Number.MAX_SAFE_INTEGER;
@@ -586,6 +756,39 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
           unfiled: loose,
         };
       });
+  }
+
+  /**
+   * Where a library relationship is written (its relationships file and
+   * line), looked up once per overview: the filter, the grouping by file and
+   * the tooltips each ask for every entry, and one lookup checks the
+   * library's relationships files on disk.
+   */
+  private locationOf(entry: RelationshipEntry): { filePath: string; line: number } | undefined {
+    if (entry.source.kind !== 'library' || !this.relationshipLocation) return undefined;
+    const known = this.locations.get(entry);
+    if (known) return known.at;
+    const at = this.relationshipLocation(entry.first);
+    this.locations.set(entry, { at });
+    return at;
+  }
+  private locations = new WeakMap<RelationshipEntry, { at: { filePath: string; line: number } | undefined }>();
+
+  /** `fn` over `items`, giving the event loop back every few milliseconds (a library of tens of thousands of relationships). */
+  private async eachSliced<T>(items: readonly T[], fn: (item: T) => void): Promise<void> {
+    let started = Date.now();
+    const service = this.tableLibraryService as Partial<TableLibraryService>;
+    const snapshot = <R>(run: () => R): R => (typeof service.withIndexSnapshot === 'function' ? service.withIndexSnapshot(run) : run());
+    let i = 0;
+    while (i < items.length) {
+      snapshot(() => {
+        while (i < items.length && Date.now() - started < READ_SLICE_MS) fn(items[i++]);
+      });
+      if (i < items.length) {
+        await yieldToEventLoop();
+        started = Date.now();
+      }
+    }
   }
 
   /** The layer of a relationships file (`<layer>/relationships/<name>.dbml`), by its path alone. */
@@ -733,15 +936,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     const counted = plural(count, 'relationship') + (problems > 0 ? ` · ${plural(problems, 'problem')}` : '');
     // Compact: the number alone (`2 · 1 problem`); the row's icon says what it counts.
     item.description = this.rowDetails === 'compact' ? countText(count, problems) : counted;
-    const home = this.homes.get(group.table.toLowerCase());
-    item.tooltip = [
-      home ? `${home.schema}.${home.name ?? group.table} — ${this.layerLabel(home.layer)} layer` : undefined,
-      counted,
-      [
-        group.outgoing.length > 0 ? `Points at ${plural(new Set(group.outgoing.map((e) => e.toModel.toLowerCase())).size, 'table')}` : undefined,
-        group.incoming.length > 0 ? `Pointed at by ${plural(new Set(group.incoming.map((e) => e.fromModel.toLowerCase())).size, 'table')}` : undefined,
-      ].filter(Boolean).join(' · '),
-    ].filter(Boolean).join('\n');
+    // The tooltip is built when the row is hovered (resolveTreeItem).
     // The relationships glyph in purple, the view's own colour, so the row never reads as a Table Library table.
     item.iconPath = this.dbmlIcon
       ? this.dbmlIcon('relationships')
@@ -780,7 +975,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     item.iconPath = problem
       ? new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground'))
       : new vscode.ThemeIcon(side === 'to' ? 'arrow-left' : side === 'stored' ? 'arrow-both' : 'arrow-right');
-    item.tooltip = this.relationshipTooltip(entry, this.clickOpensFile(element));
+    // The tooltip is built when the row is hovered (resolveTreeItem).
     item.accessibilityInformation = {
       label: `${entry.fromModel} ${columnList(entry.fromColumns)} to ${entry.toModel} ${columnList(entry.toColumns)}, ${entry.cardinality.replace(/-/g, ' ')}${problem ? `, ${describeProblem(problem)}` : ''}`,
     };
@@ -794,6 +989,34 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
       ? { command: 'erdStudio.openRelationshipSource', title: 'Open in File', arguments: [element] }
       : { command: 'erdStudio.openInDiagram', title: 'Show on Diagram', arguments: [element, { fallBackToFile: true, rowClick: true }] };
     return item;
+  }
+
+  /**
+   * A table or relationship row's tooltip, built only when VS Code asks (the
+   * row is hovered) rather than for every row listed: a relationship's names
+   * the file and line that store it, a lookup per row.
+   */
+  resolveTreeItem(item: vscode.TreeItem, element: RelationshipsNode): vscode.TreeItem {
+    if (item.tooltip !== undefined) return item;
+    if (element.type === 'table') item.tooltip = this.tableTooltip(element.group);
+    else if (element.type === 'relationship') item.tooltip = this.relationshipTooltip(element.entry, this.clickOpensFile(element));
+    return item;
+  }
+
+  /** A table row's tooltip: where the table lives, its count and how many tables it joins. */
+  private tableTooltip(group: TableRelationships): string {
+    const count = group.outgoing.length + group.incoming.length;
+    const problems = [...group.outgoing, ...group.incoming].filter((e) => e.problems.length > 0).length;
+    const counted = plural(count, 'relationship') + (problems > 0 ? ` · ${plural(problems, 'problem')}` : '');
+    const home = this.homes.get(group.table.toLowerCase());
+    return [
+      home ? `${home.schema}.${home.name ?? group.table} — ${this.layerLabel(home.layer)} layer` : undefined,
+      counted,
+      [
+        group.outgoing.length > 0 ? `Points at ${plural(new Set(group.outgoing.map((e) => e.toModel.toLowerCase())).size, 'table')}` : undefined,
+        group.incoming.length > 0 ? `Pointed at by ${plural(new Set(group.incoming.map((e) => e.fromModel.toLowerCase())).size, 'table')}` : undefined,
+      ].filter(Boolean).join(' · '),
+    ].filter(Boolean).join('\n');
   }
 
   /** Whether a relationship row's click opens its file (grouped by file, or a problem) rather than a diagram. */
@@ -843,7 +1066,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     if (fromHome && toHome && fromHome.layer !== toHome.layer) {
       lines.push('', `Joins two layers: ${entry.fromModel} is in ${this.layerLabel(fromHome.layer)}, ${entry.toModel} in ${this.layerLabel(toHome.layer)}.`);
     }
-    const at = entry.source.kind === 'library' ? this.relationshipLocation?.(entry.first) : undefined;
+    const at = this.locationOf(entry);
     lines.push('', entry.source.kind === 'diagram'
       ? `Kept in the diagram ${entry.source.label}`
       : at
@@ -868,14 +1091,17 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     if (typeof service.peekTableFileError !== 'function' || !service.dirExists()) return;
     // Told apart by identity, each table's own file (never its namesake's in another schema folder).
     const scoped = this.schemaScoped();
-    const queue = service.listTableFiles()
+    const snapshot = <T>(fn: () => T): T => (typeof service.withIndexSnapshot === 'function' ? service.withIndexSnapshot(fn) : fn());
+    const queue = snapshot(() => service.listTableFiles()
       .filter((e) => !e.shadowedBy)
       .map((e) => (scoped && e.id !== undefined ? e.id : e.name))
-      .filter((table) => service.peekTableFileError(table) === undefined);
+      .filter((table) => service.peekTableFileError(table) === undefined));
     while (queue.length > 0) {
       const started = Date.now();
-      while (queue.length > 0 && Date.now() - started < READ_SLICE_MS) service.getTableFileError(queue.shift()!);
-      if (queue.length > 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      snapshot(() => {
+        while (queue.length > 0 && Date.now() - started < READ_SLICE_MS) service.getTableFileError(queue.shift()!);
+      });
+      if (queue.length > 0) await yieldToEventLoop();
     }
   }
 

@@ -4,11 +4,16 @@
  * Relationships, Help & Feedback) as glass cards.
  *
  * Nothing is duplicated: it is a bridge over the SAME TreeDataProviders the
- * native views use. It walks `getChildren()` / `getTreeItem()` (eagerly, up to
- * a node budget per section; past it a collapsed row lists when expanded),
+ * native views use. It walks `getChildren()` / `getTreeItem()` (and
+ * `resolveTreeItem()` for a tooltip a tree builds on hover): the rows drawn
+ * open, a few collapsed rows ahead of an expand, up to a row budget per
+ * section, a slice at a time; any other row lists when expanded. It
  * serialises each TreeItem to JSON ({@link serialiseTreeItem}) and keeps a
  * host-side map id → original element, so every action runs against the real
- * element. Row menus, inline buttons, title actions, section visibility and
+ * element. A section whose listing reads the whole library (Relationships:
+ * `setSource`'s `onlyWhileShown`) is listed only while the page draws it
+ * open, and says "Loading…" until it first has been. A `state` carries only
+ * the sections that changed since the last one this page was sent. Row menus, inline buttons, title actions, section visibility and
  * empty states come from this extension's own package.json, decided by the
  * native views' `when` clauses over a mirror of the `erdStudio.*` context
  * keys ({@link ContributionIndex}, {@link evaluateWhen}, contextKeys.ts), then
@@ -67,11 +72,14 @@ import {
   type GlassFilterFound,
   type GlassFilterGuide,
   type GlassHostMessage,
+  type GlassInlineAction,
   type GlassMenuEntry,
   type GlassSection,
   type GlassSectionStatus,
+  type GlassSectionUnchanged,
   type GlassSectionKey,
   type GlassWebviewMessage,
+  type SerialisedIcon,
   type SerialisedNode,
 } from './protocol';
 import { consistentRowActions, type RowActions } from './rowActions';
@@ -127,7 +135,11 @@ export interface GlassRevealOptions {
 export interface BridgedTree<T = unknown> {
   getChildren(element?: T): vscode.ProviderResult<T[]>;
   getTreeItem(element: T): vscode.TreeItem | Thenable<vscode.TreeItem>;
+  /** The native `resolveTreeItem`: what a tree fills in only on hover (its tooltip); the page shows it as the row's tooltip. */
+  resolveTreeItem?(item: vscode.TreeItem, element: T, token: vscode.CancellationToken): vscode.ProviderResult<vscode.TreeItem>;
   getParent?(element: T): vscode.ProviderResult<T>;
+  /** How many rows `element` lists, without listing them: asked before a row is listed ahead of an expand. Optional. */
+  childCount?(element: T): number | undefined;
   readonly onDidChangeTreeData?: vscode.Event<unknown>;
   /** `17 tables`: the count pill (sidebarFilter's FilterableTree). */
   headerTotal?(): string | undefined;
@@ -169,8 +181,33 @@ export interface BridgedDragAndDrop<T = unknown> {
   released?(at: LibraryDragRelease): void;
 }
 
-/** Rows listed eagerly per section before collapsed rows wait to be expanded. */
+/**
+ * The most rows one listing of a section holds that nobody asked for: rows
+ * under an expanded row past it wait, collapsed, until the page asks for
+ * them (it does for every row it draws open). Rows asked for (`expand`, a
+ * reveal) are always listed.
+ */
 const NODE_BUDGET = 2500;
+/**
+ * How many rows a listing lists under collapsed rows ahead of an expand (so
+ * a small tree opens without a round trip); past it a collapsed row lists
+ * when expanded. A large library's thousands of tables are not listed and
+ * sent until a layer holding them is opened.
+ */
+const PREFETCH_BUDGET = 200;
+/** How long a listing runs before giving the event loop back. */
+const WALK_SLICE_MS = 20;
+/**
+ * The most rows listed under one row (or at the top) at a time: past it, a
+ * last row **Show 500 more** lists the next ones. The page draws every row it
+ * is sent (no virtual scrolling), and a 2,200-table layer drew 68,000 DOM
+ * nodes; a native tree draws only what is on screen and lists everything.
+ */
+export const ROW_PAGE = 500;
+/** The `contextValue` of a **Show more** row (glass only: it stands for no tree element). */
+export const SHOW_MORE_CONTEXT = 'glassShowMore';
+/** Give the event loop back (the timer as it is when called, so a test's fake timers drive it). */
+const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 /** How deep the eager listing goes: a collapsed row below this lists when expanded (asked for). */
 const MAX_DEPTH = 8;
 /**
@@ -215,6 +252,14 @@ interface SectionState {
   parents: Map<string, string | undefined>;
   /** Row ids the user expanded past the budget: always listed. */
   requested: Set<string>;
+  /** Listed only while the page draws the section open (or a filter or reveal needs its rows): its listing reads the whole library. */
+  onlyWhileShown: boolean;
+  /** How many rows are listed under each row past {@link ROW_PAGE} (Show more), by row id (`''` for the top). */
+  pages: Map<string, number>;
+  /** The last listing's Show more rows: their id → the id of the row whose rows they continue. */
+  moreRows: Map<string, string>;
+  /** A reveal is listing: the rows asked for are listed whole (a revealed row may be past a page). */
+  unpaged: boolean;
   walked: boolean;
   dirty: boolean;
   generation: number;
@@ -235,7 +280,16 @@ export function parseGlassInbound(raw: unknown): Inbound | undefined {
   const m = raw as Record<string, unknown>;
   const isIndex = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 10000;
   const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= MAX_ID_LENGTH;
-  if (m.type === 'ready') return { type: 'ready' };
+  if (m.type === 'ready') {
+    // The page's saved folds: known section keys with a boolean each, else left out (the page still loads).
+    const folded = m.folded;
+    if (typeof folded !== 'object' || folded === null || Array.isArray(folded)) return { type: 'ready' };
+    const known: Partial<Record<GlassSectionKey, boolean>> = {};
+    for (const [k, v] of Object.entries(folded as Record<string, unknown>)) {
+      if (SECTION_KEYS.has(k) && typeof v === 'boolean') known[k as GlassSectionKey] = v;
+    }
+    return Object.keys(known).length > 0 ? { type: 'ready', folded: known } : { type: 'ready' };
+  }
   if (m.type === 'dragEnd') {
     // The release point, when the page could say: its eight finite numbers, in range. Anything else is
     // left out (the drag still ends: a stale drag must never be kept for a later drop).
@@ -303,10 +357,13 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
   /** One debounce for every section's tree changes: the dirty sections are walked together and posted once. */
   private treeTimer: ReturnType<typeof setTimeout> | undefined;
   /**
-   * The JSON of the last `state` the webview was sent. A snapshot equal to it
-   * is not sent again (cleared whenever the webview (re)loads, or a send fails).
+   * The JSON of each section's rows and of the rest of it, and of the rest of
+   * the state, in the last `state` the webview was sent: a section equal to
+   * it goes as `{ key, same: true }`, one whose rows alone are equal without
+   * them (`sameNodes`), and a snapshot equal throughout is not sent at all
+   * (cleared whenever the webview (re)loads).
    */
-  private lastPosted: string | undefined;
+  private lastPosted: { sections: Map<GlassSectionKey, { head: string; nodes: string }>; rest: string } | undefined;
   private ready = false;
   /**
    * The drag in progress (from `dragStart` until `drop` or `dragEnd`): its
@@ -327,6 +384,12 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
   private readonly status = new Map<GlassSectionKey, { status: GlassSectionStatus; onAction?: (index: number) => void }>();
   /** The sections the page last said it draws open (`sectionsShown`). */
   private pageOpen = new Set<GlassSectionKey>();
+  /**
+   * Until the page first says what it draws open (`sectionsShown`), what it
+   * will: its saved folds (`ready`'s `folded`), else each view's default.
+   * Undefined once it has said.
+   */
+  private expectedOpen: Set<GlassSectionKey> | undefined;
   private readonly shownEmitter = new vscode.EventEmitter<void>();
   /**
    * Fires when what {@link sectionShown} answers may have changed: the view
@@ -353,7 +416,7 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         key: s.key, viewId: s.viewId, multiSelect: s.multiSelect, collapseAll: s.collapseAll,
         ...(s.filter ? { filterName: s.filter } : {}),
         subscriptions: [], nodes: [], elements: new Map(), items: new Map(), parents: new Map(),
-        requested: new Set(), walked: false, dirty: true, generation: 0,
+        requested: new Set(), onlyWhileShown: false, pages: new Map(), moreRows: new Map(), unpaged: false, walked: false, dirty: true, generation: 0,
       });
     }
     // Menus, visibility and empty states follow the context keys: re-send (no re-walk).
@@ -363,11 +426,17 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
 
   // ------------------------------------------------------------------ sources
 
-  /** Draw `tree` in `section` (the native view keeps its own provider: this only reads it). */
-  setSource<T>(key: GlassSectionKey, tree: BridgedTree<T>, dragAndDrop?: BridgedDragAndDrop<T>): void {
+  /**
+   * Draw `tree` in `section` (the native view keeps its own provider: this
+   * only reads it). `onlyWhileShown`: list it only while the page draws the
+   * section open, as VS Code lists a native view only to draw it (its
+   * listing reads the whole library); folded, it costs nothing.
+   */
+  setSource<T>(key: GlassSectionKey, tree: BridgedTree<T>, dragAndDrop?: BridgedDragAndDrop<T>, options: { onlyWhileShown?: boolean } = {}): void {
     const section = this.sections.get(key)!;
     for (const d of section.subscriptions) d.dispose();
     section.subscriptions = [];
+    section.onlyWhileShown = options.onlyWhileShown === true;
     section.tree = tree as BridgedTree;
     section.dragAndDrop = dragAndDrop as BridgedDragAndDrop | undefined;
     if (tree.onDidChangeTreeData) section.subscriptions.push(tree.onDidChangeTreeData(() => this.invalidate(section)));
@@ -421,7 +490,7 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     // for (Help & Feedback too), not only the filtered ones: none is left dirty with no timer.
     if (this.treeTimer) { clearTimeout(this.treeTimer); this.treeTimer = undefined; }
     if (this.ready) {
-      await Promise.all([...this.sections.values()].filter((s) => s.dirty || !s.walked).map((s) => this.walkSettled(s)));
+      await Promise.all([...this.sections.values()].filter((s) => (s.dirty || !s.walked) && this.wanted(s)).map((s) => this.walkSettled(s)));
       // A filtered section a newer walk is listing (an `expand` that came first): its rows are the answer.
       await Promise.all(sections.map((s) => this.settled(s)));
     }
@@ -579,6 +648,7 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     this.ready = false;
     this.lastPosted = undefined;
     this.pageOpen = new Set();
+    this.expectedOpen = undefined;
     // A new webview: its rows' image URIs are its own (asWebviewUri), so every section lists again for it.
     for (const s of this.sections.values()) s.dirty = true;
     const nonce = crypto.randomBytes(16).toString('base64');
@@ -607,7 +677,7 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
       }),
       webviewView.onDidDispose(() => {
         if (this.view === webviewView) {
-          this.view = undefined; this.ready = false; this.lastPosted = undefined; this.pageOpen = new Set();
+          this.view = undefined; this.ready = false; this.lastPosted = undefined; this.pageOpen = new Set(); this.expectedOpen = undefined;
           this.shownEmitter.fire();
         }
       }),
@@ -645,10 +715,34 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     else await this.settled(section);
     let ids = await this.idsOf(section, chain);
     // A row under collapsed ancestors past the budget: list that path one level per pass, then look again.
-    for (let pass = 0; pass < MAX_TREE_DEPTH && ids.some((id) => id === undefined); pass++) {
-      const before = section.requested.size;
-      for (const id of ids) if (id) section.requested.add(id);
-      if (section.requested.size === before) break;
+    // The path's rows are listed whole while it looks (the row may be past a page of its parent's rows).
+    section.unpaged = true;
+    try {
+      for (let pass = 0; pass < MAX_TREE_DEPTH && ids.some((id) => id === undefined); pass++) {
+        const before = section.requested.size;
+        for (const id of ids) if (id) section.requested.add(id);
+        if (section.requested.size === before && pass > 0) break;
+        await this.walkSettled(section);
+        ids = await this.idsOf(section, chain);
+      }
+    } finally {
+      section.unpaged = false;
+    }
+    // Each row of the path past a page of its parent's rows: show as many pages as reach it, and list again.
+    let paged = false;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (!id) break;
+      const parentKey = i === 0 ? '' : ids[i - 1]!;
+      const siblings = i === 0 ? section.nodes : findNode(section.nodes, parentKey)?.children ?? [];
+      const at = siblings.findIndex((n) => n.id === id);
+      const page = section.pages.get(parentKey) ?? ROW_PAGE;
+      if (at >= page) {
+        section.pages.set(parentKey, Math.ceil((at + 1) / ROW_PAGE) * ROW_PAGE);
+        paged = true;
+      }
+    }
+    if (paged || ids.some((id) => id === undefined)) {
       await this.walkSettled(section);
       ids = await this.idsOf(section, chain);
     }
@@ -710,7 +804,8 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
 
   private invalidate(section: SectionState): void {
     section.dirty = true;
-    if (!this.visible || !this.ready) return;
+    // Folded (or hidden): it stays dirty, and lists when the page draws it open.
+    if (!this.visible || !this.ready || !this.wanted(section)) return;
     if (this.treeTimer) clearTimeout(this.treeTimer);
     this.treeTimer = setTimeout(() => {
       this.treeTimer = undefined;
@@ -721,8 +816,37 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
   private async refreshDirty(): Promise<void> {
     // Hidden: the sections stay dirty, and the next show lists them.
     if (!this.ready || !this.visible) return;
-    await Promise.all([...this.sections.values()].filter((s) => s.dirty || !s.walked).map((s) => this.walkSettled(s)));
+    const due = [...this.sections.values()].filter((s) => this.wanted(s) && (s.dirty || (!s.walked && !s.inflight)));
+    const runs = due.map((s) => this.walkSettled(s));
+    // A section that reads the library says so while it lists (its header's bar; "Loading…" the first time).
+    if (due.some((s) => s.onlyWhileShown)) this.post();
+    await Promise.all(runs);
     this.post();
+  }
+
+  /**
+   * Whether `section` is listed now: always, unless it is listed only while
+   * shown; then while the page draws it open (or, before the page has said,
+   * will), or while a filter is in force on it (the search field holds its
+   * card open to show what matched).
+   */
+  private wanted(section: SectionState): boolean {
+    if (!section.onlyWhileShown) return true;
+    if ((this.expectedOpen ?? this.pageOpen).has(section.key)) return true;
+    return (section.tree?.getFilter?.() ?? '').trim() !== '';
+  }
+
+  /** What the page will draw open before it says (`ready`'s saved folds, else each view's default), among the sections it draws. */
+  private openByDefault(folded: Partial<Record<GlassSectionKey, boolean>> | undefined): Set<GlassSectionKey> {
+    const base = this.context(undefined);
+    const open = new Set<GlassSectionKey>();
+    for (const section of this.sections.values()) {
+      const contribution = this.viewContribution(section);
+      if (!evaluateWhen(withoutGlassClause(contribution?.when), base)) continue;
+      const collapsed = folded?.[section.key] ?? contribution?.visibility === 'collapsed';
+      if (!collapsed) open.add(section.key);
+    }
+    return open;
   }
 
   /**
@@ -759,25 +883,53 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     const tree = section.tree;
     if (!tree) {
       section.nodes = [];
-      section.walked = true;
+      // A section listed only while shown says "Loading…" until its tree is there and listed.
+      section.walked = !section.onlyWhileShown;
       return;
     }
     const elements = new Map<string, unknown>();
     const items = new Map<string, vscode.TreeItem>();
     const parents = new Map<string, string | undefined>();
+    const moreRows = new Map<string, string>();
     let budget = NODE_BUDGET;
+    let prefetch = PREFETCH_BUDGET;
     const toWebviewUri = (uri: vscode.Uri): string | undefined => this.view?.webview.asWebviewUri(uri).toString();
-    const visit = async (element: unknown, parentId: string | undefined, depth: number): Promise<SerialisedNode[]> => {
+    const token = new vscode.CancellationTokenSource().token;
+    // Superseded by a newer walk: stop listing (its rows would be thrown away).
+    const superseded = {};
+    let sliceStarted = Date.now();
+    /**
+     * The rows under `element` (the root when undefined). Unless they were asked for (`asked`), undefined when
+     * there are more of them than the listing has room for: the row then lists when the page asks for it.
+     */
+    const visit = async (element: unknown, parentId: string | undefined, depth: number, prefetching: boolean, asked: boolean): Promise<SerialisedNode[] | undefined> => {
+      const room = prefetching ? Math.min(prefetch, budget) : budget;
+      const pageOf = parentId ?? '';
+      const page = asked && section.unpaged ? Number.POSITIVE_INFINITY : section.pages.get(pageOf) ?? ROW_PAGE;
+      // A tree that can count a row's rows without listing them is asked first (a 2,200-table layer is not listed to be left out).
+      const counted = element !== undefined && !asked ? tree.childCount?.(element) : undefined;
+      if (counted !== undefined && Math.min(counted, page) > room) return undefined;
       // Marked while the provider runs (synchronously): what it reports from inside its
       // own getChildren (an empty listing, say) was the bridge's listing, not a drawn view.
       this.bridgeListing++;
       let listed: vscode.ProviderResult<unknown[]>;
       try { listed = tree.getChildren(element); } finally { this.bridgeListing--; }
-      const children = (await listed) ?? [];
+      const all = (await listed) ?? [];
+      // A row's children are listed all or none (a page of them at most): past the room left, none (and the page asks when it draws the row open).
+      if (!asked && Math.min(all.length, page) > room) return undefined;
+      const children = all.length > page ? all.slice(0, page) : all;
       const seen = new Map<string, number>();
       const out: SerialisedNode[] = [];
       for (const child of children) {
-        const item = await tree.getTreeItem(child);
+        // A long listing gives the event loop back every few milliseconds.
+        if (Date.now() - sliceStarted > WALK_SLICE_MS) {
+          await yieldToEventLoop();
+          sliceStarted = Date.now();
+        }
+        if (generation !== section.generation) throw superseded;
+        let item = await tree.getTreeItem(child);
+        // A tooltip the tree builds only on hover (the native resolveTreeItem): the page shows it as the row's title.
+        if (item.tooltip === undefined && tree.resolveTreeItem) item = (await tree.resolveTreeItem(item, child, token)) ?? item;
         const id = nodeId(section.key, parentId, item, seen);
         const node = serialiseTreeItem(item, id, toWebviewUri);
         const drag = dragKindOf(section.dragAndDrop, child);
@@ -793,14 +945,20 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         items.set(id, item);
         parents.set(id, parentId);
         budget--;
+        if (prefetching) prefetch--;
         if (node.collapsible && depth + 1 >= MAX_TREE_DEPTH) {
           // Past the guard: a leaf, never a row that shows "Loading…" for good.
           node.collapsible = 0;
         } else if (node.collapsible) {
           // A row the user (or a reveal) asked for is listed at any depth; the eager pass stops at MAX_DEPTH.
-          const load = section.requested.has(id) || (depth < MAX_DEPTH && (budget > 0 || node.collapsible === 2));
-          if (load) {
-            node.children = await visit(child, id, depth + 1);
+          // An expanded row lists within the budget, a collapsed one only ahead of an expand (a few rows):
+          // past that, the page asks for the rows it draws open.
+          const asked = section.requested.has(id);
+          const ahead = node.collapsible === 1 && !asked;
+          const load = asked || (depth < MAX_DEPTH && budget > 0 && (node.collapsible === 2 ? !prefetching || prefetch > 0 : prefetch > 0));
+          const listedChildren = load ? await visit(child, id, depth + 1, !asked && (prefetching || ahead), asked) : undefined;
+          if (listedChildren) {
+            node.children = listedChildren;
             node.childrenLoaded = true;
           } else {
             node.childrenLoaded = false;
@@ -808,18 +966,35 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         }
         out.push(node);
       }
+      if (all.length > children.length) {
+        // The rest wait for Show more (its click lists another page: the `activate` of this row).
+        const left = all.length - children.length;
+        const id = `${section.key}:more:${pageOf}`;
+        moreRows.set(id, pageOf);
+        out.push({
+          id,
+          label: `Show ${Math.min(ROW_PAGE, left).toLocaleString('en-US')} more`,
+          description: `${left.toLocaleString('en-US')} not shown`,
+          tooltip: `${all.length.toLocaleString('en-US')} rows here; the first ${children.length.toLocaleString('en-US')} are shown. Click to show more, or search to find one.`,
+          collapsible: 0,
+          hasCommand: true,
+          contextValue: SHOW_MORE_CONTEXT,
+          icon: { kind: 'theme', id: 'ellipsis' },
+        });
+      }
       return out;
     };
     try {
-      const nodes = await visit(undefined, undefined, 0);
+      const nodes = (await visit(undefined, undefined, 0, false, true)) ?? [];
       if (generation !== section.generation) return;
       section.nodes = nodes;
       section.elements = elements;
       section.items = items;
       section.parents = parents;
+      section.moreRows = moreRows;
       section.walked = true;
     } catch (err) {
-      if (generation !== section.generation) return;
+      if (err === superseded || generation !== section.generation) return;
       // The native view would show its error the same way: the last good rows stay.
       log.warn(`[ERD Studio] Glass sidebar: listing ${section.viewId} failed:`, err);
       section.walked = true;
@@ -858,8 +1033,8 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     this.postTimer = setTimeout(() => { this.postTimer = undefined; this.post(); }, CONTEXT_DEBOUNCE_MS);
   }
 
-  /** The whole sidebar as the webview draws it. */
-  snapshot(): Extract<GlassHostMessage, { type: 'state' }> {
+  /** The whole sidebar as the webview draws it (every section in full: {@link post} names the ones the page already has). */
+  snapshot(): Omit<Extract<GlassHostMessage, { type: 'state' }>, 'sections'> & { sections: GlassSection[] } {
     const base = this.context(undefined);
     const field = this.fieldText();
     const sections = GLASS_SECTIONS.map(({ key }): GlassSection => {
@@ -896,10 +1071,14 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         if (n.children) out.children = decorate(n.children);
         return out;
       });
-      const welcome = this.index.welcome(section.viewId, base).map(({ index, contents }) => ({
-        entry: index,
-        paragraphs: parseWelcomeContents(contents).paragraphs,
-      }));
+      // Not listed yet (listed only while shown): "Loading…", never its empty state, until it has been.
+      const pending = section.onlyWhileShown && !section.walked;
+      const welcome = pending
+        ? [{ entry: -1, paragraphs: [{ button: false, parts: [{ kind: 'text' as const, text: `Loading ${(contribution?.name ?? key).toLowerCase()}…` }] }] }]
+        : this.index.welcome(section.viewId, base).map(({ index, contents }) => ({
+          entry: index,
+          paragraphs: parseWelcomeContents(contents).paragraphs,
+        }));
       const found = filter && filter.trim() !== '' ? this.found(section, filter) : undefined;
       return {
         key,
@@ -913,7 +1092,7 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         actions: { navigation: actions.navigation, groups: actions.groups },
         ...(section.multiSelect ? { multiSelect: true } : {}),
         ...(section.collapseAll ? { collapseAll: true } : {}),
-        ...(this.busy.has(key) ? { busy: true } : {}),
+        ...(this.busy.has(key) || (section.onlyWhileShown && section.inflight) ? { busy: true } : {}),
         ...(this.status.has(key) ? { status: this.status.get(key)!.status } : {}),
         welcome,
         nodes: decorate(section.nodes),
@@ -953,11 +1132,27 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
   private post(): void {
     if (!this.view || !this.ready || !this.view.visible) return;
     if (this.postTimer) { clearTimeout(this.postTimer); this.postTimer = undefined; }
-    const snapshot = this.snapshot();
-    const json = JSON.stringify(snapshot);
-    if (json === this.lastPosted) return;
-    this.lastPosted = json;
-    void this.view.webview.postMessage(snapshot);
+    const { sections, ...rest } = this.snapshot();
+    const last = this.lastPosted;
+    const json = sections.map(({ nodes, ...head }) => ({ head: JSON.stringify(head), nodes: JSON.stringify(nodes) }));
+    const restJson = JSON.stringify(rest);
+    const sameNodes = (i: number): boolean => last?.sections.get(sections[i].key)?.nodes === json[i].nodes;
+    const same = (i: number): boolean => sameNodes(i) && last?.sections.get(sections[i].key)?.head === json[i].head;
+    if (last && restJson === last.rest && sections.every((_, i) => same(i))) return;
+    this.lastPosted = { sections: new Map(sections.map((section, i) => [section.key, json[i]])), rest: restJson };
+    // What the page already has is named, not sent: a refresh of one section (or of a section's
+    // header: its count, its busy bar) never sends rows again that did not change.
+    const packing = new RowPacking();
+    const message: Extract<GlassHostMessage, { type: 'state' }> = {
+      ...rest,
+      sections: sections.map((section, i): GlassSection | GlassSectionUnchanged => {
+        if (same(i)) return { key: section.key, same: true };
+        if (!sameNodes(i)) return { ...section, nodes: packing.pack(section.nodes) };
+        return { ...section, nodes: [], sameNodes: true };
+      }),
+      ...packing.tables(),
+    };
+    void this.view.webview.postMessage(message);
   }
 
   /**
@@ -1011,6 +1206,8 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
       this.lastPosted = undefined;
       this.searchSeq = undefined;
       this.pageOpen = new Set();
+      // What it will draw open, until it says: a section listed only while shown lists now if it will be.
+      this.expectedOpen = this.openByDefault(msg.folded);
       // Only what changed since the last listing (a page reloaded in the same webview
       // re-reads nothing), and only on screen: hidden, the next show lists it.
       await this.refreshDirty();
@@ -1025,7 +1222,12 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
       const open = new Set(msg.open);
       const same = open.size === this.pageOpen.size && [...open].every((k) => this.pageOpen.has(k));
       this.pageOpen = open;
+      this.expectedOpen = undefined;
       if (!same) this.shownEmitter.fire();
+      // A section listed only while shown that the page now draws open, and that is not listed as it is now, lists now.
+      if ([...this.sections.values()].some((s) => s.onlyWhileShown && open.has(s.key) && (s.dirty || !s.walked) && !s.inflight)) {
+        await this.refreshDirty();
+      }
       return;
     }
     if (msg.type === 'dragEnd') {
@@ -1077,6 +1279,14 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         return;
       }
       case 'activate': {
+        const continues = section.moreRows.get(msg.id);
+        if (continues !== undefined) {
+          // Show more: the next page of that row's rows.
+          section.pages.set(continues, (section.pages.get(continues) ?? ROW_PAGE) + ROW_PAGE);
+          await this.walkSettled(section);
+          this.post();
+          return;
+        }
         const item = section.items.get(msg.id);
         if (!item) return;
         const command = item.command;
@@ -1162,6 +1372,47 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     if (this.postTimer) clearTimeout(this.postTimer);
     if (this.treeTimer) clearTimeout(this.treeTimer);
     this.shownEmitter.dispose();
+  }
+}
+
+/**
+ * A `state`'s rows with each icon and inline button set sent once: a row's
+ * `icon` and `inline` become indexes into the message's `icons` and
+ * `inlines` (protocol.ts), which the page puts back. A large library's rows
+ * share a handful of each, and an icon's webview URI is long.
+ */
+class RowPacking {
+  private readonly icons: SerialisedIcon[] = [];
+  private readonly inlines: GlassInlineAction[][] = [];
+  private readonly iconIndex = new Map<string, number>();
+  private readonly inlineIndex = new Map<string, number>();
+
+  pack(nodes: readonly SerialisedNode[]): SerialisedNode[] {
+    return nodes.map((n) => {
+      const out = { ...n } as Record<string, unknown>;
+      if (n.icon) out.icon = RowPacking.indexOf(n.icon, this.icons, this.iconIndex);
+      if (n.inline) out.inline = RowPacking.indexOf(n.inline, this.inlines, this.inlineIndex);
+      if (n.children) out.children = this.pack(n.children);
+      return out as unknown as SerialisedNode;
+    });
+  }
+
+  tables(): { icons?: SerialisedIcon[]; inlines?: GlassInlineAction[][] } {
+    return {
+      ...(this.icons.length ? { icons: this.icons } : {}),
+      ...(this.inlines.length ? { inlines: this.inlines } : {}),
+    };
+  }
+
+  private static indexOf<T>(value: T, list: T[], index: Map<string, number>): number {
+    const key = JSON.stringify(value);
+    let at = index.get(key);
+    if (at === undefined) {
+      at = list.length;
+      list.push(value);
+      index.set(key, at);
+    }
+    return at;
   }
 }
 

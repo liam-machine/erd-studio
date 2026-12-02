@@ -88,14 +88,17 @@ describe('RelationshipsTreeProvider', () => {
     expect(out.description).toBe('customer_sk · N:1');
     expect((out.iconPath as vscode.ThemeIcon).id).toBe('arrow-right');
 
-    const inc = provider.getTreeItem((await provider.getChildren(dim))[0]);
+    const incoming = (await provider.getChildren(dim))[0];
+    const inc = provider.getTreeItem(incoming);
     expect(inc.label).toBe('fct_order');
     expect(inc.description).toBe('customer_sk · 1:N');
     expect((inc.iconPath as vscode.ThemeIcon).id).toBe('arrow-left');
     // A click shows it on a diagram, falling back to its file when none shows it.
     expect(inc.command).toMatchObject({ command: 'erdStudio.openInDiagram', arguments: [expect.anything(), { fallBackToFile: true, rowClick: true }] });
     expect(inc.contextValue).toBe('relationship');
-    expect(String((inc.tooltip as vscode.MarkdownString).value)).toContain('double-click to open it in its file');
+    // The tooltip is built on hover (resolveTreeItem), not with the row.
+    expect(inc.tooltip).toBeUndefined();
+    expect(String((provider.resolveTreeItem(inc, incoming).tooltip as vscode.MarkdownString).value)).toContain('double-click to open it in its file');
     // The glass sidebar's double-click: where it is written.
     const incNode = (await provider.getChildren(dim))[0];
     expect(provider.secondaryCommand(incNode)).toEqual({ command: 'erdStudio.openRelationshipSource', title: 'Open in File', arguments: [incNode, { doubleClick: true }] });
@@ -336,7 +339,8 @@ describe('RelationshipsTreeProvider: grouped by layer (DBML tables have a home)'
     expect(rowsOfHub.find((i) => i.label === 'sat_customer')?.description).toBe('customer_hk · 1:N');
 
     const pit = (await provider.getChildren(business))[0];
-    const out = provider.getTreeItem((await provider.getChildren(pit))[0]);
+    const outgoing = (await provider.getChildren(pit))[0];
+    const out = provider.resolveTreeItem(provider.getTreeItem(outgoing), outgoing);
     expect(out.description).toBe('in Raw Vault · customer_hk · N:1');
     const tip = (out.tooltip as vscode.MarkdownString).value;
     expect(tip).toContain('Joins two layers: pit_customer is in Business Vault, hub_customer in Raw Vault.');
@@ -409,7 +413,7 @@ describe('RelationshipsTreeProvider: grouped by relationships file', () => {
     expect(links.description).toBe('Relationships file · 2');
     expect((links.tooltip as vscode.MarkdownString).value).toContain('File: `.erd-studio/raw_vault/relationships/links.dbml`');
 
-    const refs = (await provider.getChildren(files[0])).map((r) => provider.getTreeItem(r));
+    const refs = (await provider.getChildren(files[0])).map((r) => provider.resolveTreeItem(provider.getTreeItem(r), r));
     // Line 1 first: file order, not name order.
     expect(refs.map((r) => r.label)).toEqual(['link_order → hub_customer', 'link_order → hub_order']);
     expect(refs[0].description).toBe('customer_hk · N:1 · placed by');
@@ -557,7 +561,10 @@ describe('RelationshipsTreeProvider: compact rows (the default) and its own colo
   it('a table row shows just its number of relationships, plus problems; its hover has the words', async () => {
     const provider = new RelationshipsTreeProvider(libraryWith(TABLES) as unknown as TableLibraryService, noDiagrams, '/p', '.erd-studio');
     const rows = await provider.getChildren();
-    const item = (name: string) => provider.getTreeItem(rows.find((r) => r.type === 'table' && r.group.table === name)!);
+    const item = (name: string) => {
+      const row = rows.find((r) => r.type === 'table' && r.group.table === name)!;
+      return provider.resolveTreeItem(provider.getTreeItem(row), row);
+    };
     expect(item('fct_order').description).toBe('2 · 1 problem');
     expect(tip(item('fct_order'))).toContain('2 relationships · 1 problem');
     expect(item('dim_customer').description).toBe('1');

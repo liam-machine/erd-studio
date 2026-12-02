@@ -1801,7 +1801,7 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     var cv = n.contextValue || '';
     var cls = '';
     if ((n.icon && n.icon.kind === 'swatch') || /^(layer|tableLibraryLayer|relationshipsLayer)/.test(cv) || (n.icon && n.icon.kind === 'theme' && n.icon.id === 'layers')) cls += ' gs-row--group';
-    if (/^(newDomain|newLayer)$/.test(cv) || (n.icon && n.icon.kind === 'theme' && (n.icon.id === 'add' || n.icon.id === 'new-folder') && !n.collapsible)) cls += ' gs-row--action';
+    if (/^(newDomain|newLayer|glassShowMore)$/.test(cv) || (n.icon && n.icon.kind === 'theme' && (n.icon.id === 'add' || n.icon.id === 'new-folder') && !n.collapsible)) cls += ' gs-row--action';
     if (cv === 'filterNoMatch') cls += ' gs-row--quiet';
     return cls;
   }
@@ -3846,7 +3846,30 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     var msg = event.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'state') {
-      var sections = Array.isArray(msg.sections) ? msg.sections : [];
+      // Each row's icon and inline buttons come as an index into the message's tables: put them back.
+      var icons = Array.isArray(msg.icons) ? msg.icons : [];
+      var inlines = Array.isArray(msg.inlines) ? msg.inlines : [];
+      (function unpack(nodes) {
+        (Array.isArray(nodes) ? nodes : []).forEach(function (n) {
+          if (!n) return;
+          if (typeof n.icon === 'number') n.icon = icons[n.icon];
+          if (typeof n.inline === 'number') n.inline = inlines[n.inline];
+          if (n.children) unpack(n.children);
+        });
+      })((Array.isArray(msg.sections) ? msg.sections : []).reduce(function (all, s) { return s && Array.isArray(s.nodes) ? all.concat(s.nodes) : all; }, []));
+      // A section the host sends as { key, same: true } is the one this page already has;
+      // one with sameNodes keeps the rows this page already has for it.
+      var sections = (Array.isArray(msg.sections) ? msg.sections : []).map(function (s) {
+        if (s && s.same === true) return sectionByKey(s.key);
+        if (s && s.sameNodes === true) {
+          var had = sectionByKey(s.key);
+          var merged = {};
+          Object.keys(s).forEach(function (k) { if (k !== 'sameNodes') merged[k] = s[k]; });
+          merged.nodes = had ? had.nodes : [];
+          return merged;
+        }
+        return s;
+      }).filter(function (s) { return !!s; });
       pendingExpand = {};
       // The answer to the field's newest search, once it is in.
       var answered = typeof msg.searchSeq === 'number' && msg.searchSeq > search.ack;
@@ -3953,6 +3976,7 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     if (rendered) render();
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
-  post({ type: 'ready' });
+  // The cards this page folds or unfolds (its saved state): the host lists first what it will draw open.
+  post(Object.keys(ui.collapsedSections).length ? { type: 'ready', folded: ui.collapsedSections } : { type: 'ready' });
 })();
 `;

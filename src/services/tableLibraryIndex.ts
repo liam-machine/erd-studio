@@ -390,6 +390,17 @@ export class TableLibraryIndex {
     return this.data === undefined || this.validation === undefined || this.validation.racy || !this.signaturesHold();
   }
 
+  /**
+   * Whether a directory the last index listed has changed since (a stat of
+   * each; nothing listed). Unlike {@link isCold}, an index built in the same
+   * clock tick as a change ("racy") counts as unchanged until its
+   * directories' signatures move: for work that only needs to notice a
+   * change while it runs, not to decide whether to list again.
+   */
+  listingChanged(): boolean {
+    return this.data !== undefined && this.validation !== undefined && !this.signaturesHold();
+  }
+
   /** The index, rebuilt first when a directory it listed changed. */
   get(): TableLibraryIndexData {
     if (this.snapshotChecked && this.data !== undefined) return this.data;

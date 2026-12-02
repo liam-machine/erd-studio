@@ -47,7 +47,9 @@ import { placeNewRef } from './dbmlRelationshipsIndex';
 import type { RelationshipsIndex } from './dbmlRelationshipsIndex';
 import { settleDbmlDiagramWrites } from './dbmlDiagramSettle';
 import { dropRelationshipsTo } from './libraryRelationships';
-import { memberAttachment } from './memberAttachment';
+import { memberAttachment, memberSpellings, readingsMembersMayOwn } from './memberAttachment';
+import { librarySignature, readRelationshipsText, readTableDbmlText, unreadableRelationships, unreadableTable, type DbmlParseJob, type DbmlParseResult } from './dbmlParseJob';
+import { relationshipsTextNames, textMayName, type RelationshipsTextNames } from './relationshipsFileNames';
 import { refuseAmbiguousTableName } from './ambiguousTableName';
 import { TableLibraryIndex, foldersOf, holdsTableFiles, isLayerFolder, layersListTables, listDir, tableIdOfEntry } from './tableLibraryIndex';
 import type { LibraryRefMatch } from './tableLibraryIndex';
@@ -356,15 +358,8 @@ function isDbmlFile(filePath: string): boolean {
   return filePath.toLowerCase().endsWith('.dbml');
 }
 
-/** A file's `mtime:size`, or null when it cannot be stat'ed. */
-function fileSignature(filePath: string): string | null {
-  try {
-    const stat = fs.statSync(filePath);
-    return `${stat.mtimeMs}:${stat.size}`;
-  } catch {
-    return null;
-  }
-}
+/** A file's `mtime:size`, or null when it cannot be stat'ed (the parse worker takes the same, `librarySignature`). */
+const fileSignature = librarySignature;
 
 /** A `.dbml` file name's stem (`fct_order.dbml` → `fct_order`). */
 function dbmlStem(fileName: string): string {
@@ -569,6 +564,29 @@ export interface RelationshipsIndexMemo {
   index?: RelationshipsIndex;
 }
 
+/** Each reading's Ref (and pending line) end table parts, lower case, worked out once per reading. */
+const readingEndNames = new WeakMap<DbmlRelationshipsReading, ReadonlySet<string>>();
+
+/** The table parts (lower case, and trimmed) the Refs and pending lines of `reading` spell at either end. */
+function endNamesOf(reading: DbmlRelationshipsReading): ReadonlySet<string> {
+  let names = readingEndNames.get(reading);
+  if (names === undefined) {
+    const found = new Set<string>();
+    for (const ref of [...reading.refs, ...(reading.pending ?? [])]) {
+      for (const rel of ref.relationships) {
+        // Trimmed too: the canvas context matches a member by its trimmed name (a quoted `" x "`).
+        for (const end of [rel.fromModel, rel.toModel]) {
+          found.add(end.toLowerCase());
+          found.add(end.trim().toLowerCase());
+        }
+      }
+    }
+    names = found;
+    readingEndNames.set(reading, names);
+  }
+  return names;
+}
+
 export class TableLibraryService {
   private readonly tablesDir: string;
   /** v6's library folder (`tables/`, #162): read after `tablesDir`, never written. */
@@ -591,6 +609,13 @@ export class TableLibraryService {
    */
   private readonly relationshipsCache = new Map<string, CachedRelationships>();
   /**
+   * What each relationships file's text can name (`relationshipsTextNames`),
+   * by path and checked against mtime + size: a diagram open parses only the
+   * files that may hold a Ref of its tables ({@link relationshipsFilesNaming}),
+   * and an unchanged file's text is not read again.
+   */
+  private readonly relationshipsNames = new Map<string, { readonly signature: string; readonly names: RelationshipsTextNames; readonly text: string }>();
+  /**
    * The last {@link libraryAttachment}, against two keys. `key`: every
    * relationships file's signature, the listed table files and
    * {@link tableCacheGeneration}. `quickKey`: the same relationships files,
@@ -612,6 +637,8 @@ export class TableLibraryService {
    * read: the memo is checked against the set of cache keys (§5.1).
    */
   private tableCacheGeneration = 0;
+  /** Bumped by every invalidation (a file ERD Studio or someone else changed): {@link listTablesWithFilesSliced} gives up when it moves. */
+  private invalidations = 0;
   /**
    * The mtime + size each `.yml` was last read at, whether it parsed or not
    * (a file that throws keeps no {@link cache} entry), so
@@ -645,6 +672,12 @@ export class TableLibraryService {
    * Set by the extension host for usage telemetry; unset elsewhere.
    */
   onSyncRefused?: () => void;
+  /**
+   * Told each time a relationships file's reading is cached anew (parsed, or
+   * primed after a write), with the file. Set by the extension host so the
+   * Explorer's counts, which never parse, pick the reading up.
+   */
+  onRelationshipsRead?: (filePath: string) => void;
   /** The last failure per file path, until the file reads cleanly again. */
   private readonly failedPaths = new Map<string, TableFileError>();
   /** Paths already reported to {@link onParseFailure}; never cleared in a session. */
@@ -971,6 +1004,7 @@ export class TableLibraryService {
    * disk, such as Convert or a migration).
    */
   invalidateCache(name?: string): void {
+    this.invalidations++;
     if (name === undefined) {
       log.debug('[Table Library] Every cached table read dropped (a bulk change)');
       this.namingMemo = undefined;
@@ -980,6 +1014,7 @@ export class TableLibraryService {
       this.cache.clear();
       this.dbmlCache.clear();
       this.relationshipsCache.clear();
+      this.relationshipsNames.clear();
       this.yamlReadSignatures.clear();
       this.index.invalidate();
       return;
@@ -1001,6 +1036,7 @@ export class TableLibraryService {
    */
   invalidateTables(names: readonly string[], changedFiles: readonly string[] = []): void {
     if (names.length === 0 && changedFiles.length === 0) return;
+    this.invalidations++;
     // An unsafe name was never cached (nothing was read for it), so there is
     // nothing to drop — and dropping a cache entry must never throw.
     const filePaths = [...this.index.withSnapshot(() => names.map((name) => this.resolveTablePath(name))), ...changedFiles];
@@ -1021,6 +1057,7 @@ export class TableLibraryService {
    * caches are checked against mtime + size on every read regardless.
    */
   invalidatePaths(paths: Iterable<string>): void {
+    this.invalidations++;
     this.namingMemo = undefined;
     this.storageMemo = undefined;
     const index = this.index.peek();
@@ -1033,6 +1070,7 @@ export class TableLibraryService {
         if (this.dbmlCache.delete(key)) dropped = true;
         this.yamlReadSignatures.delete(key);
         if (this.relationshipsCache.delete(key)) this.attachMemo = undefined;
+        this.relationshipsNames.delete(key);
       }
       const inLibrary = this.isLibraryPath(resolved);
       // A library file told to have changed always moves the generation, so
@@ -1058,6 +1096,7 @@ export class TableLibraryService {
 
   /** List the library again on the next lookup (the parses stay cached; they are checked against mtime + size). */
   invalidateIndex(): void {
+    this.invalidations++;
     this.namingMemo = undefined;
     this.storageMemo = undefined;
     this.index.invalidate();
@@ -1079,10 +1118,27 @@ export class TableLibraryService {
     return segments.length >= 2 && isDbmlLayerName(segments[0]) && (segments[1] === TABLES_DIR || segments[1] === RELATIONSHIPS_DIR);
   }
 
-  /** Drop every relationships file's cached reading (a relationships file changed on disk). */
-  invalidateRelationships(): void {
-    this.relationshipsCache.clear();
+  /**
+   * Drop the cached reading of the relationships file `filePath` (it changed,
+   * appeared or went on disk), or of every relationships file when none is
+   * given (Reload Diagrams from Disk), and the attach memo with it. The
+   * other files' readings stay: each is checked against the file's mtime +
+   * size on every read regardless, so a change to one file never makes an
+   * unchanged one be parsed again. The library index checks its folders by
+   * their signatures on every use, as before.
+   */
+  invalidateRelationships(filePath?: string): void {
+    this.invalidations++;
     this.attachMemo = undefined;
+    if (filePath === undefined) {
+      this.relationshipsCache.clear();
+      this.relationshipsNames.clear();
+      return;
+    }
+    for (const key of new Set([filePath, path.resolve(filePath)])) {
+      this.relationshipsCache.delete(key);
+      this.relationshipsNames.delete(key);
+    }
   }
 
   /**
@@ -1173,12 +1229,10 @@ export class TableLibraryService {
       // inventory, diff, changes) and the MCP server's included, and those outputs list their fields
       // one by one; a draft drops them from a reused table (`displayFromTables`). Readers that do not
       // come through here (Convert and its self-check, Import's own parse) go without.
-      reading = parseTableDbml(fs.readFileSync(filePath, 'utf-8'), dbmlStem(path.basename(filePath)), {
-        ...(schemaFolder !== undefined ? { schemaFolder } : {}),
-        sampleData: true,
-      });
+      // The same read as the parse worker's (`dbmlParseJob.ts`), so a reading made there is this one.
+      reading = readTableDbmlText(fs.readFileSync(filePath, 'utf-8'), dbmlStem(path.basename(filePath)), schemaFolder);
     } catch (err) {
-      reading = { ok: false, error: { kind: 'read', message: err instanceof Error ? err.message : String(err) } };
+      reading = unreadableTable(err);
     }
     this.dbmlCache.set(filePath, { signature, reading });
     // An unqualified Table's note (read with its schema folder) is doctor's to report, not one log line per table.
@@ -1214,15 +1268,224 @@ export class TableLibraryService {
     }
     const cached = this.relationshipsCache.get(filePath);
     if (cached && cached.signature === signature) return cached.reading;
+    // The text the scan of `relationshipsFilesNaming` just read for this version, if it did: not read twice.
+    const scanned = this.relationshipsNames.get(filePath);
+    const text = scanned?.signature === signature ? scanned.text : undefined;
+    // A reading answers what the file names from here on; the scan (and the text it held) is not needed.
+    this.relationshipsNames.delete(filePath);
     let reading: DbmlRelationshipsReading;
     try {
-      reading = readRelationshipsDbml(fs.readFileSync(filePath, 'utf-8'));
+      reading = readRelationshipsText(text ?? fs.readFileSync(filePath, 'utf-8'));
     } catch (err) {
-      reading = { readable: false, refs: [], problems: [{ severity: 'error', message: err instanceof Error ? err.message : String(err) }] };
+      reading = unreadableRelationships(err);
     }
     this.relationshipsCache.set(filePath, { signature, reading });
     this.logDbmlProblems(filePath, signature, reading.problems);
+    this.onRelationshipsRead?.(filePath);
     return reading;
+  }
+
+  /**
+   * The cached reading of the relationships file `filePath` as it is on
+   * disk now (a stat), or undefined when it has not been read in this
+   * version (or is gone). Never reads or parses: for the Explorer's counts,
+   * which wait for a reading something else made ({@link onRelationshipsRead}).
+   */
+  cachedRelationshipsReading(filePath: string): DbmlRelationshipsReading | undefined {
+    const signature = fileSignature(filePath);
+    const cached = this.relationshipsCache.get(filePath);
+    return cached && signature !== null && cached.signature === signature ? cached.reading : undefined;
+  }
+
+  /**
+   * A relationships file's reading when it costs no parse: the cached
+   * reading of the file as it is now, or, for a file holding git conflict
+   * markers (found by the text scan of {@link relationshipsFilesNaming},
+   * done now if it was not), the reader's refusal, which it gives before
+   * parsing. Undefined for a file not read in its current version, and for
+   * one that is gone.
+   */
+  peekRelationshipsReading(filePath: string): DbmlRelationshipsReading | undefined {
+    const signature = fileSignature(filePath);
+    if (signature === null) return undefined;
+    const cached = this.relationshipsCache.get(filePath);
+    if (cached && cached.signature === signature) return cached.reading;
+    return this.relationshipsTextScan(filePath)?.conflict === true ? this.readRelationshipsFile(filePath) ?? undefined : undefined;
+  }
+
+  /**
+   * The relationships files of the library (in byte order) that may hold a
+   * Ref end spelled as one of `names` (any case): every file except one
+   * whose text can be shown to name none of them (`textMayName`). A file
+   * whose text cannot be read is kept (its reading says why). Reads each
+   * file's text once per version; parses nothing.
+   */
+  relationshipsFilesNaming(names: Iterable<string>): string[] {
+    const wanted = [...names];
+    const lowered = new Set(wanted.map((n) => n.toLowerCase()));
+    return this.listRelationshipsFiles().filter((filePath) => {
+      // A file read in its current version answers from its reading: exactly the table parts its Refs spell.
+      const signature = fileSignature(filePath);
+      const cached = this.relationshipsCache.get(filePath);
+      if (cached && signature !== null && cached.signature === signature) {
+        return !cached.reading.readable || [...endNamesOf(cached.reading)].some((n) => lowered.has(n));
+      }
+      const scan = this.relationshipsTextScan(filePath);
+      // A file gone since the listing holds nothing (its reading is null too).
+      return scan === undefined || (scan !== null && textMayName(scan, wanted));
+    });
+  }
+
+  /** {@link relationshipsNames}' entry for `filePath` as it is now: null when it is gone, undefined when its text does not read. */
+  private relationshipsTextScan(filePath: string): RelationshipsTextNames | null | undefined {
+    const signature = fileSignature(filePath);
+    if (signature === null) {
+      this.relationshipsNames.delete(filePath);
+      return null;
+    }
+    const known = this.relationshipsNames.get(filePath);
+    if (known && known.signature === signature) return known.names;
+    let text: string;
+    try {
+      text = fs.readFileSync(filePath, 'utf-8');
+    } catch {
+      this.relationshipsNames.delete(filePath);
+      return undefined;
+    }
+    const names = relationshipsTextNames(text);
+    // The text is kept until the file is parsed ({@link readRelationshipsFile} takes it), so it is read once.
+    this.relationshipsNames.set(filePath, { signature, names, text });
+    return names;
+  }
+
+  // -------------------------------------------------------------------------
+  // Readings made elsewhere (the parse worker): a cache warmer, nothing more
+  // -------------------------------------------------------------------------
+
+  /** The job that reads the DBML table file `filePath` exactly as {@link readDbmlTableFile} does (its stem and schema folder). */
+  tableParseJob(filePath: string): DbmlParseJob {
+    const schemaFolder = dbmlTreePathOf(this.semanticRelative(filePath))?.schema;
+    return { kind: 'table', filePath, stem: dbmlStem(path.basename(filePath)), ...(schemaFolder !== undefined ? { schemaFolder } : {}) };
+  }
+
+  /** Whether the library holds a reading of `filePath` (a table or relationships file) for the file as it is now. */
+  hasCurrentReading(filePath: string): boolean {
+    const signature = fileSignature(filePath);
+    if (signature === null) return true;
+    if (this.relationshipsCache.get(filePath)?.signature === signature) return true;
+    return isDbmlFile(filePath) && this.dbmlCache.get(filePath)?.signature === signature;
+  }
+
+  /**
+   * Take a reading made by {@link runDbmlParseJob} elsewhere (the parse
+   * worker) into the cache the service's own read would have filled, with the
+   * same bookkeeping. Taken only when the file's signature now is the one
+   * taken before it was read (a file changed meanwhile is read again by the
+   * next lookup, in this thread) and no current reading is there already.
+   * Returns whether it was taken. The synchronous reads stay the one source
+   * of truth: this can only spare them a parse.
+   */
+  acceptReading(result: DbmlParseResult): boolean {
+    const { filePath } = result;
+    if (result.signature === null || fileSignature(filePath) !== result.signature || this.hasCurrentReading(filePath)) return false;
+    const signature = result.signature;
+    if (result.kind === 'table') {
+      if (!result.reading) return false;
+      this.tableCacheGeneration++;
+      this.tableFileReadCount++;
+      this.dbmlCache.set(filePath, { signature, reading: result.reading });
+      if (result.reading.ok) this.logDbmlProblems(filePath, signature, result.reading.problems.filter((p) => p.code !== 'unqualifiedTable'));
+      return true;
+    }
+    if (result.readingJson === undefined) return false;
+    let reading: DbmlRelationshipsReading;
+    try {
+      reading = JSON.parse(result.readingJson) as DbmlRelationshipsReading;
+    } catch {
+      return false;
+    }
+    this.relationshipsCache.set(filePath, { signature, reading });
+    this.relationshipsNames.delete(filePath);
+    this.logDbmlProblems(filePath, signature, reading.problems);
+    this.onRelationshipsRead?.(filePath);
+    return true;
+  }
+
+  /**
+   * What opening a diagram of `members` (its tables: a name, and the file its
+   * `use` line reads when known) will read that the library has not read
+   * yet, listed with no parse: the members' table files (and every DBML
+   * table file of a member's name, which the scoped attach reads for its
+   * DBML aliases), and the relationships files that may name a member
+   * (`relationshipsFilesNaming`). Each with its size. Empty for a library
+   * holding YAML tables (the open attaches the whole library there).
+   */
+  openReadPlan(members: ReadonlyArray<{ readonly name: string; readonly filePath?: string }>): { tables: Array<{ job: DbmlParseJob; size: number }>; relationships: Array<{ job: DbmlParseJob; size: number }> } {
+    return this.index.withSnapshot(() => {
+      const empty = { tables: [], relationships: [] };
+      const index = this.index.get();
+      if (index.entries.some((e) => !e.shadowedBy && e.storage !== 'dbml')) return empty;
+      const tableFiles = new Set<string>();
+      for (const member of members) {
+        if (member.filePath !== undefined && isDbmlFile(member.filePath) && this.index.listsTableFile(member.filePath)) tableFiles.add(path.resolve(member.filePath));
+        for (const entry of this.index.entriesNamed(member.name.toLowerCase())) if (entry.storage === 'dbml') tableFiles.add(entry.filePath);
+      }
+      const sized = (filePath: string): number | undefined => {
+        const signature = fileSignature(filePath);
+        if (signature === null || this.hasCurrentReading(filePath)) return undefined;
+        return Number(signature.slice(signature.lastIndexOf(':') + 1)) || 0;
+      };
+      const tables = [...tableFiles].flatMap((filePath) => {
+        const size = sized(filePath);
+        return size === undefined ? [] : [{ job: this.tableParseJob(filePath), size }];
+      });
+      const relationships = this.relationshipsFilesNaming(members.map((m) => m.name)).flatMap((filePath) => {
+        const size = sized(filePath);
+        return size === undefined ? [] : [{ job: { kind: 'relationships' as const, filePath }, size }];
+      });
+      return { tables, relationships };
+    });
+  }
+
+  /**
+   * The DBML table files the scoped attach of `memberNames` will read for
+   * the other ends of the Refs the members may own (`readingsMembersMayOwn`
+   * over the relationships readings already cached), not read yet, each with
+   * its size. Reads nothing: a relationships file not read yet adds nothing,
+   * and a member's DBML aliases come from its cached reading only.
+   */
+  farEndReadPlan(memberNames: readonly string[]): Array<{ job: DbmlParseJob; size: number }> {
+    return this.index.withSnapshot(() => {
+      const keys = new Set(memberNames.map((n) => n.toLowerCase()));
+      const cachedAliases = (key: string): string[] => this.index.entriesNamed(key).flatMap((entry) => {
+        const cached = this.dbmlCache.get(entry.filePath);
+        return cached?.reading.ok && cached.reading.alias ? [cached.reading.alias] : [];
+      });
+      const readings = this.relationshipsFilesNaming(memberNames).flatMap((filePath) => {
+        const reading = this.cachedRelationshipsReading(filePath);
+        return reading ? [{ path: this.libraryRelativePath(filePath), reading, semanticPath: this.libraryRelativePath(filePath) }] : [];
+      });
+      const ends = new Set<string>();
+      for (const item of readingsMembersMayOwn(readings, memberSpellings(keys, cachedAliases))) {
+        for (const ref of [...item.reading.refs, ...(item.reading.pending ?? [])]) {
+          const first = ref.relationships[0];
+          if (first) {
+            ends.add(first.fromModel.toLowerCase());
+            ends.add(first.toModel.toLowerCase());
+          }
+        }
+      }
+      const out: Array<{ job: DbmlParseJob; size: number }> = [];
+      for (const end of ends) {
+        for (const entry of this.index.entriesNamed(end)) {
+          if (entry.storage !== 'dbml') continue;
+          const signature = fileSignature(entry.filePath);
+          if (signature === null || this.hasCurrentReading(entry.filePath)) continue;
+          out.push({ job: this.tableParseJob(entry.filePath), size: Number(signature.slice(signature.lastIndexOf(':') + 1)) || 0 });
+        }
+      }
+      return out;
+    });
   }
 
   /**
@@ -1277,11 +1540,24 @@ export class TableLibraryService {
   private scopedAttachment(keys: ReadonlySet<string>): DbmlAttachResult | undefined {
     const memo = this.attachMemo;
     if (memo && memo.quickKey === this.attachQuickKey(memo.relFiles, memo.dirs)) return memo.result;
-    const relFiles = this.listRelationshipsFiles();
-    if (relFiles.length === 0) return undefined;
+    if (this.listRelationshipsFiles().length === 0) return undefined;
     const entries = this.index.get().entries;
     if (entries.some((e) => !e.shadowedBy && e.storage !== 'dbml')) return this.libraryAttachment();
-    return this.scopedAttachmentById(this.attachReadings(relFiles), keys);
+    // Only the files that may hold a Ref spelled as a member (by name or DBML alias) are parsed: a Ref of
+    // any other file names no member at either end, so it is in no member's list (`memberAttachment`).
+    const aliasesOf = (key: string): string[] => this.dbmlAliasesNamed(key);
+    const files = this.relationshipsFilesNaming(memberSpellings(keys, aliasesOf));
+    return this.scopedAttachmentById(this.attachReadings(files), keys, aliasesOf);
+  }
+
+  /** The DBML aliases the readable DBML tables named `key` (lower case) declare (`Table x as X`). */
+  private dbmlAliasesNamed(key: string): string[] {
+    const aliases: string[] = [];
+    for (const entry of this.index.entriesNamed(key)) {
+      const reading = entry.storage === 'dbml' ? this.readDbmlTableFile(entry.filePath) : null;
+      if (reading?.ok && reading.alias) aliases.push(reading.alias);
+    }
+    return aliases;
   }
 
   /**
@@ -1293,7 +1569,11 @@ export class TableLibraryService {
    * or one of a name a table that does not read also has, needs the whole
    * library's attach, as before.
    */
-  private scopedAttachmentById(readings: ReturnType<TableLibraryService['attachReadings']>, keys: ReadonlySet<string>): DbmlAttachResult | undefined {
+  private scopedAttachmentById(
+    readings: ReturnType<TableLibraryService['attachReadings']>,
+    keys: ReadonlySet<string>,
+    aliasesOf: (key: string) => string[] = (key) => this.dbmlAliasesNamed(key),
+  ): DbmlAttachResult | undefined {
     const lookups = new Map<string, ReturnType<typeof dbmlTableLookup> | null>();
     const lookupOf = (key: string): ReturnType<typeof dbmlTableLookup> | null => {
       if (lookups.has(key)) return lookups.get(key)!;
@@ -1313,14 +1593,6 @@ export class TableLibraryService {
     };
     const resolve = (key: string, hint?: DbmlRefEndHint): DbmlAttachTable | undefined => lookupOf(key)?.(key, hint);
     // A member's aliases, whichever of its name's tables declares them.
-    const aliasesOf = (key: string): string[] => {
-      const aliases: string[] = [];
-      for (const entry of this.index.entriesNamed(key)) {
-        const reading = entry.storage === 'dbml' ? this.readDbmlTableFile(entry.filePath) : null;
-        if (reading?.ok && reading.alias) aliases.push(reading.alias);
-      }
-      return aliases;
-    };
     return memberAttachment(readings, keys, resolve, aliasesOf) ?? this.libraryAttachment();
   }
 
@@ -2189,6 +2461,7 @@ export class TableLibraryService {
         continue;
       }
       this.relationshipsCache.set(filePath, { signature, reading: readRelationshipsDbml(text) });
+      this.onRelationshipsRead?.(filePath);
     }
   }
 
@@ -2203,6 +2476,7 @@ export class TableLibraryService {
       const signature = fileSignature(w.path);
       if (signature === null) continue;
       this.relationshipsCache.set(w.path, { signature, reading: readRelationshipsDbml(w.text) });
+      this.onRelationshipsRead?.(w.path);
     }
   }
 
@@ -2600,6 +2874,77 @@ export class TableLibraryService {
       for (const { model, ref } of dbmlModels) this.attachOwned(model, attachment, ref);
     }
     return out;
+  }
+
+  /**
+   * {@link listTablesWithFiles}, worked out a little at a time so the host is
+   * never held for long: each relationships file read in a slice of its own
+   * (one may be a large parse), the table files read (each a copy) in slices
+   * of about `sliceMs`, and the library's relationships attached once, after
+   * a pause. `pause` is awaited between slices (`yieldToEventLoop`). The
+   * same tables, in the same order, with the same relationships as
+   * {@link listTablesWithFiles}. Null when the library changed meanwhile (an
+   * invalidation, or a library folder whose listing changed: a burst of files
+   * changing on a branch switch): what it read is not one state of the
+   * library, and it stops there rather than list the library again and attach
+   * over a library still changing. For work whose
+   * only use is a count (the telemetry survey), which can wait for a later
+   * open.
+   */
+  async listTablesWithFilesSliced(pause: () => Promise<void>, sliceMs = 20): Promise<Array<{ model: SemanticTable; entry: TableFileEntry }> | null> {
+    const invalidations = this.invalidations;
+    const changed = (): boolean => this.invalidations !== invalidations || this.index.listingChanged();
+    // One look at the listing, first: the slices below read files by path and never list the library
+    // again, so a burst of file changes while they run (a branch switch) costs no listing per slice.
+    const { relFiles, entries } = this.index.withSnapshot(() => ({
+      relFiles: this.listRelationshipsFiles(),
+      entries: this.listTableFiles().filter((e) => !e.shadowedBy)
+        .map((entry) => ({ entry, ref: entry.storage === 'dbml' ? this.qualifiedLibraryRefAt(entry.filePath) : undefined })),
+    }));
+    for (const filePath of relFiles) {
+      this.readRelationshipsFile(filePath);
+      await pause();
+      if (changed()) return null;
+    }
+    const out: Array<{ model: SemanticTable; entry: TableFileEntry }> = [];
+    const dbmlModels: Array<{ model: SemanticTable; ref?: string }> = [];
+    let next = 0;
+    while (next < entries.length) {
+      const started = Date.now();
+      do {
+        const { entry, ref } = entries[next++];
+        try {
+          const model = this.readTableEntry(entry.filePath, entry.name, { relationships: false });
+          if (model) {
+            out.push({ model, entry });
+            if (entry.storage === 'dbml') dbmlModels.push({ model, ref });
+          }
+        } catch {
+          // Skip invalid files, as listTablesWithFiles does
+        }
+      } while (next < entries.length && Date.now() - started < sliceMs);
+      await pause();
+      if (changed()) return null;
+    }
+    if (dbmlModels.length > 0) {
+      const attachment = this.libraryAttachment();
+      for (const { model, ref } of dbmlModels) this.attachOwned(model, attachment, ref);
+    }
+    return out;
+  }
+
+  /**
+   * One string that changes whenever what {@link listTablesWithFiles} gives
+   * may have changed: a table file read anew or dropped (the cache
+   * generation, which a watcher's change moves too), a relationships file
+   * changed, or a library folder listed differently. A few stats; nothing
+   * read. Equal strings mean nothing was seen to change in between.
+   */
+  libraryStateKey(): string {
+    return this.index.withSnapshot(() => {
+      const relFiles = this.listRelationshipsFiles();
+      return this.attachQuickKey(relFiles, this.libraryDirs());
+    });
   }
 
   /**

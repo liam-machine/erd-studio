@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { asThePageSeesIt } from './helpers/glassPageState';
 
 import {
   GLASS_SIDEBAR_VIEW_ID,
@@ -52,6 +53,7 @@ function fakeView() {
   let receive: ((m: unknown) => void) | undefined;
   let visibility: (() => void) | undefined;
   const posted: GlassHostMessage[] = [];
+  const record = asThePageSeesIt<GlassHostMessage>((m) => posted.push(m));
   const view = {
     visible: true,
     show: vi.fn(),
@@ -64,7 +66,7 @@ function fakeView() {
       asWebviewUri: (u: { path: string }) => ({ toString: () => `https://webview.test${u.path}` }),
       postMessage: async (m: GlassHostMessage) => {
         if (!view.visible) throw new Error('posted to a hidden webview');
-        posted.push(m);
+        record(m);
         return true;
       },
       onDidReceiveMessage: (fn: (m: unknown) => void) => { receive = fn; return { dispose() {} }; },

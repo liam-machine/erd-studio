@@ -640,6 +640,7 @@ export function surveyLibrary(
     }
     survey.unreadable = Math.max(0, Math.floor(options.unreadableEntries ?? 0));
     const modelOf = tableLookup(models as readonly KeyedTable[]);
+    const respelled = respelledBy(models);
 
     const files = filesOf(models.filter((m) => typeof m?.name === 'string'), domainRelationships ?? []);
     const library = [...files.entries()].filter(([f]) => f !== 'domain').flatMap(([, c]) => c);
@@ -658,7 +659,7 @@ export function surveyLibrary(
       } else if ((from.columns && !from.columns.has(lower(rel.fromColumn))) || (to.columns && !to.columns.has(lower(rel.toColumn)))) {
         survey.danglingColumn++;
       }
-      if (from && to && respellRelationship(rel, models as readonly HealthTable[]) !== rel) survey.caseRespelled++;
+      if (from && to && respelled(rel)) survey.caseRespelled++;
       if (c.file !== 'domain') {
         if (rel.cardinality === 'one-to-many') survey.oneToManyInModelFile++;
         else if (rel.cardinality === 'many-to-one' && !normaliseCompositeKey(rel.compositeKey) && contradictsKeysOf([rel], modelOf, options.dbt)) survey.backwards++;
@@ -682,6 +683,51 @@ export function surveyLibrary(
   } catch {
     return emptySurvey();
   }
+}
+
+/**
+ * Whether `respellRelationship(rel, models)` would spell `rel` otherwise,
+ * answered from an index of `models` built once: the same first exact, then
+ * first case-insensitive, match of each model and column, so a survey of a
+ * library of thousands of tables does not scan every model for every end
+ * (`respellRelationship` is linear in the models). Models or ends of a shape
+ * that function would read differently (a name or column that is not text,
+ * columns that are not a list) are left to `respellRelationship` itself.
+ */
+function respelledBy(models: readonly HealthTable[]): (rel: Ends) => boolean {
+  const slow = (rel: Ends): boolean => respellRelationship(rel, models) !== rel;
+  if (!models.every((m) => !!m && typeof m.name === 'string' && (m.columns === undefined || Array.isArray(m.columns)))) return slow;
+  const exact = new Map<string, HealthTable>();
+  const byLower = new Map<string, HealthTable>();
+  for (const m of models) {
+    if (!exact.has(m.name)) exact.set(m.name, m);
+    const key = m.name.toLowerCase();
+    if (!byLower.has(key)) byLower.set(key, m);
+  }
+  const columnIndex = new Map<HealthTable, { exact: Set<string>; byLower: Map<string, string> }>();
+  const columnsOf = (model: HealthTable): { exact: Set<string>; byLower: Map<string, string> } => {
+    let index = columnIndex.get(model);
+    if (index === undefined) {
+      const names = (model.columns ?? []).map((c) => c?.name).filter((n): n is string => typeof n === 'string');
+      index = { exact: new Set(names), byLower: new Map() };
+      for (const n of names) if (!index.byLower.has(n.toLowerCase())) index.byLower.set(n.toLowerCase(), n);
+      columnIndex.set(model, index);
+    }
+    return index;
+  };
+  const spell = (modelName: string, column: string): [string, string] => {
+    const model = exact.get(modelName) ?? byLower.get(modelName.toLowerCase());
+    if (!model) return [modelName, column];
+    const index = columnsOf(model);
+    const real = index.exact.has(column) ? column : index.byLower.get(column.toLowerCase());
+    return [model.name, real ?? column];
+  };
+  return (rel) => {
+    if (![rel.fromModel, rel.fromColumn, rel.toModel, rel.toColumn].every((part) => typeof part === 'string')) return slow(rel);
+    const [fromModel, fromColumn] = spell(rel.fromModel, rel.fromColumn);
+    const [toModel, toColumn] = spell(rel.toModel, rel.toColumn);
+    return !(fromModel === rel.fromModel && fromColumn === rel.fromColumn && toModel === rel.toModel && toColumn === rel.toColumn);
+  };
 }
 
 /**

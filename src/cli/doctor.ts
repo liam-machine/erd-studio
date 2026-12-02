@@ -314,6 +314,8 @@ export interface DoctorOptions {
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
   runVersion?: (executable: string) => Promise<DbtVersionRun>;
+  /** Told what doctor is doing during a long check (the CLI writes it to stderr in its human-readable mode). */
+  onProgress?: (message: string) => void;
 }
 
 export function runtimeInfo(): DoctorResult['runtime'] {
@@ -467,7 +469,7 @@ async function withDbmlConversion(ctx: CliContext, erd: DoctorResult['erd']): Pr
   }
 }
 
-function erdSummary(ctx: CliContext): DoctorResult['erd'] {
+function erdSummary(ctx: CliContext, onProgress?: (message: string) => void): DoctorResult['erd'] {
   const semanticRoot = path.join(ctx.root, ctx.semanticDir);
   const exists = fs.existsSync(semanticRoot);
   if (!exists) {
@@ -522,7 +524,7 @@ function erdSummary(ctx: CliContext): DoctorResult['erd'] {
   const storage = projectStorageOf(ctx.tableLibraryService);
   // The table readings the DBML checks make, so the field findings parse no table file twice.
   const tableReadings = new Map<string, DbmlTableReading>();
-  const dbmlProblems = collectDbmlProblems(ctx, storage, { tableReadings });
+  const dbmlProblems = collectDbmlProblems(ctx, storage, { tableReadings, ...(onProgress ? { progress: onProgress } : {}) });
   return {
     backwardsRelationships: backwardsRelationshipsOf(ctx, domains.map((d) => d.filePath).filter((f) => !issues.some((i) => i.file === relPath(ctx.root, f)))),
     semanticDirExists: true,
@@ -1000,7 +1002,7 @@ export async function runDoctor(opts: DoctorOptions): Promise<DoctorResult> {
   });
 
   const harness = new HarnessService(opts.semanticDir).harnessStatus(root);
-  const conversion = await withDbmlConversion(ctx, erdSummary(ctx));
+  const conversion = await withDbmlConversion(ctx, erdSummary(ctx, opts.onProgress));
   const ymlFiles = new Set([...ctx.ymlData.models.values()].map((m) => m.filePath));
   const discovered = new Set<string>();
   for (const n of ctx.ymlData.models.keys()) { discovered.add(normaliseName(n)); }
@@ -1067,7 +1069,7 @@ export async function runDoctor(opts: DoctorOptions): Promise<DoctorResult> {
  */
 async function logicalOnlyDoctor(ctx: CliContext, opts: DoctorOptions): Promise<DoctorResult> {
   const harness = new HarnessService(opts.semanticDir).harnessStatus(ctx.root);
-  const conversion = await withDbmlConversion(ctx, erdSummary(ctx));
+  const conversion = await withDbmlConversion(ctx, erdSummary(ctx, opts.onProgress));
   const base: Omit<DoctorResult, 'nextSteps'> = {
     ...ctx.envelope,
     runtime: runtimeInfo(),

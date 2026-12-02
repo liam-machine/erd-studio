@@ -141,8 +141,23 @@ export interface LoadingMessage {
      * Host to webview only.
      */
     reading?: 'dbt';
+    /**
+     * What the open is doing now, for a slow open: `'relationships'`
+     * (reading the relationships files), `'tables'` (reading table files),
+     * `'drawing'` (building the diagram). Posted when a step starts and as
+     * `done` advances. Absent: what a message without it always meant.
+     * Host to webview only.
+     */
+    step?: LoadingStep;
+    /** Files read so far in this `step`. Sent with `total`; both absent when unknown. */
+    done?: number;
+    /** How many files this `step` reads. Sent with `done`; both absent when unknown. */
+    total?: number;
   };
 }
+
+/** A slow open's steps, in {@link LoadingMessage}'s `step`. */
+export type LoadingStep = 'relationships' | 'tables' | 'drawing';
 
 /**
  * The full Add Existing Table list, the answer to

@@ -235,6 +235,23 @@ export interface GlassSection {
   /** Shown when `nodes` is empty. A sole `Loading…` paragraph means the view is still listing. */
   welcome: GlassWelcomeEntry[];
   nodes: SerialisedNode[];
+  /**
+   * The rows are the ones the page already has for this section (`nodes` is
+   * sent empty): only the rest of the section changed (its count, its busy
+   * bar, its status).
+   */
+  sameNodes?: true;
+}
+
+/**
+ * A section a `state` leaves exactly as the page last had it: the page keeps
+ * its last copy. The host sends one in place of every section whose content
+ * did not change since its last `state` to this page, so a refresh of one
+ * section does not send every other section's rows again.
+ */
+export interface GlassSectionUnchanged {
+  key: GlassSectionKey;
+  same: true;
 }
 
 // ---------------------------------------------------------------------------
@@ -246,9 +263,18 @@ export type GlassHostMessage =
    * The whole sidebar. Sent after `ready`, and again whenever a tree, filter or
    * context key changes what it shows; never twice in a row with the same
    * content. Replaces the last one: the webview patches its DOM to it in place.
+   * A section the page already has as it is comes as {@link GlassSectionUnchanged}.
    */
   | {
-    type: 'state'; sections: GlassSection[];
+    type: 'state'; sections: Array<GlassSection | GlassSectionUnchanged>;
+    /**
+     * The icons and inline buttons the rows of this message use, each once:
+     * in a `state`, a row's `icon` and `inline` are an index into these (a
+     * large library's thousands of rows share a handful), which the page puts
+     * back before it reads the rows. Absent when no row has either.
+     */
+    icons?: SerialisedIcon[];
+    inlines?: GlassInlineAction[][];
     /**
      * What the search field shows: the filter every filterable section shares
      * (`''` when none is filtered), exactly as last typed in the field when it
@@ -288,8 +314,13 @@ export type GlassHostMessage =
 // ---------------------------------------------------------------------------
 
 export type GlassWebviewMessage =
-  /** The script is listening: the host answers with `state`. */
-  | { type: 'ready' }
+  /**
+   * The script is listening: the host answers with `state`. `folded`
+   * (optional): the cards the page's saved state folds or unfolds (its
+   * `collapsedSections`), so the host lists first what the page will draw
+   * open, before the page can say so with `sectionsShown`.
+   */
+  | { type: 'ready'; folded?: Partial<Record<GlassSectionKey, boolean>> }
   /** A row was clicked (or Enter): the host runs its TreeItem command. */
   | { type: 'activate'; section: GlassSectionKey; id: string }
   /**

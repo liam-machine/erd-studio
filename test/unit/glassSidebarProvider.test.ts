@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { asThePageSeesIt } from './helpers/glassPageState';
 
 import { GlassSidebarProvider, MAX_ROWS_SENT, glassFilterGuide, parseGlassInbound, type BridgedDragAndDrop, type BridgedTree } from '../../src/providers/glassSidebar/GlassSidebarProvider';
 import { FILTER_COMMANDS, FILTER_DEBOUNCE_MS, SidebarFilter, VIEW_FILTERS, sidebarFilterKeys, type FilteredView, type SidebarFilterViewName } from '../../src/providers/sidebarFilter';
@@ -43,6 +44,7 @@ function tree(roots: Node[], contextValue: (n: Node) => string, extras: Partial<
 function fakeView() {
   let handler: ((m: unknown) => void) | undefined;
   const posted: GlassHostMessage[] = [];
+  const record = asThePageSeesIt<GlassHostMessage>((m) => posted.push(m));
   const view = {
     visible: true,
     show: vi.fn(),
@@ -53,7 +55,7 @@ function fakeView() {
       html: '',
       cspSource: 'https://webview.test',
       asWebviewUri: (u: { path: string }) => ({ toString: () => `https://webview.test${u.path}` }),
-      postMessage: async (m: GlassHostMessage) => { posted.push(m); return true; },
+      postMessage: async (m: GlassHostMessage) => { record(m); return true; },
       onDidReceiveMessage: (fn: (m: unknown) => void) => { handler = fn; return { dispose() {} }; },
     },
   };
@@ -614,6 +616,10 @@ describe('the glass sidebar\'s multi-selection (the Table Library selects many)'
     });
     v.send({ type: 'ready' });
     await flush();
+    // The rows come 500 at a time: Show more lists the other 300 (a selection holds only rows listed).
+    v.send({ type: 'activate', section: 'tables', id: section(v.posted, 'tables').nodes.at(-1)!.id });
+    await flush();
+    expect(section(v.posted, 'tables').nodes).toHaveLength(800);
     const index = pkg.contributes.menus!['view/item/context'].findIndex((e) => e.command === 'erdStudio.deleteLogicalModel' && (e.when ?? '').includes('erdStudio.modelLibrary'));
     const ids = many.map((r) => `tables:model:${r.name}`);
     v.send({ type: 'invoke', section: 'tables', id: ids[700], menu: 'view/item/context', index, selection: ids });

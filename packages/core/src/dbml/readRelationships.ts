@@ -22,17 +22,27 @@ import { messageSourceOf } from './diagnosticText.js';
 import type { DbmlParserModule } from './parserModule.js';
 import {
   PINNED_PARSER,
-  compileOne,
   elementType,
   isUseDeclaration,
   lineAt,
   nameFragments,
+  parseSyntax,
   plainNames,
   stripBom,
   topLevel,
   type AstNode,
-  type CompiledFile,
+  type ParserDiagnostic,
 } from './parser.js';
+
+/**
+ * What the reader reads of a file: its syntax tree and its syntax errors.
+ * A lex and parse only (`parseSyntax`): the reader reads Refs and `use`
+ * lines off the tree alone and refuses a file only for a syntax error, so
+ * binding the file's `use` lines and interpreting it (most of a compile,
+ * and most of its memory: a full compile of a 30,000-Ref file holds about
+ * 170 bytes of heap per character) would add nothing. Nothing is cached.
+ */
+type ReadFile = { ast: AstNode; errors: ParserDiagnostic[] };
 
 /** One end of a Ref: its table part (qualifier removed), the qualifier as written, and its columns. */
 interface RefEnd {
@@ -128,9 +138,9 @@ export function readRelationshipsDbml(rawText: string, parser: DbmlParserModule 
       }],
     };
   }
-  let compiled: CompiledFile;
+  let compiled: ReadFile;
   try {
-    compiled = compileOne(text, parser);
+    compiled = parseSyntax(text, parser);
   } catch (err) {
     return {
       readable: false,
@@ -168,7 +178,7 @@ export function readRelationshipsDbml(rawText: string, parser: DbmlParserModule 
 }
 
 /** Each table a selective `use` line imports: the specifier's name and qualifier as written, and the line's path. */
-function useTablesOf(compiled: CompiledFile): DbmlUseTable[] {
+function useTablesOf(compiled: ReadFile): DbmlUseTable[] {
   const out: DbmlUseTable[] = [];
   for (const node of topLevel(compiled.ast)) {
     if (!isUseDeclaration(node)) continue;
@@ -187,7 +197,7 @@ function useTablesOf(compiled: CompiledFile): DbmlUseTable[] {
 }
 
 /** Each `use` line's path as written, in file order (an index resolves them against the file's folder). */
-function useImportsOf(compiled: CompiledFile): string[] {
+function useImportsOf(compiled: ReadFile): string[] {
   const out: string[] = [];
   for (const node of topLevel(compiled.ast)) {
     if (!isUseDeclaration(node)) continue;
@@ -201,7 +211,7 @@ function useImportsOf(compiled: CompiledFile): string[] {
  * The top-level elements a relationships file should not hold (§1.3):
  * anything but `use` lines and Refs, each with its kind as written.
  */
-function otherElementsOf(text: string, compiled: CompiledFile): Array<{ kind: string; line: number }> {
+function otherElementsOf(text: string, compiled: ReadFile): Array<{ kind: string; line: number }> {
   const out: Array<{ kind: string; line: number }> = [];
   for (const node of topLevel(compiled.ast)) {
     if (isUseDeclaration(node)) continue;
@@ -213,7 +223,7 @@ function otherElementsOf(text: string, compiled: CompiledFile): Array<{ kind: st
 }
 
 /** Every Ref of a compiled text, Ref by Ref (a Ref that cannot be read is skipped with a problem). */
-function refsOf(text: string, compiled: CompiledFile, problems: DbmlProblem[], lineOffset = 0, what = ''): DbmlStoredRef[] {
+function refsOf(text: string, compiled: ReadFile, problems: DbmlProblem[], lineOffset = 0, what = ''): DbmlStoredRef[] {
   const refs: DbmlStoredRef[] = [];
   for (const node of topLevel(compiled.ast)) {
     if (elementType(node)?.toLowerCase() !== 'ref') continue;
@@ -302,9 +312,9 @@ export function readPendingRefs(text: string, parser: DbmlParserModule, problems
     if (!match || inside(start + raw.indexOf('/'))) continue;
     const line = i + 1;
     const refText = match[1];
-    let compiled: CompiledFile;
+    let compiled: ReadFile;
     try {
-      compiled = compileOne(refText, parser);
+      compiled = parseSyntax(refText, parser);
     } catch {
       problems.push({ line, severity: 'warning', code: 'unreadableRef', message: `Line ${line}: the pending relationship \`${refText}\` is not one \`Ref: a.x > b.y\` line; it is not drawn.` });
       continue;

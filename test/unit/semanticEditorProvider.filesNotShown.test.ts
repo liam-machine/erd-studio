@@ -258,6 +258,43 @@ describe('a relationships file that does not read', () => {
   });
 });
 
+describe('a relationships file that does not read and names none of the diagram\'s tables', () => {
+  // Opening a diagram parses only the relationships files that may hold a Ref of its tables
+  // (`relationshipsFilesNaming`): one that names none of them is noted once something has read it.
+  const OTHER = 'silver/relationships/other.dbml';
+
+  it('with a syntax error: not parsed for this canvas; noted once it has been read', async () => {
+    write(OTHER, '// ERD Studio relationships: Refs only.\nRef: zz_left.x > zz_right.id\nRef: zz_left.y >\n');
+    const provider = buildProvider(root);
+    const { panel } = await open(provider);
+    const library = provider['tableLibraryService'] as unknown as { relationshipsCache: Map<string, unknown>; readRelationshipsFile(p: string): unknown };
+    expect([...library.relationshipsCache.keys()].some((p) => p.endsWith(path.join('relationships', 'other.dbml')))).toBe(false);
+    expect(notes(panel).filter((n) => n.code === 'relationshipsFileNotRead')).toEqual([]);
+
+    // Read by something else (the background warm-up, another diagram, doctor): the next notes say so.
+    library.readRelationshipsFile(at(OTHER));
+    provider.refreshFilesNotShown();
+    await settle();
+    expect(notes(panel).filter((n) => n.code === 'relationshipsFileNotRead').map((n) => n.file)).toEqual([`.erd-studio/${OTHER}`]);
+  });
+
+  it('with git conflict markers: noted on the first open (the text says so; nothing is parsed)', async () => {
+    write(OTHER, '// ERD Studio relationships: Refs only.\n<<<<<<< HEAD\nRef: zz_left.x > zz_right.id\n=======\nRef: zz_left.x > zz_other.id\n>>>>>>> theirs\n');
+    const provider = buildProvider(root);
+    const { panel } = await open(provider);
+    const found = notes(panel).filter((n) => n.code === 'relationshipsFileNotRead');
+    expect(found.map((n) => n.file)).toEqual([`.erd-studio/${OTHER}`]);
+    expect(found[0].message).toContain('unresolved git merge conflicts');
+  });
+
+  it('one that names a table of the diagram is read and noted on the first open, as before', async () => {
+    write(OTHER, '// ERD Studio relationships: Refs only.\nRef: gold.fct_order.customer_key >\n');
+    const provider = buildProvider(root);
+    const { panel } = await open(provider);
+    expect(notes(panel).filter((n) => n.code === 'relationshipsFileNotRead').map((n) => n.file)).toEqual([`.erd-studio/${OTHER}`]);
+  });
+});
+
 describe('a .dbml saved where ERD Studio reads no file', () => {
   it('is a note on every open canvas until it is moved, with where it belongs', async () => {
     const provider = buildProvider(root);
