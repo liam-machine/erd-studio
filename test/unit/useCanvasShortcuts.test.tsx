@@ -311,6 +311,16 @@ describe('useCanvasShortcuts', () => {
     expect(sent()).toEqual([{ type: 'removeModels', payload: { modelNames: ['a', 'b'] } }]);
   });
 
+  it('Delete never names a selected comparison ghost: it is not on the diagram (#389)', () => {
+    renderHook(() => useCanvasShortcuts());
+    const ghost = { ...tableNode('ghost', true), data: { ...tableNode('ghost').data, isGhost: true } } as TableFlowNode;
+    act(() => {
+      useEditorStore.setState({ nodes: [tableNode('a', true), tableNode('b', true), ghost] });
+    });
+    press('Delete');
+    expect(sent()).toEqual([{ type: 'removeModels', payload: { modelNames: ['a', 'b'] } }]);
+  });
+
   it('reads the latest store state at keypress time (no stale closure)', () => {
     renderHook(() => useCanvasShortcuts());
     press('s');
