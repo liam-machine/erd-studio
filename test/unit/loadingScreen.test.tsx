@@ -22,6 +22,7 @@ import {
   LOADING_PATIENCE_LINE,
   elapsedLine,
   loadingStepLine,
+  activeStep,
   loadingTitle,
   nextHostLoading,
   type HostLoading,
@@ -209,6 +210,30 @@ describe('the host\'s loading message, read (nextHostLoading)', () => {
     expect(nextHostLoading({ step: 'tables', done: Number.NaN, total: 10 }, null)).toEqual({ step: 'tables' });
     // Without a step, a count means nothing.
     expect(nextHostLoading({ done: 3, total: 10 }, null)).toEqual({});
+  });
+
+  it('the dbt line carries on under a reading step, and drawing ends it', () => {
+    const dbt = { tables: 6, reading: 'dbt' as const };
+    expect(nextHostLoading({ step: 'relationships', done: 0, total: 1 }, dbt)).toEqual({ tables: 6, reading: 'dbt', step: 'relationships', done: 0, total: 1 });
+    const tables = nextHostLoading({ tables: 6, step: 'tables', done: 2, total: 6 }, nextHostLoading({ step: 'relationships', done: 1, total: 1 }, dbt));
+    expect(tables).toEqual({ tables: 6, reading: 'dbt', step: 'tables', done: 2, total: 6 });
+    expect(nextHostLoading({ step: 'drawing' }, tables)).toEqual({ tables: 6, step: 'drawing' });
+    // A message without a step replaces everything: no old step stays.
+    expect(nextHostLoading({ tables: 6 }, tables)).toEqual({ tables: 6 });
+    expect(nextHostLoading({}, tables)).toEqual({});
+  });
+
+  it('a reading step shows while its count runs; complete, it gives way to the dbt line when dbt\'s files are still to read', () => {
+    expect(activeStep(null)).toBeUndefined();
+    expect(activeStep({ reading: 'dbt' })).toBeUndefined();
+    expect(activeStep({ reading: 'dbt', step: 'tables', done: 5, total: 6 })).toBe('tables');
+    expect(activeStep({ reading: 'dbt', step: 'tables', done: 6, total: 6 })).toBeUndefined();
+    expect(loadingStepLine({ reading: 'dbt', step: 'relationships', done: 1, total: 1 })).toEqual({ words: 'Reading your dbt project\'s files' });
+    // Without dbt to read, a complete step stays until the next message.
+    expect(activeStep({ step: 'tables', done: 6, total: 6 })).toBe('tables');
+    // A step without a count runs until the next message.
+    expect(activeStep({ reading: 'dbt', step: 'tables' })).toBe('tables');
+    expect(activeStep({ step: 'drawing' })).toBe('drawing');
   });
 
   it('an unknown step is ignored', () => {

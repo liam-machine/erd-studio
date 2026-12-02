@@ -30,6 +30,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './LoadingScreen.css';
 import {
   LOADING_PATIENCE_LINE,
+  activeStep,
   elapsedLine,
   loadingStepLine,
   loadingTitle,
@@ -100,7 +101,9 @@ export function LoadingScreen({ loading, startedAt, now = pageClock, cover = fal
 
   const quiet = elapsed < LOADING_QUIET_MS;
   const step = loadingStepLine(loading);
-  const determinate = loading?.step !== undefined && loading.done !== undefined && loading.total !== undefined;
+  // The step on screen (a finished reading step gives way to the dbt line): the bar shows only for it.
+  const shownStep = activeStep(loading);
+  const determinate = shownStep !== undefined && loading?.done !== undefined && loading.total !== undefined;
   const showElapsed = elapsed >= LOADING_ELAPSED_MS;
   const showPatience = elapsed >= LOADING_PATIENCE_MS;
 
@@ -117,7 +120,7 @@ export function LoadingScreen({ loading, startedAt, now = pageClock, cover = fal
         </div>
         <div className="loading-screen__more">
           <div className="loading-screen__bar-slot">
-            {loading?.step !== undefined && (
+            {shownStep !== undefined && (
               <div
                 className={`loading-screen__bar${determinate ? '' : ' loading-screen__bar--indeterminate'}`}
                 role="progressbar"
@@ -125,15 +128,15 @@ export function LoadingScreen({ loading, startedAt, now = pageClock, cover = fal
                 {...(determinate
                   ? {
                     'aria-valuemin': 0,
-                    'aria-valuemax': loading.total,
-                    'aria-valuenow': loading.done,
-                    'aria-valuetext': `${loading.done} of ${loading.total}`,
+                    'aria-valuemax': loading!.total,
+                    'aria-valuenow': loading!.done,
+                    'aria-valuetext': `${loading!.done} of ${loading!.total}`,
                   }
                   : {})}
               >
                 <div
                   className="loading-screen__bar-fill"
-                  style={determinate ? { width: `${(100 * loading.done!) / loading.total!}%` } : undefined}
+                  style={determinate ? { width: `${(100 * loading!.done!) / loading!.total!}%` } : undefined}
                 />
               </div>
             )}

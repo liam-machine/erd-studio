@@ -4,9 +4,15 @@
  *
  * A message without `step`, `done` or `total` means what it meant before
  * they existed: the table count and the dbt line, each message replacing the
- * last. A message with a `step` keeps the table count of the one before when
- * it carries none, so the first line does not flick back to "Loading
- * diagram…" while the open works through its steps.
+ * last (so a second `loading` without a step never leaves an old step on
+ * screen). A message with a `step` keeps the table count of the one before
+ * when it carries none, so the first line does not flick back to "Loading
+ * diagram…" while the open works through its steps, and keeps the dbt line
+ * the same way (`reading`): reading the relationships or table files says
+ * what the open does while that step's own work runs, and once its count is
+ * complete (`done` = `total`) the screen goes back to the dbt line if dbt's
+ * files are still to read (`activeStep`). `drawing` comes after dbt's files,
+ * so it ends the dbt line.
  */
 
 import type { LoadingMessage, LoadingStep } from '../../src/types/messages';
@@ -37,6 +43,9 @@ export function nextHostLoading(payload: LoadingMessage['payload'] | undefined, 
   if (step !== undefined && STEPS.includes(step)) {
     next.step = step;
     if (next.tables === undefined && previous?.tables !== undefined) next.tables = previous.tables;
+    // The dbt line carries on under a reading step; drawing is after dbt's files.
+    if (step === 'drawing') delete next.reading;
+    else if (previous?.reading === 'dbt') next.reading = 'dbt';
     if (isCount(payload?.done) && isCount(payload?.total) && payload.total > 0) {
       next.total = Math.floor(payload.total);
       next.done = Math.min(Math.floor(payload.done), next.total);
@@ -60,16 +69,29 @@ const STEP_WORDS: Record<LoadingStep, string> = {
 };
 
 /**
+ * The step line 2 and the bar show: the last step, unless it is a reading
+ * step whose count is complete while dbt's files are still to read (the
+ * dbt line then, as the open has moved on to them). Undefined: no step.
+ */
+export function activeStep(loading: HostLoading | null): LoadingStep | undefined {
+  const step = loading?.step;
+  if (step === undefined) return undefined;
+  const finished = loading!.total !== undefined && loading!.done !== undefined && loading!.done >= loading!.total;
+  return step !== 'drawing' && finished && loading!.reading === 'dbt' ? undefined : step;
+}
+
+/**
  * Line 2, in two parts: the words (what a screen reader hears, once per
  * step) and, when the step has one, the count after them ("Reading table files"
  * + ": 12 of 36"), which changes as the step runs. Without a count the line
  * is the words and "…". `null` when there is nothing to say.
  */
 export function loadingStepLine(loading: HostLoading | null): { words: string; count?: string } | null {
-  if (loading?.step) {
-    const words = STEP_WORDS[loading.step];
-    return loading.total !== undefined && loading.done !== undefined
-      ? { words, count: `: ${loading.done.toLocaleString()} of ${loading.total.toLocaleString()}` }
+  const step = activeStep(loading);
+  if (step) {
+    const words = STEP_WORDS[step];
+    return loading!.total !== undefined && loading!.done !== undefined
+      ? { words, count: `: ${loading!.done.toLocaleString()} of ${loading!.total.toLocaleString()}` }
       : { words };
   }
   if (loading?.reading === 'dbt') return { words: 'Reading your dbt project\'s files' };

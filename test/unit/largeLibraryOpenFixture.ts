@@ -155,8 +155,16 @@ function diagramText(name: string, members: ReadonlyArray<{ schema: string; name
   return `${uses.join('\n')}\nuse * from '../relationships/${relationshipsFile}'\n\nProject ${name} {\n  erd_schema_version: '7'\n  erd_layout: '''\n${layout.join('\n')}\n  '''\n}\n`;
 }
 
-/** A provider over `root`, as the extension builds one (no dbt; logical only). */
-export function buildLargeLibraryProvider(root: string): { provider: SemanticEditorProvider; library: TableLibraryService } {
+/**
+ * A provider over `root`, as the extension builds one (no dbt; logical only).
+ * `dbt`: as in a dbt project whose schema yml is not read yet instead, each
+ * dbt read (manifest, schema yml) told to `onRead` as it starts and ends.
+ */
+export function buildLargeLibraryProvider(
+  root: string,
+  options: { dbt?: { onRead: (event: 'manifest:start' | 'manifest:end' | 'yml:start' | 'yml:end') => void } } = {},
+): { provider: SemanticEditorProvider; library: TableLibraryService } {
+  const dbt = options.dbt;
   const layerService = new LayerService(root, '.erd-studio');
   const subjectAreaService = new SubjectAreaService(layerService);
   const library = new TableLibraryService(root, '.erd-studio');
@@ -173,8 +181,24 @@ export function buildLargeLibraryProvider(root: string): { provider: SemanticEdi
   const provider = new SemanticEditorProvider(
     context,
     subjectAreaService,
-    { loadManifest: async () => empty, getManifestPath: () => path.join(root, 'target', 'manifest.json') } as unknown as ManifestService,
-    { loadYmlData: async () => ({ models: new Map(), relationshipTests: [], uniqueColumns: new Map(), compositeUniqueGroups: new Map() }) } as unknown as YmlParserService,
+    {
+      loadManifest: async () => {
+        dbt?.onRead('manifest:start');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        dbt?.onRead('manifest:end');
+        return empty;
+      },
+      getManifestPath: () => path.join(root, 'target', 'manifest.json'),
+    } as unknown as ManifestService,
+    {
+      loadYmlData: async () => {
+        dbt?.onRead('yml:start');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        dbt?.onRead('yml:end');
+        return { models: new Map(), relationshipTests: [], uniqueColumns: new Map(), compositeUniqueGroups: new Map() };
+      },
+      ...(dbt ? { peekYmlData: () => undefined } : {}),
+    } as unknown as YmlParserService,
     { loadTemplates: () => [] } as unknown as TemplateService,
     layerService,
     root,
@@ -182,7 +206,7 @@ export function buildLargeLibraryProvider(root: string): { provider: SemanticEdi
     library,
     new OwnWriteTracker(),
   );
-  provider.setLogicalOnly(true);
+  provider.setLogicalOnly(dbt === undefined);
   return { provider, library };
 }
 

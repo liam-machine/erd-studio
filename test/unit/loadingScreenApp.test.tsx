@@ -144,6 +144,61 @@ describe('the loading screen in the editor', () => {
     expect(screen.getByText('Open as Text')).toBeTruthy();
   });
 
+  it('a large open in a dbt project: the dbt line, the file steps over it while they run, the dbt line again while dbt\'s files are read, then drawing', () => {
+    render(<App />);
+    const line2 = () => document.querySelector('.loading-screen__step')?.textContent;
+    const bar = () => screen.queryByRole('progressbar');
+    advance(400);
+    postFromHost({ type: 'loading', payload: {} });
+    postFromHost({ type: 'loading', payload: { tables: 6, reading: 'dbt' } });
+    expect(line2()).toBe('Reading your dbt project\'s files…');
+    // The prefetch: its steps (they carry no `reading`) show while their own work runs.
+    postFromHost({ type: 'loading', payload: { tables: 6, step: 'relationships', done: 0, total: 1 } });
+    expect(line2()).toBe('Reading relationship files: 0 of 1');
+    postFromHost({ type: 'loading', payload: { tables: 6, step: 'tables', done: 4, total: 6 } });
+    expect(line2()).toBe('Reading table files: 4 of 6');
+    expect(bar()?.getAttribute('aria-valuenow')).toBe('4');
+    // The step's count complete: the open has moved on, and dbt's files are still to read.
+    postFromHost({ type: 'loading', payload: { tables: 6, step: 'tables', done: 6, total: 6 } });
+    expect(line2()).toBe('Reading your dbt project\'s files…');
+    expect(bar()).toBeNull();
+    // The host says so too, then (after dbt's manifest, schema yml and catalog) drawing.
+    postFromHost({ type: 'loading', payload: { tables: 6, reading: 'dbt' } });
+    expect(line2()).toBe('Reading your dbt project\'s files…');
+    expect(screen.getByText('Loading 6 tables…')).toBeTruthy();
+    postFromHost({ type: 'loading', payload: { tables: 6, step: 'drawing' } });
+    expect(line2()).toBe('Drawing the diagram…');
+  });
+
+  it('an open read in the host thread posts no step: the spinner, the count and the seconds, never an old step', () => {
+    render(<App />);
+    const line2 = () => document.querySelector('.loading-screen__step')?.textContent;
+    // An earlier open's step left on screen, then the next `loading` without a step replaces it.
+    postFromHost({ type: 'loading', payload: { tables: 6, step: 'tables', done: 2, total: 6 } });
+    postFromHost({ type: 'loading', payload: {} });
+    postFromHost({ type: 'loading', payload: { tables: 2202 } });
+    advance(12_000);
+    expect(document.querySelector('.editor-message__spinner')).toBeTruthy();
+    expect(screen.getByText(`Loading ${(2202).toLocaleString()} tables…`)).toBeTruthy();
+    expect(line2()).toBe('');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(elapsedText()).toBe('12 seconds so far');
+  });
+
+  it('a Retry starts from nothing: no step of the failed open comes back', () => {
+    render(<App />);
+    postFromHost({ type: 'loading', payload: { tables: 6, reading: 'dbt' } });
+    postFromHost({ type: 'loading', payload: { tables: 6, step: 'relationships', done: 0, total: 1 } });
+    postFromHost({ type: 'error', payload: { message: 'Invalid JSON in domain file', kind: 'domain-file' } });
+    fireEvent.click(screen.getByText('Retry'));
+    advance(400);
+    expect(document.querySelector('.loading-screen__step')?.textContent).toBe('');
+    expect(screen.getByText('Loading diagram…')).toBeTruthy();
+    postFromHost({ type: 'loading', payload: {} });
+    expect(document.querySelector('.loading-screen__step')?.textContent).toBe('');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
   it('a Retry counts its seconds from the click, not from the page\'s start', () => {
     render(<App />);
     advance(30_000);
