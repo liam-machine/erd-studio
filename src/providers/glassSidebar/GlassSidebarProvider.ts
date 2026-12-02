@@ -364,6 +364,8 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
    * (cleared whenever the webview (re)loads).
    */
   private lastPosted: { sections: Map<GlassSectionKey, { head: string; nodes: string }>; rest: string } | undefined;
+  /** States the page did not get since the last it did: the first is sent again (whole), not every one. */
+  private statesLost = 0;
   private ready = false;
   /**
    * The drag in progress (from `dragStart` until `drop` or `dragEnd`): its
@@ -871,7 +873,12 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     const run = this.listSection(section);
     section.inflight = run;
     // Registered before any caller awaits `run`, so the walk is cleared before they go on.
-    const clear = (): void => { if (section.inflight === run) section.inflight = undefined; };
+    const clear = (): void => {
+      if (section.inflight !== run) return;
+      section.inflight = undefined;
+      // The tree changed while this walk listed (it began before the change): list it again, as a change would have.
+      if (section.dirty) this.invalidate(section);
+    };
     run.then(clear, clear);
     return run;
   }
@@ -1152,7 +1159,16 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
       }),
       ...packing.tables(),
     };
-    void this.view.webview.postMessage(message);
+    // A state the page did not get (postMessage says false, or fails) is not what it has: the whole
+    // state is sent again (a state sent meanwhile named this one's rows as the page's).
+    // Once: a page that takes nothing (going away) is not sent state after state.
+    const lost = (): void => {
+      this.lastPosted = undefined;
+      if (this.statesLost++ === 0) this.schedulePost();
+    };
+    Promise.resolve(this.view.webview.postMessage(message)).then((delivered) => {
+      if (delivered === false) lost(); else this.statesLost = 0;
+    }, lost);
   }
 
   /**
@@ -1224,8 +1240,9 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
       this.pageOpen = open;
       this.expectedOpen = undefined;
       if (!same) this.shownEmitter.fire();
-      // A section listed only while shown that the page now draws open, and that is not listed as it is now, lists now.
-      if ([...this.sections.values()].some((s) => s.onlyWhileShown && open.has(s.key) && (s.dirty || !s.walked) && !s.inflight)) {
+      // A section listed only while shown that the page now draws open, and that is not listed as it is now, lists now:
+      // one changed while folded (dirty) even when a listing is still under way (it began before the change).
+      if ([...this.sections.values()].some((s) => s.onlyWhileShown && open.has(s.key) && (s.dirty || (!s.walked && !s.inflight)))) {
         await this.refreshDirty();
       }
       return;

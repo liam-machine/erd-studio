@@ -162,6 +162,39 @@ describe('a section listed only while shown', () => {
     expect(section('relationships').nodes.map((n) => n.label)).toEqual(['rel0000', 'rel0001', 'rel0002']);
   });
 
+  it('a change while folded, during a listing still under way, is listed when the card opens again', async () => {
+    // A slow root listing: it answers with the rows as they were when it was asked.
+    let rows = many('old', 2);
+    const emitter = new vscode.EventEmitter();
+    const answers: Array<() => void> = [];
+    const slow: BridgedTree<Node> = {
+      getChildren: (n?: Node) => {
+        if (n) return [];
+        const snapshot = rows;
+        return new Promise<Node[]>((resolve) => answers.push(() => resolve(snapshot)));
+      },
+      getTreeItem: (n: Node) => { const item = new vscode.TreeItem(n.name) as vscode.TreeItem; item.id = n.name; return item; },
+      onDidChangeTreeData: emitter.event as vscode.Event<unknown>,
+    };
+    const { provider, send, section } = setUp();
+    provider.setSource('relationships', slow, undefined, { onlyWhileShown: true });
+    send({ type: 'ready', folded: { relationships: false } });
+    await flush();
+    expect(answers).toHaveLength(1);
+    // Folded while it lists; the rows change and the tree says so; unfolded, all before the listing answers.
+    send({ type: 'sectionsShown', open: ['diagrams', 'tables'] });
+    await flush();
+    rows = many('new', 3);
+    emitter.fire(undefined);
+    send({ type: 'sectionsShown', open: ['diagrams', 'tables', 'relationships'] });
+    for (let i = 0; i < 10 && answers.length > 0; i++) {
+      answers.shift()!();
+      await new Promise((r) => setTimeout(r, 200));
+      await flush();
+    }
+    expect(section('relationships').nodes.map((n) => n.label)).toEqual(['new0000', 'new0001', 'new0002']);
+  });
+
   it('lists at once when the page says (on ready) it will draw it open', async () => {
     const t = tree(many('rel', 2));
     const { provider, send } = setUp();
@@ -194,5 +227,27 @@ describe('a state carries only what changed', () => {
     const state = raw.find((m) => m.type === 'state') as Extract<GlassHostMessage, { type: 'state' }>;
     expect(state.sections.find((s) => s.key === 'tables')).toEqual({ key: 'tables', same: true });
     expect(sizes.at(-1)!).toBeLessThan(before / 5);
+  });
+
+  it('a state the page did not get is never named as what it has: it is sent again, whole', async () => {
+    const tableRows = many('t', 3);
+    const tables = tree(tableRows);
+    const { provider, send, section } = setUp();
+    provider.setSource('tables', tables);
+    send({ type: 'ready' });
+    await flush();
+    const view = (provider as unknown as { view: { webview: { postMessage(m: GlassHostMessage): Promise<boolean> } } }).view;
+    const post = view.webview.postMessage.bind(view.webview);
+    let deliver = false;
+    view.webview.postMessage = async (m) => (deliver ? post(m) : false);
+    // The tables change, and that state is lost on its way (the webview was going away, say).
+    tableRows.push({ name: 't9999' });
+    tables.fire();
+    deliver = false;
+    await new Promise((r) => setTimeout(r, 150));
+    deliver = true;
+    await new Promise((r) => setTimeout(r, 200));
+    // The page has the new row: the lost state was sent again, rows and all (never as `same`).
+    expect(section('tables').nodes.map((n) => n.label)).toContain('t9999');
   });
 });
