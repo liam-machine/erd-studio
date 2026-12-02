@@ -251,3 +251,57 @@ describe('a state carries only what changed', () => {
     expect(section('tables').nodes.map((n) => n.label)).toContain('t9999');
   });
 });
+
+describe('a tooltip its tree builds on hover (resolveTreeItem)', () => {
+  it('is built for no row while listing, then for the one row the page asks about, with the text it always had', async () => {
+    const rows = many('rel', 700);
+    const resolved: string[] = [];
+    const t: BridgedTree<Node> = {
+      getChildren: (n?: Node) => (n ? [] : rows),
+      getTreeItem: (n: Node) => { const item = new vscode.TreeItem(n.name) as vscode.TreeItem; item.id = n.name; return item; },
+      resolveTreeItem: (item: vscode.TreeItem, n: Node) => {
+        resolved.push(n.name);
+        item.tooltip = new vscode.MarkdownString(`**${n.name}** — stored in \`rels.dbml\` (line 4)\n\n$(warning) no column`);
+        return item;
+      },
+    };
+    const { provider, send, section, posted } = setUp();
+    provider.setSource('relationships', t);
+    send({ type: 'ready' });
+    await flush();
+    const listed = section('relationships').nodes;
+    expect(listed).toHaveLength(ROW_PAGE + 1);
+    expect(resolved).toEqual([]);
+    const row = listed[3];
+    expect(row.tooltip).toBeUndefined();
+    expect(row.lazyTooltip).toBe(true);
+    // Show more lists 200 more: still no tooltip built.
+    send({ type: 'activate', section: 'relationships', id: listed.at(-1)!.id });
+    await flush();
+    expect(resolved).toEqual([]);
+
+    send({ type: 'tooltip', section: 'relationships', id: row.id });
+    await flush();
+    expect(resolved).toEqual(['rel0003']);
+    expect(posted.filter((m) => m.type === 'tooltip')).toEqual([
+      { type: 'tooltip', section: 'relationships', id: row.id, tooltip: 'rel0003 — stored in rels.dbml (line 4)\n\nno column' },
+    ]);
+    // Asked again (the same listing): the tooltip built is kept, not built twice. An unknown row gets nothing.
+    send({ type: 'tooltip', section: 'relationships', id: row.id });
+    send({ type: 'tooltip', section: 'relationships', id: 'relationships:nope' });
+    await flush();
+    expect(resolved).toEqual(['rel0003']);
+    expect(posted.filter((m) => m.type === 'tooltip')).toHaveLength(2);
+  });
+
+  it('a row whose tree gives its tooltip with the row keeps it, and is never asked about', async () => {
+    const t = tree(many('t', 2));
+    const withTip: BridgedTree<Node> = { ...t, getTreeItem: (n: Node) => { const item = t.getTreeItem(n) as vscode.TreeItem; item.tooltip = `${n.name} tip`; return item; }, resolveTreeItem: () => { throw new Error('never'); } };
+    const { provider, send, section } = setUp();
+    provider.setSource('tables', withTip);
+    send({ type: 'ready' });
+    await flush();
+    expect(section('tables').nodes[0]).toMatchObject({ tooltip: 't0000 tip' });
+    expect(section('tables').nodes[0].lazyTooltip).toBeUndefined();
+  });
+});

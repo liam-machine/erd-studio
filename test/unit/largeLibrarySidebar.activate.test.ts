@@ -79,7 +79,7 @@ describe('the sidebar on a 2,000-table library with one 30,000-Ref relationships
   let root: string;
   let lib: LargeLibrary;
   let context: vscode.ExtensionContext;
-  let reads: { attach: ReturnType<typeof vi.spyOn>; tableAt: ReturnType<typeof vi.spyOn>; table: ReturnType<typeof vi.spyOn> };
+  let reads: { attach: ReturnType<typeof vi.spyOn>; tableAt: ReturnType<typeof vi.spyOn>; table: ReturnType<typeof vi.spyOn>; location: ReturnType<typeof vi.spyOn> };
   /** How many times the big relationships file was read from disk: each read is a parse (a cached reading reads nothing). */
   let relationshipsFileParses = 0;
   /** How many times a table file was read from disk (each read is a parse; a cached reading reads nothing). */
@@ -117,6 +117,7 @@ describe('the sidebar on a 2,000-table library with one 30,000-Ref relationships
       attach: vi.spyOn(TableLibraryService.prototype, 'libraryAttachment'),
       tableAt: vi.spyOn(TableLibraryService.prototype, 'getTableAt'),
       table: vi.spyOn(TableLibraryService.prototype, 'getTable'),
+      location: vi.spyOn(TableLibraryService.prototype, 'relationshipLocation'),
     };
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   });
@@ -178,6 +179,7 @@ describe('the sidebar on a 2,000-table library with one 30,000-Ref relationships
     const relationshipsTree = (createTreeView.mock.calls.find((c) => c[0] === 'erdStudio.relationships')![1] as { treeDataProvider: RelationshipsTreeProvider }).treeDataProvider;
     const page = {
       send: (m: unknown) => receive(m),
+      posted: () => posted,
       states,
       sizes,
       section: (key: string) => states().at(-1)!.sections.find((s) => s.key === key)!,
@@ -237,6 +239,7 @@ describe('the sidebar on a 2,000-table library with one 30,000-Ref relationships
 
   it('opening the card works the relationships out once; folding, a change while folded, the filter and an expand never again', { timeout: 120_000 }, async () => {
     const { page, relationshipsTree } = await start();
+    const posted = page.posted;
     page.show(['diagrams', 'tables', 'relationships']);
     await untilRelationshipsListed(page);
     expect(relationshipsTree.builds).toBe(1);
@@ -248,6 +251,22 @@ describe('the sidebar on a 2,000-table library with one 30,000-Ref relationships
     // The first listing of 2,000 table rows is the largest state, and the only one that carries them.
     expect(Math.max(...page.sizes)).toBeLessThan(STATE_MAX_BYTES);
     const sentBefore = page.sizes.length;
+    // No row's tooltip was built to list them (a relationship's looks up where it is written)...
+    expect(reads.location.mock.calls.length).toBe(0);
+    const listedRows: SerialisedNode[] = [];
+    const walkRows = (nodes: readonly SerialisedNode[]) => { for (const n of nodes) { listedRows.push(n); if (n.children) walkRows(n.children); } };
+    walkRows(page.section('relationships').nodes);
+    const relationshipRow = listedRows.find((n) => n.contextValue === 'relationship')!;
+    expect(relationshipRow.lazyTooltip).toBe(true);
+    expect(relationshipRow.tooltip).toBeUndefined();
+    // ...only the one the pointer rests on, when the page asks.
+    page.send({ type: 'tooltip', section: 'relationships', id: relationshipRow.id });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reads.location.mock.calls.length).toBe(1);
+    const answer = posted().filter((m) => m.type === 'tooltip').at(-1) as Extract<GlassHostMessage, { type: 'tooltip' }>;
+    expect(answer).toMatchObject({ section: 'relationships', id: relationshipRow.id });
+    expect(answer.tooltip).toMatch(/^entity_\d{4}\.ref_\d+ → (core\.)?\w+\.id\n/);
+    expect(answer.tooltip).toMatch(/Stored in \S*crm\/relationships\/crm\.dbml \(line \d+\)/);
 
     // A table row expanded: its relationships listed from the overview already worked out.
     const crm = page.section('relationships').nodes.find((n) => n.label === 'CRM')!;

@@ -4,8 +4,9 @@
  * Relationships, Help & Feedback) as glass cards.
  *
  * Nothing is duplicated: it is a bridge over the SAME TreeDataProviders the
- * native views use. It walks `getChildren()` / `getTreeItem()` (and
- * `resolveTreeItem()` for a tooltip a tree builds on hover): the rows drawn
+ * native views use. It walks `getChildren()` / `getTreeItem()` (a tooltip a
+ * tree builds on hover, `resolveTreeItem()`, is built when the page's row is
+ * hovered or focused and the page asks with `tooltip`): the rows drawn
  * open, a few collapsed rows ahead of an expand, up to a row budget per
  * section, a slice at a time; any other row lists when expanded. It
  * serialises each TreeItem to JSON ({@link serialiseTreeItem}) and keeps a
@@ -83,7 +84,7 @@ import {
   type SerialisedNode,
 } from './protocol';
 import { consistentRowActions, type RowActions } from './rowActions';
-import { nodeId, serialiseTreeItem } from './serialise';
+import { nodeId, plainText, serialiseTreeItem } from './serialise';
 import { consistentTitleActions } from './titleActions';
 import { evaluateWhen, type ContextLookup } from './whenClause';
 
@@ -316,6 +317,7 @@ export function parseGlassInbound(raw: unknown): Inbound | undefined {
     case 'doubleClick':
     case 'expand':
     case 'itemMenu':
+    case 'tooltip':
     case 'drop':
       return isId(m.id) ? { type: m.type, section, id: m.id } : undefined;
     case 'dragStart':
@@ -901,7 +903,6 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     let budget = NODE_BUDGET;
     let prefetch = PREFETCH_BUDGET;
     const toWebviewUri = (uri: vscode.Uri): string | undefined => this.view?.webview.asWebviewUri(uri).toString();
-    const token = new vscode.CancellationTokenSource().token;
     // Superseded by a newer walk: stop listing (its rows would be thrown away).
     const superseded = {};
     let sliceStarted = Date.now();
@@ -934,11 +935,12 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
           sliceStarted = Date.now();
         }
         if (generation !== section.generation) throw superseded;
-        let item = await tree.getTreeItem(child);
-        // A tooltip the tree builds only on hover (the native resolveTreeItem): the page shows it as the row's title.
-        if (item.tooltip === undefined && tree.resolveTreeItem) item = (await tree.resolveTreeItem(item, child, token)) ?? item;
+        const item = await tree.getTreeItem(child);
         const id = nodeId(section.key, parentId, item, seen);
         const node = serialiseTreeItem(item, id, toWebviewUri);
+        // A tooltip the tree builds only on hover (the native resolveTreeItem): built when the page's row is
+        // hovered or focused (`tooltip`), never for every row listed (a Relationships row's looks up its file).
+        if (item.tooltip === undefined && tree.resolveTreeItem) node.lazyTooltip = true;
         const drag = dragKindOf(section.dragAndDrop, child);
         if (drag) {
           node.drag = drag;
@@ -1273,10 +1275,13 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         if (!kind || elements.some((e) => dragKindOf(dnd, e) !== kind)) return;
         const dataTransfer = new vscode.DataTransfer();
         const collected = (async () => {
+          const cancel = new vscode.CancellationTokenSource();
           try {
-            await dnd.controller.handleDrag!(elements, dataTransfer, new vscode.CancellationTokenSource().token);
+            await dnd.controller.handleDrag!(elements, dataTransfer, cancel.token);
           } catch (err) {
             log.warn(`[ERD Studio] Glass sidebar: starting a drag in ${section.viewId} failed:`, err);
+          } finally {
+            cancel.dispose();
           }
           return dataTransfer;
         })();
@@ -1292,7 +1297,12 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         if (!drag || !dnd?.controller.handleDrop || !section.elements.has(msg.id)) return;
         const target = section.elements.get(msg.id);
         if (!dropKindsOf(dnd, target).includes(drag.kind)) return;
-        await dnd.controller.handleDrop(target, await drag.dataTransfer, new vscode.CancellationTokenSource().token);
+        const cancel = new vscode.CancellationTokenSource();
+        try {
+          await dnd.controller.handleDrop(target, await drag.dataTransfer, cancel.token);
+        } finally {
+          cancel.dispose();
+        }
         return;
       }
       case 'activate': {
@@ -1322,6 +1332,23 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         section.requested.add(msg.id);
         await this.walk(section);
         this.post();
+        return;
+      }
+      case 'tooltip': {
+        // A row's tooltip, built now by its tree (the native resolveTreeItem) for the row the page has under the pointer.
+        const item = section.items.get(msg.id);
+        const tree = section.tree;
+        if (!item || !tree || !section.elements.has(msg.id)) return;
+        let resolved = item;
+        if (item.tooltip === undefined && tree.resolveTreeItem) {
+          const cancel = new vscode.CancellationTokenSource();
+          try {
+            resolved = (await tree.resolveTreeItem(item, section.elements.get(msg.id), cancel.token)) ?? item;
+          } finally {
+            cancel.dispose();
+          }
+        }
+        this.send({ type: 'tooltip', section: section.key, id: msg.id, tooltip: plainText(resolved.tooltip) ?? '' });
         return;
       }
       case 'itemMenu': {

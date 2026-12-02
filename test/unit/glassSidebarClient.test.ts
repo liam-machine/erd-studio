@@ -1556,3 +1556,50 @@ describe('#357: what ERD Studio is doing in a section', () => {
   });
 });
 
+
+describe('a tooltip the host builds when asked (lazyTooltip)', () => {
+  const lazy = [row('tables:a', 'dim_customer', { lazyTooltip: true }), row('tables:b', 'fct_order', { lazyTooltip: true })];
+  const tip = (win: Win, id: string, tooltip: string) =>
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'tooltip', section: 'tables', id, tooltip } }));
+  const hover = (win: Win, id: string) => rowEl(win, id)!.querySelector('.gs-row__label')!.dispatchEvent(new win.MouseEvent('mouseover', { bubbles: true }));
+  const asked = (posted: unknown[]) => posted.filter((m) => (m as { type: string }).type === 'tooltip');
+
+  it('asks once as the pointer reaches the row, shows the answer, and asks again only for rows sent anew', () => {
+    const { win, posted } = load();
+    sendState(win, sections(lazy));
+    expect(rowEl(win, 'tables:a')!.hasAttribute('title')).toBe(false);
+    hover(win, 'tables:a');
+    hover(win, 'tables:a');
+    expect(asked(posted)).toEqual([{ type: 'tooltip', section: 'tables', id: 'tables:a' }]);
+    tip(win, 'tables:a', 'dim_customer\n\n2 relationships');
+    expect(rowEl(win, 'tables:a')!.title).toBe('dim_customer\n\n2 relationships');
+    // Kept through a state that keeps the rows (only the header changed: `sameNodes`), and never asked for again.
+    sendState(win, sections([], '3 tables').map((s) => ({ ...s, sameNodes: true })));
+    expect(win.document.querySelector('.gs-section__count, [title="3 tables"]')).not.toBeNull();
+    expect(rowEl(win, 'tables:a')!.title).toBe('dim_customer\n\n2 relationships');
+    hover(win, 'tables:a');
+    expect(asked(posted)).toHaveLength(1);
+    // The rows sent anew (they changed): the text may have too, so it is asked for again.
+    sendState(win, sections([...lazy, row('tables:c', 'dim_date', { lazyTooltip: true })]));
+    expect(rowEl(win, 'tables:a')!.hasAttribute('title')).toBe(false);
+    hover(win, 'tables:a');
+    expect(asked(posted)).toHaveLength(2);
+  });
+
+  it('asks as the focus reaches the row (the keyboard), and drops an answer nobody asked for', () => {
+    const { win, posted } = load();
+    sendState(win, sections(lazy));
+    rowEl(win, 'tables:b')!.focus();
+    expect(asked(posted)).toEqual([{ type: 'tooltip', section: 'tables', id: 'tables:b' }]);
+    tip(win, 'tables:a', 'not asked');
+    expect(rowEl(win, 'tables:a')!.hasAttribute('title')).toBe(false);
+  });
+
+  it('never asks about a row that has its tooltip already', () => {
+    const { win, posted } = load();
+    sendState(win, sections([row('tables:a', 'dim_customer', { tooltip: 'here already' })]));
+    hover(win, 'tables:a');
+    expect(asked(posted)).toEqual([]);
+    expect(rowEl(win, 'tables:a')!.title).toBe('here already');
+  });
+});

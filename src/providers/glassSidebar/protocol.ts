@@ -74,6 +74,12 @@ export interface SerialisedNode {
   description?: string;
   /** Plain text (markdown stripped). */
   tooltip?: string;
+  /**
+   * The row's tooltip is built only when asked (its tree's `resolveTreeItem`,
+   * which the native view runs on hover): send `tooltip` when the row is
+   * hovered or focused; the host answers with the text.
+   */
+  lazyTooltip?: true;
   /** The TreeItem's contextValue (`domain`, `layerCreatable`, `logicalModel`, `relationship`, …): for styling only. */
   contextValue?: string;
   /** 0 none, 1 collapsed, 2 expanded (TreeItemCollapsibleState): the initial state. */
@@ -288,6 +294,8 @@ export type GlassHostMessage =
   }
   /** The answer to `itemMenu`: the row's context menu, in groups (separators between them). */
   | { type: 'itemMenu'; section: GlassSectionKey; id: string; groups: GlassMenuEntry[][] }
+  /** The answer to `tooltip`: the row's tooltip, plain text (`''` when it has none). */
+  | { type: 'tooltip'; section: GlassSectionKey; id: string; tooltip: string }
   /**
    * Select and scroll to a row (the native `TreeView.reveal`): expand each id
    * in `expand` (its ancestors, outermost first), open the section, clear the
@@ -333,6 +341,8 @@ export type GlassWebviewMessage =
   | { type: 'expand'; section: GlassSectionKey; id: string }
   /** Right-click / More / Shift+F10 on a row: the host answers with `itemMenu`. */
   | { type: 'itemMenu'; section: GlassSectionKey; id: string }
+  /** A row with `lazyTooltip` was hovered or focused: the host builds its tooltip and answers with `tooltip`. */
+  | { type: 'tooltip'; section: GlassSectionKey; id: string }
   /**
    * Run a menu entry: with `id`, a row's (inline or context menu) entry, run
    * with that row's element as a native tree would; without, a title action.
@@ -386,4 +396,4 @@ export type GlassWebviewMessage =
 /** The longest search text the host takes (longer is refused). */
 export const GLASS_SEARCH_MAX_LENGTH = 512;
 
-export const GLASS_WEBVIEW_MESSAGE_TYPES: ReadonlyArray<GlassWebviewMessage['type']> = ['ready', 'activate', 'doubleClick', 'expand', 'itemMenu', 'invoke', 'welcomeLink', 'statusAction', 'dragStart', 'drop', 'dragEnd', 'search', 'sectionsShown'];
+export const GLASS_WEBVIEW_MESSAGE_TYPES: ReadonlyArray<GlassWebviewMessage['type']> = ['ready', 'activate', 'doubleClick', 'expand', 'itemMenu', 'tooltip', 'invoke', 'welcomeLink', 'statusAction', 'dragStart', 'drop', 'dragEnd', 'search', 'sectionsShown'];
