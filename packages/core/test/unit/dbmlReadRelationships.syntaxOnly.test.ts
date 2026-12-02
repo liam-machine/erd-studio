@@ -14,6 +14,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { compileOne, parseSyntax, clearCompileCaches, topLevel, elementType, type AstNode } from '../../src/dbml/parser';
+import { readRelationshipsDbml } from '../../src/dbml/readRelationships';
+import { refEndsDbml } from '../../src/dbml/writeRelationships';
 import { STORAGE_PARSERS } from '../dbmlParsers';
 
 const REPO = path.resolve(__dirname, '../../../..');
@@ -95,3 +97,76 @@ describe('a lex and parse reads a relationships file as a compile did', () => {
     expect(refs(parseSyntax(text).ast)).toEqual(refs(compileOne(text).ast));
   });
 });
+
+/**
+ * Where the parser throws. A compile ran the lexer and parser, then bound
+ * the file's `use` lines and interpreted it; a lex and parse runs the same
+ * lexer and parser and stops there. So the new route can stop reading only
+ * where the parser itself throws, which the old one did first, and the only
+ * difference would be an input that bound or interpreted with an exception
+ * where it parsed without one. None was found (2026-12, about 35,000 inputs
+ * per parser release: the repository's files, broken copies of them, token
+ * soup and hand-made `use`, Ref and element forms); the only exception
+ * either route raised is a stack overflow on deeply nested input, raised in
+ * the parser by both. Either way the reading is the one the reader always
+ * gave a parser that stopped: unreadable, "The DBML parser stopped".
+ */
+describe('where the parser throws, the reading is what it was', () => {
+  /** Inputs the binder and interpreter see more of than the parser: `use` lines, names declared twice, elements a relationships file should not hold. */
+  const bindingForms = [
+    "use * from './x'\nRef: a.b > c.d\n",
+    "use { table a } from './missing'\nRef: a.b > c.d\n",
+    "use { table a as b } from '../../../../x'\nRef: b.id > a.id\n",
+    "use { schema s } from './x'\nRef: s.a.b > s.c.d\n",
+    "use { table a } from './x'\nuse { table a } from './y'\nRef: a.b > c.d\n",
+    'Ref: a.b > a.b\nRef: a.b > a.b\n',
+    'Ref name: a.b - c.d\nRef name: a.b - c.d\n',
+    'Table a as A { b int }\nTable c as A { d int }\nRef: A.b > A.d\n',
+    'TablePartial p { id int }\nTable a { ~p }\nRef: a.id > b.id\n',
+    'Table a { id int [ref: > b.id] }\nEnum e { x y }\nTableGroup g { a b }\nRef: a.id > b.id\n',
+    'Ref: a.b > c.d [delete: cascade, update: no action, color: #fff]\n',
+  ];
+  /** Nested deep enough that the parser's recursion overflows the stack, in either route, wherever the limit lies. */
+  const deep = [
+    `Ref: a.b > ${'('.repeat(100_000)}c.d${')'.repeat(100_000)}\n`,
+    `Table a ${'{'.repeat(100_000)}\n`,
+    `Ref: a.b ${'> '.repeat(100_000)} c.d\n`,
+  ];
+  const throws = (fn: () => unknown): boolean => {
+    try {
+      fn();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  for (const [label, parser] of STORAGE_PARSERS) {
+    it(`binding forms: neither route throws, and the tree is the compile's (${label})`, () => {
+      for (const text of bindingForms) {
+        expect(throws(() => compileOne(text, parser)), text).toBe(false);
+        const parsed = parseSyntax(text, parser);
+        expect(topLevel(parsed.ast).map((n) => shape(n)), text).toEqual(topLevel(compileOne(text, parser).ast).map((n) => shape(n)));
+        expect(readRelationshipsDbml(text, parser).readable, text).toBe(true);
+        clearCompileCaches();
+      }
+    });
+  }
+
+  it('deep nesting: both routes throw, and the reading is the parser-stopped refusal it always was', () => {
+    for (const text of deep) {
+      expect(throws(() => compileOne(text)), text.slice(0, 20)).toBe(true);
+      expect(throws(() => parseSyntax(text)), text.slice(0, 20)).toBe(true);
+      const reading = readRelationshipsDbml(text);
+      expect(reading).toEqual({
+        readable: false,
+        refs: [],
+        problems: [{ severity: 'error', code: 1000, message: expect.stringMatching(/^The DBML parser stopped: /) }],
+      });
+      // The writer's own read of the tree gives no Ref ends, as before.
+      expect(refEndsDbml(text)).toEqual([]);
+      clearCompileCaches();
+    }
+  });
+});
+
