@@ -29,6 +29,7 @@ import * as vscode from 'vscode';
 
 import { activate, _resetFirstRunGuardForTests } from '../../src/extension';
 import { TableLibraryService } from '../../src/services/logicalModelService';
+import { SemanticEditorProvider } from '../../src/providers/SemanticEditorProvider';
 import { LibraryWarmUp } from '../../src/services/libraryWarmUp';
 import type { RelationshipsTreeProvider } from '../../src/providers/RelationshipsTreeProvider';
 import type { GlassHostMessage, GlassSection, SerialisedNode } from '../../src/providers/glassSidebar/protocol';
@@ -113,6 +114,9 @@ describe('the sidebar on a 2,000-table library with one 30,000-Ref relationships
       return (realReadFileSync as (...a: unknown[]) => unknown).apply(this, args);
     };
     syncBuiltinESMExports();
+    // No worker pool, built or not: these tests drive the timers by hand, and a worker answers on the real event loop.
+    // What is counted here is the in-thread path; the pool's is relationshipsPrefetch.test.ts's.
+    vi.spyOn(SemanticEditorProvider.prototype, 'dbmlParsePool').mockReturnValue(null);
     reads = {
       attach: vi.spyOn(TableLibraryService.prototype, 'libraryAttachment'),
       tableAt: vi.spyOn(TableLibraryService.prototype, 'getTableAt'),
