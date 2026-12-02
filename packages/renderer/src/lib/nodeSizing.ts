@@ -157,6 +157,12 @@ const LAYER_BADGE_WIDTH = 36;
 const SOURCE_BADGE_WIDTH = 30;
 
 /**
+ * The sample-rows icon (an 18px button plus the header's 6px gap), drawn on a
+ * logical table whose file holds sample rows (`sampleRowCount`).
+ */
+const SAMPLE_ROWS_ICON_WIDTH = 24;
+
+/**
  * Safety margin added to the raw estimated width before clamping.
  * Absorbs font-rendering variation and ensures ELK reserves slightly
  * more space than the minimum, preventing overlap on wide field names.
@@ -182,7 +188,7 @@ const MAX_NODE_WIDTH = 560;
  * measured; without one every column is, as before.
  */
 export function estimateNodeWidth(
-  data: Pick<TableNodeData, 'modelName' | 'label' | 'columns' | 'provenance'> & Partial<Pick<TableNodeData, 'tableName' | 'tableLayer' | 'shownSchema' | 'alias' | 'singleLayer' | 'isStub' | 'isExpanded' | 'tableDetail' | 'columnFilter'>>,
+  data: Pick<TableNodeData, 'modelName' | 'label' | 'columns' | 'provenance'> & Partial<Pick<TableNodeData, 'tableName' | 'tableLayer' | 'shownSchema' | 'alias' | 'singleLayer' | 'isStub' | 'isExpanded' | 'tableDetail' | 'columnFilter' | 'sampleRowCount'>>,
 ): number {
   const { modelName, label, provenance, shownSchema, alias, singleLayer } = data;
   // The name the header prints after its schema (the table's own name for one of two same-named tables).
@@ -190,7 +196,7 @@ export function estimateNodeWidth(
   const columns = data.tableDetail == null ? data.columns : resolveVisibleColumns(data).columns;
 
   // Header: the name as drawn + layer badge (none in a single-layer project)
-  // + provenance chip (physical only) + padding. With a schema prefix or an
+  // + provenance chip (physical only) + sample-rows icon (logical, with rows) + padding. With a schema prefix or an
   // alias it reads `schema.name  as alias`; otherwise the label, with the
   // model name beside it when they differ.
   const nameWidth = shownSchema || alias
@@ -201,7 +207,8 @@ export function estimateNodeWidth(
     HEADER_PADDING
     + nameWidth
     + (singleLayer ? 0 : LAYER_BADGE_WIDTH)
-    + (provenance ? SOURCE_BADGE_WIDTH : 0);
+    + (provenance ? SOURCE_BADGE_WIDTH : 0)
+    + (data.sampleRowCount ? SAMPLE_ROWS_ICON_WIDTH : 0);
 
   // Find the widest column row
   let maxColWidth = 0;

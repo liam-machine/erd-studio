@@ -6,7 +6,7 @@
  * which has no stage colours), the ghosts and provenance chips a physical
  * diagram draws, the header marks its tables carry (the layer badge, in the
  * diagram's own layer colour; the schema prefix; the warehouse name; the
- * grain line; the editor's "+n" chip), the key badges and SCD / additive
+ * grain line; the editor's "+n" chip and sample-rows icon), the key badges and SCD / additive
  * symbols its columns use, the cardinalities, roles, composite keys and
  * x-ray stretches its lines draw, its notes, and the comparison colours only
  * while a comparison is open. The storage decides the layer badge's wording:
@@ -40,6 +40,7 @@ import {
 import { EdgeFlowGlyphs } from '../Graph/EdgeFlow';
 import { isSingleLayerProject, layerAbbreviation } from '../../lib/layerCues';
 import { offDiagramRows } from '../../lib/canvasContext';
+import { IconRows } from '../DetailPanel/panelIcons';
 import { nodeSubtitle, nodeSubtitleIsChosen, tableSubtitleLabel } from '../../lib/tableSubtitle';
 import type { FlowMode } from '../../lib/edgeFlow';
 import type { RoutedEdge } from '../../lib/edgeRouting/types';
@@ -149,6 +150,11 @@ export interface LegendFacts {
   subtitle?: string;
   /** The editor's "+n" chip: relationships to tables not on this diagram. */
   offDiagram: boolean;
+  /**
+   * The editor's sample-rows icon (#384): some logical table holds sample
+   * rows. Absent otherwise (and from facts built by an older renderer).
+   */
+  sampleRows?: true;
   /** Key badges its columns carry. */
   keys: { pk: boolean; fk: boolean; nk: boolean };
   scd: boolean;
@@ -253,6 +259,8 @@ export function legendFacts(input: LegendFactsInput): LegendFacts {
       : {}),
     offDiagram: !viewer && !!input.canvasContext && !!domain &&
       data.some((d) => offDiagramRows(input.canvasContext ?? null, domain as DisplaySubjectArea, d.modelName).length > 0),
+    // As ModelNode draws the icon: the editor only, a logical table with a count.
+    ...(!viewer && data.some((d) => d.stage === 'logical' && !!d.sampleRowCount && d.sampleRowCount > 0) ? { sampleRows: true as const } : {}),
     keys: {
       pk: columns.some((c) => c.isPrimaryKey),
       fk: columns.some((c) => c.isForeignKey),
@@ -346,7 +354,7 @@ export function Legend() {
   const flowModes = new Set(facts.cardinalities.map((c) => FLOW_OF[c]));
   const flowSamples = FLOW_SAMPLES.filter((f) => flowModes.has(f.mode));
   const anyKeys = facts.keys.pk || facts.keys.fk || facts.keys.nk;
-  const header = facts.layerBadge || facts.schemaPrefix || facts.alias || facts.grain || !!facts.subtitle || facts.offDiagram || facts.sources.length > 0;
+  const header = facts.layerBadge || facts.schemaPrefix || facts.alias || facts.grain || !!facts.subtitle || facts.offDiagram || !!facts.sampleRows || facts.sources.length > 0;
   const linesShown = facts.cardinalities.length > 0;
   const stageCard = facts.stage !== null;
   const empty = !stageCard && !header && !anyKeys && !facts.scd && !facts.additive && !linesShown && !facts.notes && !facts.comparing;
@@ -481,6 +489,12 @@ export function Legend() {
                 <div className="legend__item">
                   <span className="legend__sample"><span className="legend__off-diagram-sample">+2</span></span>
                   <span className="legend__item-desc">Relationships to tables not on this diagram</span>
+                </div>
+              )}
+              {facts.sampleRows && (
+                <div className="legend__item">
+                  <span className="legend__sample"><span className="legend__sample-rows-sample"><IconRows size={12} /></span></span>
+                  <span className="legend__item-desc">Sample rows: point at it to see them</span>
                 </div>
               )}
             </div>

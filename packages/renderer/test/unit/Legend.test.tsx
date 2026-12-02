@@ -235,6 +235,21 @@ describe('legendFacts — what the tables and lines carry', () => {
     expect(facts(plain()).offDiagram).toBe(false);
   });
 
+  it('the sample-rows icon (#384): the editor, a logical table with rows', () => {
+    const withRows = (stage: 'logical' | 'physical' = 'logical') => plain({
+      stage,
+      models: plain().models.map((m, i) => (i === 0
+        ? { ...m, sampleData: { columns: ['order_key'], rows: [[{ text: '1', kind: 'number' }]], totalRows: 1 } }
+        : m)),
+    });
+    expect(facts(withRows()).sampleRows).toBe(true);
+    expect('sampleRows' in facts(withRows(), { viewer: true })).toBe(false);
+    expect('sampleRows' in facts(withRows('physical'))).toBe(false);
+    expect('sampleRows' in facts(plain())).toBe(false);
+    renderLegend(withRows());
+    expect(document.body.textContent).toContain('Sample rows: point at it to see them');
+  });
+
   it('x-ray only when a routed line passes under a table', () => {
     const route = (tunnels?: unknown) => new Map([['e', { tunnels } as unknown as RoutedEdge]]);
     expect(hasXray(route([[{ x: 0, y: 0 }, { x: 1, y: 0 }]]))).toBe(true);

@@ -159,6 +159,16 @@ export function pickHandleSides(
 // ---------------------------------------------------------------------------
 
 /**
+ * How many sample rows a table holds (its `records` block, `totalRows`
+ * counting those past the read limit), or 0 when it has none to show.
+ */
+function sampleRowCountOf(model: DisplayTable): number {
+  const data = model.sampleData;
+  if (!data || !Array.isArray(data.rows) || data.rows.length === 0) return 0;
+  return Math.max(data.rows.length, typeof data.totalRows === 'number' ? data.totalRows : 0);
+}
+
+/**
  * Convert a DisplaySubjectArea into React Flow nodes and edges.
  *
  * @param domain — the display domain from extension host
@@ -273,6 +283,9 @@ export function transformSubjectArea(
         ...(subtitleChosen ? { subtitle: tableSubtitleText(model, tableSubtitle, domain.fields) ?? null } : {}),
         ...(model.modelRole ? { modelRole: model.modelRole } : {}),
         ...(hasMeta(model.meta) ? { meta: model.meta } : {}),
+        // A count only: the header icon's hover card reads the rows from the
+        // store while it is open, so cell values never sit on 2,000 nodes.
+        ...(stage === 'logical' && sampleRowCountOf(model) > 0 ? { sampleRowCount: sampleRowCountOf(model) } : {}),
         ...(readOnly ? { readOnly: true } : {}),
         // Strict `=== false`: logical models leave existsInProject undefined,
         // so `!model.existsInProject` would ghost the entire logical canvas.

@@ -139,7 +139,7 @@ A column's `not null`, `unique`, `increment` and `default` are DBML's own settin
 
 #### Sample rows (`records`)
 
-A table may show a few example rows: one DBML `records` block **inside** the Table, after the columns and any `indexes`. ERD Studio shows them read-only in the Detail panel's **Sample data** section (the Logical tab only; the first 10 rows, and at most 100 are read), and never adds, edits or checks a row. Write them only on purpose: rows may be real data, and a team's AI helper is told to write invented ones unless it is given real ones.
+A table may show a few example rows: one DBML `records` block **inside** the Table, after the columns and any `indexes`. ERD Studio shows them read-only in the Detail panel's **Sample data** section and, without selecting the table, in a card that opens when you point at the small grid icon in the table's header on the canvas (the Logical tab only; the panel shows the first 10 rows and the card the first 5, and at most 100 are read), and never adds, edits or checks a row. Write them only on purpose: rows may be real data, and a team's AI helper is told to write invented ones unless it is given real ones.
 
 ```dbml
 Table sales.fct_order {

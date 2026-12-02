@@ -1,0 +1,131 @@
+/*
+ * The canvas card's sample-rows icon and its hover card (SampleRowsPeek.tsx).
+ *
+ * The card is portalled into document.body, so it is positioned fixed
+ * against the viewport, and takes no pointer, so it never gets in the way of
+ * a node drag. Its rows are the Detail panel's own table
+ * (SampleDataSection.css), cut to a few rows and column lines, so it never
+ * needs to scroll. Theme tokens only.
+ */
+
+/* The header icon: quiet, like the "+n" chip, until it is pointed at. */
+.model-node__sample-rows {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: default;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background var(--duration-fast) var(--ease-standard);
+}
+
+.model-node__sample-rows:hover {
+  color: var(--text-primary);
+  background: var(--control-fill-hover);
+}
+
+.model-node__sample-rows:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
+}
+
+.sample-rows-peek {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: min(760px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  padding: var(--space-4) var(--space-5);
+  background: var(--glass-surface-3);
+  -webkit-backdrop-filter: var(--glass-backdrop-thin);
+  backdrop-filter: var(--glass-backdrop-thin);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--glass-elevation-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
+}
+
+.sample-rows-peek--above {
+  transform: translateY(2px);
+}
+
+.sample-rows-peek--visible {
+  opacity: 1;
+  transform: none;
+}
+
+.sample-rows-peek__title {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.sample-rows-peek__count {
+  color: var(--text-tertiary);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Narrower than the panel's cells (160px) and column names (120px), so the
+   rows the card shows always fit its width: 136 + 5 x 112 = 696px of table,
+   plus padding and border, inside the 760px cap. The tooltip has the rest of a
+   cut value. SampleRowsPeek.test.ts holds these numbers to PEEK_ROWS_SHOWN. */
+.sample-rows-peek .sample-data__cell {
+  max-width: 96px;
+}
+
+.sample-rows-peek .sample-data__column,
+.sample-rows-peek .sample-data__corner {
+  max-width: 120px;
+}
+
+/* The well the Detail panel draws its rows in, without the scrolling. */
+.sample-rows-peek__grid {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--glass-divider);
+  border-radius: var(--radius-lg);
+  background: var(--glass-well);
+}
+
+.sample-rows-peek__more {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sample-rows-peek,
+  .sample-rows-peek--above {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* A context menu or an in-canvas sheet takes over, as for HoverTip. */
+body:has(.context-menu) .sample-rows-peek,
+body:has(.new-model-dialog, .new-fk-dialog, .add-existing-model-dialog) .sample-rows-peek {
+  opacity: 0 !important;
+  transition: none;
+}
