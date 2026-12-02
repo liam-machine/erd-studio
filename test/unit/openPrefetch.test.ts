@@ -19,6 +19,8 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import * as DbmlParse from '@dbml/parse';
 
 import { _resetMockWorkspace, createMockTextDocument, createMockWebviewPanel } from '../__mocks__/vscode';
@@ -130,14 +132,171 @@ describe('opening the hub diagram with the parse pool', () => {
     parses.dispose();
   });
 
-  it('a small diagram stays in the host thread: no worker, no progress', async () => {
+  it('through the real built worker (dist/dbmlParseWorker.js, built by test/globalSetup.ts): draws what an open without the pool draws', async () => {
+    const builtWorker = path.resolve(__dirname, '../../dist/dbmlParseWorker.js');
+    expect(fs.existsSync(builtWorker)).toBe(true);
+    const inline = buildLargeLibraryProvider(lib.root);
+    const without = await openCanvas(inline.provider, lib.bigDiagram);
+    const { provider, library } = buildLargeLibraryProvider(lib.root);
+    const parses = new DbmlParsePool({ workerPath: builtWorker, size: 2 });
+    provider.useParsePool(parses);
+    try {
+      const { result: canvas, texts } = await hostParses(() => openCanvas(provider, lib.bigDiagram));
+      expect(parses.started).toBeGreaterThan(0);
+      // Every table and relationships file came from the worker threads.
+      expect(texts.filter((t) => /^\s*Table\s/m.test(t))).toEqual([]);
+      expect(texts.filter((t) => t.startsWith('// ERD Studio relationships'))).toEqual([]);
+      expect(tableFilesRead(library, lib.semantic)).toEqual(tableFilesRead(inline.library, lib.semantic));
+      expect(drawn(canvas.posted)).toEqual(drawn(without.posted));
+    } finally {
+      parses.dispose();
+    }
+  }, 60_000);
+
+  it('a library where two schema folders share a name: the canvas context (the whole relationships index) is parsed in the pool too', async () => {
+    const shared = writeLargeLibrary(600, 5);
+    try {
+      // A second schema folder holding a table of a name the first has: the library tells tables apart by identity.
+      const twin = path.join(shared.semantic, 'crm', 'tables', 'other', 'tbl_0042.dbml');
+      fs.mkdirSync(path.dirname(twin), { recursive: true });
+      fs.writeFileSync(twin, 'Table other.tbl_0042 {\n  id int [pk]\n}\n');
+      const inline = buildLargeLibraryProvider(shared.root);
+      expect(inline.library.hasSharedNames()).toBe(true);
+      const without = await hostParses(() => openCanvas(inline.provider, shared.bigDiagram));
+      // Without the pool the context parses every table file in the host thread.
+      expect(without.texts.filter((t) => /^\s*Table\s/m.test(t)).length).toBeGreaterThan(500);
+      const { provider } = buildLargeLibraryProvider(shared.root);
+      const parses = pool();
+      provider.useParsePool(parses);
+      const { result: canvas, texts } = await hostParses(() => openCanvas(provider, shared.bigDiagram));
+      expect(texts.filter((t) => /^\s*Table\s/m.test(t))).toEqual([]);
+      expect(texts.filter((t) => t.startsWith('// ERD Studio relationships'))).toEqual([]);
+      const context = (posted: Loading[]) => posted.find((m) => m.type === 'canvasContext')?.payload;
+      expect(context(canvas.posted)).toEqual(context(without.result.posted));
+      parses.dispose();
+    } finally {
+      fs.rmSync(shared.root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('a small diagram stays in the host thread: no job, no progress', async () => {
     const { provider } = buildLargeLibraryProvider(lib.root);
     const parses = pool();
     provider.useParsePool(parses);
     const canvas = await openCanvas(provider, lib.smallDiagram);
-    expect(FakeParseWorker.started).toBe(0);
+    // A worker may have been started while the page loaded (the library holds a large relationships file); it read nothing.
+    expect(FakeParseWorker.started).toBeLessThanOrEqual(1);
+    expect(FakeParseWorker.jobs).toEqual([]);
     expect(loadings(canvas.posted)).toEqual([]);
     parses.dispose();
+  });
+
+  it('a worker starts while the page loads (before ready) when the library holds a large relationships file; not for a JSON diagram or a small library', async () => {
+    const resolveOnly = async (provider: ReturnType<typeof buildLargeLibraryProvider>['provider'], file: string, text?: string) => {
+      const document = createMockTextDocument(file, text ?? fs.readFileSync(file, 'utf-8'), { persist: true });
+      const panel = createMockWebviewPanel();
+      await provider.resolveCustomTextEditor(document as never, panel as never, {} as never);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return panel;
+    };
+    const large = buildLargeLibraryProvider(lib.root);
+    const parses = pool();
+    large.provider.useParsePool(parses);
+    const panel = await resolveOnly(large.provider, lib.bigDiagram);
+    expect(parses.started).toBe(1);
+    expect(FakeParseWorker.jobs).toEqual([]);
+    // Opening it then uses that worker first (no second start for the relationships file).
+    await panel._simulateMessage({ type: 'ready' });
+    expect(FakeParseWorker.jobs[0]).toMatchObject({ kind: 'relationships' });
+    parses.dispose();
+
+    // A small library (the repository's native DBML fixture): no worker.
+    const small = fs.mkdtempSync(path.join(os.tmpdir(), 'erd-warm-small-'));
+    try {
+      fs.cpSync(path.resolve(__dirname, '../fixtures/dbml-native/.erd-studio'), path.join(small, '.erd-studio'), { recursive: true });
+      const smallProvider = buildLargeLibraryProvider(small).provider;
+      const smallPool = pool();
+      smallProvider.useParsePool(smallPool);
+      await resolveOnly(smallProvider, path.join(small, '.erd-studio', 'gold', 'diagrams', 'sales.dbml'));
+      expect(smallPool.started).toBe(0);
+      smallPool.dispose();
+    } finally {
+      fs.rmSync(small, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * What the loading screen is told, in order, against what the open is doing.
+ * The open runs: `postLoading` (the count, and the dbt line in a dbt project
+ * whose schema yml is not read yet), the prefetch (its steps), dbt's
+ * manifest, schema yml and catalog, then the diagram's read and its drawing.
+ */
+describe('the loading messages follow the open: the dbt line while dbt\'s files are read, drawing only after', () => {
+  type Event = { kind: 'post'; payload: { tables?: number; reading?: string; step?: string; done?: number; total?: number } } | { kind: 'dbt'; what: string } | { kind: 'domainLoaded' };
+  /** Open the hub diagram, recording each `loading` message and each dbt read as they happen. */
+  async function timeline(options: { dbt: boolean; pool: boolean }): Promise<Event[]> {
+    const events: Event[] = [];
+    const { provider } = buildLargeLibraryProvider(lib.root, options.dbt ? { dbt: { onRead: (what) => events.push({ kind: 'dbt', what }) } } : {});
+    const parses = options.pool ? pool() : null;
+    provider.useParsePool(parses);
+    const post = (provider as unknown as { post: (webview: unknown, message: Loading) => void }).post.bind(provider);
+    vi.spyOn(provider as unknown as { post: (webview: unknown, message: Loading) => void }, 'post').mockImplementation((webview, message) => {
+      if (message.type === 'loading') events.push({ kind: 'post', payload: message.payload ?? {} });
+      if (message.type === 'domainLoaded') events.push({ kind: 'domainLoaded' });
+      post(webview, message);
+    });
+    await openCanvas(provider, lib.bigDiagram);
+    parses?.dispose();
+    return events;
+  }
+  const at = (events: Event[], test: (e: Event) => boolean): number => events.findIndex(test);
+  const isDbt = (what: string) => (e: Event) => e.kind === 'dbt' && e.what === what;
+  const isStep = (step: string) => (e: Event) => e.kind === 'post' && e.payload.step === step;
+  /** The last `loading` message before index `i`: what the screen says at that moment. */
+  const shownAt = (events: Event[], i: number) => [...events.slice(0, i)].reverse().find((e): e is Extract<Event, { kind: 'post' }> => e.kind === 'post')?.payload;
+
+  it('a dbt project, with the pool: count + dbt line, the file steps, the dbt line again while dbt\'s files are read, then drawing', async () => {
+    const events = await timeline({ dbt: true, pool: true });
+    const manifestStart = at(events, isDbt('manifest:start'));
+    const ymlEnd = at(events, isDbt('yml:end'));
+    const drawing = at(events, isStep('drawing'));
+    const loaded = at(events, (e) => e.kind === 'domainLoaded');
+    expect(manifestStart).toBeGreaterThan(-1);
+    // The steps run before dbt's files are read, and drawing only after them, once, before the diagram.
+    expect(at(events, isStep('relationships'))).toBeLessThan(manifestStart);
+    expect(at(events, isStep('tables'))).toBeLessThan(manifestStart);
+    expect(drawing).toBeGreaterThan(ymlEnd);
+    expect(drawing).toBeLessThan(loaded);
+    expect(events.filter(isStep('drawing'))).toHaveLength(1);
+    // While dbt's files are read, the screen says so (and no step).
+    for (const i of [manifestStart, ymlEnd]) expect(shownAt(events, i)).toEqual({ tables: 4, reading: 'dbt' });
+    // In order: the count, the count with the dbt line, the steps, the dbt line, drawing.
+    const posts = events.filter((e): e is Extract<Event, { kind: 'post' }> => e.kind === 'post').map((e) => e.payload.step ?? (e.payload.reading ? 'dbt' : e.payload.tables !== undefined ? 'count' : 'empty'));
+    expect(posts.filter((p, i) => p !== posts[i - 1])).toEqual(['empty', 'dbt', 'relationships', 'tables', 'dbt', 'drawing']);
+  });
+
+  it('a dbt project, read in the host thread (no pool): count + dbt line until dbt\'s files are read, then the count alone; never a step', async () => {
+    const events = await timeline({ dbt: true, pool: false });
+    const ymlEnd = at(events, isDbt('yml:end'));
+    expect(shownAt(events, at(events, isDbt('manifest:start')))).toEqual({ tables: 4, reading: 'dbt' });
+    expect(events.filter((e) => e.kind === 'post' && e.payload.step !== undefined)).toEqual([]);
+    // After dbt's files, before the (blocking) read: the dbt line comes down.
+    const after = events.slice(ymlEnd).find((e) => e.kind === 'post');
+    expect(after).toEqual({ kind: 'post', payload: { tables: 4 } });
+    expect(shownAt(events, at(events, (e) => e.kind === 'domainLoaded'))).toEqual({ tables: 4 });
+  });
+
+  it('a plain project, with the pool: the count, the file steps, then drawing; never the dbt line', async () => {
+    const events = await timeline({ dbt: false, pool: true });
+    expect(events.some((e) => e.kind === 'post' && e.payload.reading !== undefined)).toBe(false);
+    const posts = events.filter((e): e is Extract<Event, { kind: 'post' }> => e.kind === 'post').map((e) => e.payload.step ?? (e.payload.tables !== undefined ? 'count' : 'empty'));
+    expect(posts.filter((p, i) => p !== posts[i - 1])).toEqual(['empty', 'count', 'relationships', 'tables', 'drawing']);
+  });
+
+  it('a plain project read in the host thread: the count alone', async () => {
+    const events = await timeline({ dbt: false, pool: false });
+    expect(events.filter((e) => e.kind === 'post').map((e) => (e as Extract<Event, { kind: 'post' }>).payload)).toEqual([{}, { tables: 4 }]);
   });
 });
 

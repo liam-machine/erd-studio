@@ -4,6 +4,13 @@
  * and on a later turn of the event loop, and marks the time it spends so a
  * test can tell a parse "in the worker" from one in the host thread; one that
  * dies; one that never answers; one held until released.
+ *
+ * Both messages cross the boundary a real worker's do: `postMessage`
+ * structured-clones what it is given (`acrossThreads`), so the host never
+ * holds the worker's own objects, a table reading arrives as a clone and a
+ * relationships reading as the JSON text the job wrote. A reading that did
+ * not survive the trip would differ from the host thread's in every test
+ * that compares them.
  */
 
 import { EventEmitter } from 'events';
@@ -14,6 +21,11 @@ import type { ParseWorkerLike } from '../../src/services/dbmlParsePool';
 export const inFakeWorker = { active: false };
 
 type Mode = 'ok' | 'crash' | 'silent' | 'held';
+
+/** What a message is on the other side of `postMessage` between threads: a structured clone (the HTML algorithm Node's workers use). */
+export function acrossThreads<T>(message: T): T {
+  return structuredClone(message);
+}
 
 export class FakeParseWorker extends EventEmitter implements ParseWorkerLike {
   static started = 0;
@@ -27,7 +39,7 @@ export class FakeParseWorker extends EventEmitter implements ParseWorkerLike {
   }
 
   postMessage(message: unknown): void {
-    const { id, job } = message as { id: number; job: DbmlParseJob };
+    const { id, job } = acrossThreads(message) as { id: number; job: DbmlParseJob };
     FakeParseWorker.jobs.push(job);
     const answer = (): void => {
       if (this.terminated) return;
@@ -43,7 +55,7 @@ export class FakeParseWorker extends EventEmitter implements ParseWorkerLike {
       } finally {
         inFakeWorker.active = false;
       }
-      this.emit('message', { id, result });
+      this.emit('message', acrossThreads({ id, result }));
     };
     if (this.mode === 'held') this.held.push(answer);
     else setTimeout(answer, 0);

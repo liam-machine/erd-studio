@@ -57,10 +57,17 @@ export function unreadableRelationships(err: unknown): DbmlRelationshipsReading 
   return { readable: false, refs: [], problems: [{ severity: 'error', message: err instanceof Error ? err.message : String(err) }] };
 }
 
-/** One file to read. `stem` and `schemaFolder` are the table's, worked out from its path by the host. */
+/**
+ * One file to read. `stem` and `schemaFolder` are the table's, worked out
+ * from its path by the host. `generation`: the library's invalidation clock
+ * when the job was planned (`TableLibraryService.tableParseJob` /
+ * `relationshipsParseJob`), handed back on the result so the library can
+ * refuse a reading of a file it was told changed after that
+ * (`acceptReading`); the worker only carries it.
+ */
 export type DbmlParseJob =
-  | { readonly kind: 'table'; readonly filePath: string; readonly stem: string; readonly schemaFolder?: string }
-  | { readonly kind: 'relationships'; readonly filePath: string };
+  | { readonly kind: 'table'; readonly filePath: string; readonly stem: string; readonly schemaFolder?: string; readonly generation?: number }
+  | { readonly kind: 'relationships'; readonly filePath: string; readonly generation?: number };
 
 /**
  * What a job read: the signature taken before the read (null: the file is
@@ -70,13 +77,14 @@ export type DbmlParseJob =
  * of Refs takes to arrive; a table reading as itself.
  */
 export type DbmlParseResult =
-  | { readonly kind: 'table'; readonly filePath: string; readonly signature: string | null; readonly reading?: DbmlTableReading }
-  | { readonly kind: 'relationships'; readonly filePath: string; readonly signature: string | null; readonly readingJson?: string };
+  | { readonly kind: 'table'; readonly filePath: string; readonly signature: string | null; readonly generation?: number; readonly reading?: DbmlTableReading }
+  | { readonly kind: 'relationships'; readonly filePath: string; readonly signature: string | null; readonly generation?: number; readonly readingJson?: string };
 
 /** Run one job (in a worker, or in-process when there is none). Never throws. */
 export function runDbmlParseJob(job: DbmlParseJob): DbmlParseResult {
   const signature = librarySignature(job.filePath);
-  if (signature === null) return { kind: job.kind, filePath: job.filePath, signature: null };
+  const generation = job.generation !== undefined ? { generation: job.generation } : {};
+  if (signature === null) return { kind: job.kind, filePath: job.filePath, signature: null, ...generation };
   if (job.kind === 'table') {
     let reading: DbmlTableReading;
     try {
@@ -84,7 +92,7 @@ export function runDbmlParseJob(job: DbmlParseJob): DbmlParseResult {
     } catch (err) {
       reading = unreadableTable(err);
     }
-    return { kind: 'table', filePath: job.filePath, signature, reading };
+    return { kind: 'table', filePath: job.filePath, signature, ...generation, reading };
   }
   let reading: DbmlRelationshipsReading;
   try {
@@ -92,5 +100,5 @@ export function runDbmlParseJob(job: DbmlParseJob): DbmlParseResult {
   } catch (err) {
     reading = unreadableRelationships(err);
   }
-  return { kind: 'relationships', filePath: job.filePath, signature, readingJson: JSON.stringify(reading) };
+  return { kind: 'relationships', filePath: job.filePath, signature, ...generation, readingJson: JSON.stringify(reading) };
 }

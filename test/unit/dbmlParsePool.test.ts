@@ -21,7 +21,7 @@ import { TableLibraryService } from '../../src/services/logicalModelService';
 import { runDbmlParseJob } from '../../src/services/dbmlParseJob';
 import { DbmlParsePool, ParseCancellation } from '../../src/services/dbmlParsePool';
 import { prefetchReadings } from '../../src/services/libraryPrefetch';
-import { FakeParseWorker } from './parseWorkerFakes';
+import { FakeParseWorker, acrossThreads } from './parseWorkerFakes';
 
 const REPO = path.resolve(__dirname, '../..');
 const BUILT_WORKER = path.join(REPO, 'dist', 'dbmlParseWorker.js');
@@ -77,7 +77,7 @@ describe('a reading made by the parse job is the reading the library makes in th
     expect(all.length).toBeGreaterThan(8);
   });
 
-  it('for every DBML table and relationships file of every fixture and example project (the job in-process)', () => {
+  it('for every DBML table and relationships file of every fixture and example project (the job in-process, across the thread boundary)', () => {
     let files = 0;
     for (const root of all) {
       const { library, tables, relationships } = libraryFiles(root);
@@ -86,8 +86,8 @@ describe('a reading made by the parse job is the reading the library makes in th
       for (const f of tables) (own as unknown as { readDbmlTableFile(p: string): unknown }).readDbmlTableFile(f);
       for (const f of relationships) own.readRelationshipsFile(f);
       const viaJob = library();
-      for (const f of tables) expect(viaJob.acceptReading(runDbmlParseJob(viaJob.tableParseJob(f))), f).toBe(true);
-      for (const f of relationships) expect(viaJob.acceptReading(runDbmlParseJob({ kind: 'relationships', filePath: f })), f).toBe(true);
+      for (const f of tables) expect(viaJob.acceptReading(acrossThreads(runDbmlParseJob(viaJob.tableParseJob(f)))), f).toBe(true);
+      for (const f of relationships) expect(viaJob.acceptReading(acrossThreads(runDbmlParseJob(viaJob.relationshipsParseJob(f)))), f).toBe(true);
       // Strictly equal: no key missing or added (a relationships reading crosses threads as JSON text).
       expect(cachedReadings(viaJob, [...tables, ...relationships]), root).toStrictEqual(cachedReadings(own, [...tables, ...relationships]));
       // And the library reads nothing again: the reading is current.
@@ -97,16 +97,19 @@ describe('a reading made by the parse job is the reading the library makes in th
     expect(files).toBeGreaterThan(100);
   });
 
-  it.skipIf(!fs.existsSync(BUILT_WORKER))('through the real built worker (dist/dbmlParseWorker.js)', async () => {
+  it('through the real built worker (dist/dbmlParseWorker.js), for every project', async () => {
+    // Built by test/globalSetup.ts: never skipped, so CI's test job (which runs no `npm run build`) loads it too.
+    expect(fs.existsSync(BUILT_WORKER)).toBe(true);
     const pool = new DbmlParsePool({ workerPath: BUILT_WORKER, size: 2 });
     try {
-      for (const root of all.slice(0, 6)) {
+      for (const root of all) {
         const { library, tables, relationships } = libraryFiles(root);
+        if (tables.length + relationships.length === 0) continue;
         const own = library();
         for (const f of tables) (own as unknown as { readDbmlTableFile(p: string): unknown }).readDbmlTableFile(f);
         for (const f of relationships) own.readRelationshipsFile(f);
         const viaWorker = library();
-        const jobs = [...tables.map((f) => viaWorker.tableParseJob(f)), ...relationships.map((f) => ({ kind: 'relationships' as const, filePath: f }))];
+        const jobs = [...tables.map((f) => viaWorker.tableParseJob(f)), ...relationships.map((f) => viaWorker.relationshipsParseJob(f))];
         expect(await prefetchReadings(viaWorker, pool, jobs)).toBe(jobs.length);
         expect(cachedReadings(viaWorker, [...tables, ...relationships]), root).toStrictEqual(cachedReadings(own, [...tables, ...relationships]));
       }
@@ -114,7 +117,7 @@ describe('a reading made by the parse job is the reading the library makes in th
     } finally {
       pool.dispose();
     }
-  }, 60_000);
+  }, 120_000);
 });
 
 describe('the pool', () => {
@@ -134,6 +137,30 @@ describe('the pool', () => {
     expect(pool.available()).toBe(false);
     expect(await pool.parse(job())).toBeUndefined();
     expect(pool.started).toBe(0);
+  });
+
+  it('warm starts one worker ahead of the first job, which then runs on it; nothing when one runs or the pool cannot', async () => {
+    const pool = new DbmlParsePool({ workerPath: 'fake', size: 2, createWorker: () => new FakeParseWorker() });
+    pool.warm();
+    expect(pool.started).toBe(1);
+    pool.warm();
+    expect(pool.started).toBe(1);
+    expect((await pool.parse(job()))?.filePath).toBe(file);
+    expect(pool.started).toBe(1);
+    pool.dispose();
+    pool.warm();
+    expect(pool.started).toBe(1);
+    const missing = new DbmlParsePool({ workerPath: path.join(root, 'missing.js') });
+    missing.warm();
+    expect(missing.started).toBe(0);
+  });
+
+  it('a warmed worker nobody uses ends after the idle time', async () => {
+    const workers: FakeParseWorker[] = [];
+    const pool = new DbmlParsePool({ workerPath: 'fake', idleMs: 20, createWorker: () => { const w = new FakeParseWorker(); workers.push(w); return w; } });
+    pool.warm();
+    await vi.waitFor(() => expect(workers[0].terminated).toBe(true));
+    pool.dispose();
   });
 
   it('two callers of one file share one job', async () => {
@@ -181,13 +208,102 @@ describe('the pool', () => {
 
   it('a reading of a file that changed after it was read is refused; the library reads the file as it is now', async () => {
     const pool = new DbmlParsePool({ workerPath: 'fake', createWorker: () => new FakeParseWorker() });
-    const result = await pool.parse(job());
+    const library = new TableLibraryService(root, '.erd-studio');
+    const result = await pool.parse(library.relationshipsParseJob(file));
     fs.writeFileSync(file, '// ERD Studio relationships: Refs only.\nRef: gold.a.b_id >? gold.b.id\nRef: gold.a.c_id >? gold.c.id\n');
     const later = new Date(Date.now() + 5_000);
     fs.utimesSync(file, later, later);
-    const library = new TableLibraryService(root, '.erd-studio');
     expect(library.acceptReading(result!)).toBe(false);
     expect(library.readRelationshipsFile(file)?.refs).toHaveLength(2);
     pool.dispose();
+  });
+
+  describe('a file rewritten to the same size inside one mtime tick, after its job was planned', () => {
+    // The tick: every write below leaves the file's mtime at this moment, as a coarse clock (HFS+, FAT) would.
+    const tick = new Date('2026-01-01T00:00:00Z');
+    const one = '// ERD Studio relationships: Refs only.\nRef: gold.a.b_id >? gold.b.id\n';
+    const two = '// ERD Studio relationships: Refs only.\nRef: gold.a.c_id >? gold.c.id\n';
+    const write = (text: string): void => {
+      fs.writeFileSync(file, text);
+      fs.utimesSync(file, tick, tick);
+    };
+    const toTable = (library: TableLibraryService) => library.readRelationshipsFile(file)?.refs.map((r) => r.relationships[0].fromColumn);
+
+    beforeEach(() => {
+      expect(one.length).toBe(two.length);
+      write(one);
+    });
+
+    it('told by the watcher (invalidatePaths): the old reading is refused, and the library reads the new text', async () => {
+      const pool = new DbmlParsePool({ workerPath: 'fake', createWorker: () => new FakeParseWorker() });
+      const library = new TableLibraryService(root, '.erd-studio');
+      const result = await pool.parse(library.relationshipsParseJob(file));
+      write(two);
+      // The same signature: nothing but the invalidation can tell the reading is old.
+      expect(result!.signature).toBe(`${fs.statSync(file).mtimeMs}:${fs.statSync(file).size}`);
+      library.invalidatePaths([file]);
+      expect(library.acceptReading(result!)).toBe(false);
+      expect(toTable(library)).toEqual(['c_id']);
+      pool.dispose();
+    });
+
+    it('told by invalidateRelationships (one file, or every one) and invalidateCache: refused', async () => {
+      for (const invalidate of [
+        (l: TableLibraryService) => l.invalidateRelationships(file),
+        (l: TableLibraryService) => l.invalidateRelationships(),
+        (l: TableLibraryService) => l.invalidateCache(),
+      ]) {
+        write(one);
+        const library = new TableLibraryService(root, '.erd-studio');
+        const result = runDbmlParseJob(library.relationshipsParseJob(file));
+        write(two);
+        invalidate(library);
+        expect(library.acceptReading(result)).toBe(false);
+        expect(toTable(library)).toEqual(['c_id']);
+      }
+    });
+
+    it('an own write primed a newer reading meanwhile, then dropped from the cache: the old reading is still refused', () => {
+      const library = new TableLibraryService(root, '.erd-studio');
+      const result = runDbmlParseJob(library.relationshipsParseJob(file));
+      write(two);
+      library.primeRelationshipsFiles([file]);
+      // The primed reading drops out (a canvas evicts it, say) with no invalidation after it.
+      (library as unknown as { relationshipsCache: Map<string, unknown> }).relationshipsCache.delete(file);
+      expect(library.acceptReading(result)).toBe(false);
+      expect(toTable(library)).toEqual(['c_id']);
+    });
+
+    it('a job planned after the change reads the new text and is taken (not shared with the older job)', async () => {
+      const workers: FakeParseWorker[] = [];
+      const pool = new DbmlParsePool({ workerPath: 'fake', size: 2, createWorker: () => { const w = new FakeParseWorker('held'); workers.push(w); return w; } });
+      const library = new TableLibraryService(root, '.erd-studio');
+      const before = pool.parse(library.relationshipsParseJob(file));
+      // The first job read the old text (released after the rewrite below, it would have read the new; run it now).
+      const old = runDbmlParseJob(library.relationshipsParseJob(file));
+      write(two);
+      library.invalidatePaths([file]);
+      const after = pool.parse(library.relationshipsParseJob(file));
+      expect(FakeParseWorker.jobs).toHaveLength(2);
+      for (const w of workers) w.release();
+      await before;
+      expect(library.acceptReading(old)).toBe(false);
+      expect(library.acceptReading((await after)!)).toBe(true);
+      expect(library.cachedRelationshipsReading(file)?.refs.map((r) => r.relationships[0].fromColumn)).toEqual(['c_id']);
+      pool.dispose();
+    });
+
+    it('nothing changed since the job was planned: taken', () => {
+      const library = new TableLibraryService(root, '.erd-studio');
+      library.invalidatePaths([file]);
+      const result = runDbmlParseJob(library.relationshipsParseJob(file));
+      expect(library.acceptReading(result)).toBe(true);
+      expect(library.hasCurrentReading(file)).toBe(true);
+    });
+
+    it('a result of a job the library did not plan (no generation) is refused', () => {
+      const library = new TableLibraryService(root, '.erd-studio');
+      expect(library.acceptReading(runDbmlParseJob({ kind: 'relationships', filePath: file }))).toBe(false);
+    });
   });
 });

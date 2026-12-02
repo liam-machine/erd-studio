@@ -184,8 +184,11 @@ describe('#371 the open keeps its order (no bounded wait)', () => {
     await ready;
     expect(read).toHaveBeenCalled();
     expect(posted(panel).filter((m) => m.type === 'domainLoaded')).toHaveLength(1);
-    // No extra post: the sequence is the one every loading test pins.
-    expect(posted(panel).map((m) => m.type).slice(0, 5)).toEqual(['loading', 'loading', 'lineStyle', 'tableSubtitle', 'domainLoaded']);
+    // No other post: the sequence every loading test pins, and, once dbt's files are read, the
+    // `loading` that takes the dbt line down (the diagram's own read follows; it can post no step).
+    expect(posted(panel).map((m) => m.type).slice(0, 6)).toEqual(['loading', 'loading', 'lineStyle', 'tableSubtitle', 'loading', 'domainLoaded']);
+    const loadings = posted(panel).filter((m) => m.type === 'loading').map((m) => (m as { payload?: unknown }).payload);
+    expect(loadings.slice(1)).toEqual([{ tables: expect.any(Number), reading: 'dbt' }, { tables: expect.any(Number) }]);
   });
 });
 
