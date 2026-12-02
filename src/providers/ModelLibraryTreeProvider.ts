@@ -272,6 +272,15 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
   private lastRoot: TableLibraryNode[] | undefined;
   /** The background read of table files the last render had not read yet (see {@link checkUnreadFiles}). */
   private unreadCheck: ReturnType<typeof setTimeout> | undefined;
+  /** What it reads next, the files already queued since the last root listing, and whether one turned out to need a row redrawn. */
+  private unreadQueue: Array<{ name: TableId | string; dbml: boolean }> = [];
+  private unreadQueued = new Set<string>();
+  private unreadFound = false;
+  /**
+   * Every listed table row whose file its root listing had not read, with that file: read when the row is
+   * drawn. Kept across root listings (a row drawn from an earlier listing is still read), never replaced.
+   */
+  private readonly unreadRows = new WeakMap<TableLibraryTableNode, { name: TableId | string; dbml: boolean }>();
   /** The sidebar filter (session only), or undefined while every table shows. */
   private filterQuery: TreeQuery | undefined;
   /** Counts filter changes: part of a filtered row's id, so VS Code shows every ancestor expanded. */
@@ -384,6 +393,8 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
   }
 
   getTreeItem(element: TableLibraryNode): vscode.TreeItem {
+    // A table row being drawn whose file the last root listing had not read: read it (in the background).
+    if (element.type === 'model') this.checkShownRow(element);
     const item = this.treeItem(element);
     if (element.type === 'model') {
       // Filtered: the matched part of the name is highlighted, and the row says why when its name did not match.
@@ -655,13 +666,17 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
     // so a large library appears at once instead of after parsing every file.
     const peek = typeof this.tableLibraryService.peekTableFileError === 'function';
     const unread: Array<{ name: TableId | string; dbml: boolean }> = [];
+    // Each unread row's file: read when the row is drawn (its parent listed), not every one at once.
+    const unreadRows = this.unreadRows;
     const toNode = (entry: TableFileEntry): TableLibraryTableNode => {
       // Told apart by identity, each row reads its own file, never its namesake's in another schema folder.
       const id = usage.byIdentity && !entry.shadowedBy ? tableIdOfEntry(entry) : undefined;
       const table = id ?? entry.name;
       let error = entry.shadowedBy ? null : peek ? this.tableLibraryService.peekTableFileError(table) : this.tableLibraryService.getTableFileError(table);
+      let pending: { name: TableId | string; dbml: boolean } | undefined;
       if (error === undefined) {
-        unread.push({ name: table, dbml: entry.layer !== undefined });
+        pending = { name: table, dbml: entry.layer !== undefined };
+        unread.push(pending);
         error = null;
       }
       // The warehouse name (DBML) and owner (either format), from the cached
@@ -671,7 +686,7 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
       const alias = entry.layer !== undefined ? summary?.alias : undefined;
       const owner = tableOwnerOf(summary);
       const used = entry.shadowedBy ? undefined : usageMap.get(usage.byIdentity ? usage.keyOf({ name: entry.name, filePath: entry.filePath }) : entry.name);
-      return {
+      const node: TableLibraryTableNode = {
         type: 'model',
         name: entry.name,
         filePath: entry.filePath,
@@ -698,6 +713,8 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
         } : {}),
         ...(id ? { id } : {}),
       };
+      if (pending) unreadRows.set(node, pending);
+      return node;
     };
     const byName = (a: TableLibraryTableNode, b: TableLibraryTableNode): number => a.name.localeCompare(b.name);
 
@@ -718,7 +735,11 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
       list.push(toNode(entry));
       grouped.set(key, list);
     }
-    this.checkUnreadFiles(unread);
+    // The rows drawn now: every table in a flat list, or while filtered (a match may need the file);
+    // else the top-level ones, and each row below as it is drawn (getTreeItem).
+    this.checkUnreadFiles(grouped.size === 0 || this.filterQuery
+      ? unread
+      : topLevel.flatMap((node) => { const pending = unreadRows.get(node); return pending ? [pending] : []; }));
     // No folders in use: the flat list users had before layer folders.
     if (grouped.size === 0) return topLevel;
 
@@ -1000,43 +1021,77 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
 
   /**
    * Read, in the background and a slice at a time (the extension host stays
-   * responsive), the table files the last render had not read, and render
-   * again only when one of them turns out to need fixing or has a warehouse
-   * name (`alias`) or an owner to show. Any earlier check still running is replaced.
+   * responsive), the table files of the rows a listing is about to draw that
+   * had not been read, and render again only when one of them turns out to
+   * need fixing or has a warehouse name (`alias`) or an owner to show. A root
+   * listing starts afresh (its rows replace the last listing's); each row
+   * drawn below it adds its own, so a library of thousands of tables reads
+   * only the rows someone opens (the background read, `LibraryWarmUp`, reads
+   * the rest when the host is quiet).
    */
-  private checkUnreadFiles(names: ReadonlyArray<{ name: TableId | string; dbml: boolean }>): void {
-    if (this.unreadCheck !== undefined) clearTimeout(this.unreadCheck);
-    this.unreadCheck = undefined;
+  private checkUnreadFiles(names: ReadonlyArray<{ name: TableId | string; dbml: boolean }>, options: { add?: boolean } = {}): void {
+    if (!options.add) {
+      if (this.unreadCheck !== undefined) clearTimeout(this.unreadCheck);
+      this.unreadCheck = undefined;
+      this.unreadQueue = [];
+      this.unreadQueued = new Set();
+      this.unreadFound = false;
+    }
     if (names.length === 0) return;
     // A `col:` filter needs every table's columns: read them now, with the view's progress bar.
     if (queryUses(this.filterQuery, 'col')) {
       this.readForFilter(names.map((n) => n.name));
       return;
     }
-    const queue = [...names];
-    let broken = false;
+    for (const entry of names) {
+      const key = typeof entry.name === 'string' ? entry.name.toLowerCase() : `${entry.name.schema.toLowerCase()}/${entry.name.name.toLowerCase()}`;
+      if (this.unreadQueued.has(key)) continue;
+      this.unreadQueued.add(key);
+      this.unreadQueue.push(entry);
+    }
+    if (this.unreadCheck !== undefined || this.unreadQueue.length === 0) return;
     const step = (): void => {
       this.unreadCheck = undefined;
+      const queue = this.unreadQueue;
       const started = Date.now();
       this.withIndexSnapshot(() => {
         while (queue.length > 0 && Date.now() - started < UNREAD_SLICE_MS) {
           const { name, dbml } = queue.shift()!;
-          if (this.tableLibraryService.getTableFileError(name)) broken = true;
+          if (this.tableLibraryService.getTableFileError(name)) this.unreadFound = true;
           else {
             // Only what a row shows: a YAML table's alias is never shown.
             const summary = this.peekSummary(name);
-            if (tableOwnerOf(summary) || (dbml && summary?.alias)) broken = true;
+            if (tableOwnerOf(summary) || (dbml && summary?.alias)) this.unreadFound = true;
           }
         }
       });
       if (queue.length > 0) {
         this.unreadCheck = setTimeout(step, 0);
-      } else if (broken || this.filterQuery) {
+      } else if (this.unreadFound || this.filterQuery) {
+        this.unreadFound = false;
         // Filtered, a table just read may match now (its owner, description or role).
         this.refresh();
       }
     };
     this.unreadCheck = setTimeout(step, 0);
+  }
+
+  /**
+   * `row` is about to be drawn (VS Code, or the glass sidebar, asked for its
+   * item): read its file if the last root listing had not. A layer of
+   * thousands of tables reads only the rows drawn of it (the glass sidebar
+   * draws a page of them at a time).
+   */
+  private checkShownRow(row: TableLibraryTableNode): void {
+    const entry = this.unreadRows.get(row);
+    if (!entry) return;
+    this.unreadRows.delete(row);
+    this.checkUnreadFiles([entry], { add: true });
+  }
+
+  /** How many rows `element` lists, without listing them (the glass sidebar asks before it lists a row ahead of an expand). */
+  childCount(element: TableLibraryNode): number | undefined {
+    return element.type === 'folder' || element.type === 'layer' ? element.children.length : undefined;
   }
 
   /**

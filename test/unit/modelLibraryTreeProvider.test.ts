@@ -864,7 +864,8 @@ describe('TableLibraryTreeProvider: owners', () => {
       expect(yaml.fired).not.toHaveBeenCalled();
 
       const dbmlTable = lazyProvider([dbml('customer_order')], { customer_order: { alias: 'orders' } });
-      dbmlTable.provider.getChildren();
+      // Its row drawn (under its layer): its file is read, in the background.
+      for (const row of allTables(dbmlTable.provider.getChildren() as TableLibraryNode[])) dbmlTable.provider.getTreeItem(row);
       await vi.runAllTimersAsync();
       expect(dbmlTable.fired).toHaveBeenCalledTimes(1);
       const item = dbmlTable.provider.getTreeItem(allTables(dbmlTable.provider.getChildren() as TableLibraryNode[])[0]);

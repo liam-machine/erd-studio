@@ -129,6 +129,21 @@ describe('TelemetryService', () => {
     expect(body.errors).toEqual({ relInvOtherLost: 2, relInvRoleLost: 1 });
   });
 
+  it('says whether every relationship state is flagged today (the survey is then not run), and never while it is off', () => {
+    startService();
+    useToday();
+    const states = ['relStateStoredTwice', 'relStateDanglingModel'] as const;
+    expect(telemetry.recordedToday(states)).toBe(false);
+    const clean = { storedTwice: 0, oneToManyInModelFile: 0, backwards: 0, danglingModel: 0, danglingColumn: 0, unreadable: 0, partialComposite: 0, caseRespelled: 0, domainCopyOfLibrary: 0 };
+    telemetry.relationshipState({ ...clean, storedTwice: 1 });
+    expect(telemetry.recordedToday(states)).toBe(false);
+    telemetry.relationshipState({ ...clean, danglingModel: 1 });
+    expect(telemetry.recordedToday(states)).toBe(true);
+    // A new day: nothing is flagged yet.
+    vi.setSystemTime(new Date('2026-09-25T00:30:00Z'));
+    expect(telemetry.recordedToday(states)).toBe(false);
+  });
+
   it('sends the previous day on the next activation, then nothing more that day', async () => {
     const { context } = startService();
     useToday();

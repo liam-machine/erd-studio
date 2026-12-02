@@ -20,6 +20,7 @@
  */
 export const TIMING_TEST_FILES: readonly string[] = [
   'packages/core/test/unit/dbmlFormat.test.ts',
+  'packages/core/test/unit/dbmlLineAt.test.ts',
   'packages/core/test/unit/dbmlReadRelationships.test.ts',
   'packages/core/test/unit/erdLayoutDbml.test.ts',
   'packages/core/test/unit/loadDisplayDomain.test.ts',
@@ -28,6 +29,7 @@ export const TIMING_TEST_FILES: readonly string[] = [
   'packages/renderer/test/unit/edgeRouting.render.test.ts',
   'packages/renderer/test/unit/edgeRouting.tunnels.test.ts',
   'test/unit/dbml-dbt-ui.edgecases.test.ts',
+  'test/unit/dbmlFileChunks.scaling.test.ts',
   'test/unit/dbmlPerformance.test.ts',
   'test/unit/dbmlRelationshipsIndex.test.ts',
   'test/unit/dbtImportEdgeCases.test.ts',
@@ -38,7 +40,9 @@ export const TIMING_TEST_FILES: readonly string[] = [
   'test/unit/gitIndex.test.ts',
   'test/unit/importOutcomeTelemetry.adversarial.test.ts',
   'test/unit/importReport.adversarial.test.ts',
+  'test/unit/largeLibraryOpen.budget.test.ts',
   'test/unit/largeLibraryScaling.test.ts',
+  'test/unit/largeLibrarySidebar.stalls.test.ts',
   'test/unit/libraryWarmUp.test.ts',
   'test/unit/logicalModelService.test.ts',
   'test/unit/powerbi.edgecases.test.ts',

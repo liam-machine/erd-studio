@@ -19,6 +19,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { asThePageSeesIt } from './helpers/glassPageState';
 
 import {
   activate,
@@ -122,6 +123,7 @@ function glassView(register: ReturnType<typeof vi.spyOn>) {
   let receive: (m: unknown) => void = () => {};
   let visibility: () => void = () => {};
   const posted: GlassPosted[] = [];
+  const record = asThePageSeesIt<GlassPosted>((m) => posted.push(m));
   const view = {
     visible: true,
     show: () => {},
@@ -130,7 +132,7 @@ function glassView(register: ReturnType<typeof vi.spyOn>) {
     webview: {
       options: {}, html: '', cspSource: 'https://webview.test',
       asWebviewUri: (u: { path: string }) => ({ toString: () => `https://webview.test${u.path}` }),
-      postMessage: async (m: GlassPosted) => { posted.push(JSON.parse(JSON.stringify(m)) as GlassPosted); return true; },
+      postMessage: async (m: GlassPosted) => { record(JSON.parse(JSON.stringify(m)) as GlassPosted); return true; },
       onDidReceiveMessage: (fn: (m: unknown) => void) => { receive = fn; return { dispose() {} }; },
     },
   };

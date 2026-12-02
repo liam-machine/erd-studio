@@ -347,6 +347,8 @@ export class TableLibraryIndex {
   private snapshotDepth = 0;
   /** Inside a snapshot: the index was validated (or built) once already, so `get()` trusts it. */
   private snapshotChecked = false;
+  /** Counts outermost snapshots begun and invalidations: {@link snapshotEpoch}. */
+  private epoch = 0;
 
   constructor(
     private readonly semanticRoot: string,
@@ -359,6 +361,19 @@ export class TableLibraryIndex {
     this.data = undefined;
     this.validation = undefined;
     this.snapshotChecked = false;
+    // Inside a snapshot too: whatever was checked against it so far is checked again.
+    this.epoch++;
+  }
+
+  /**
+   * Which snapshot is running: a number that stays the same from the start
+   * of the outermost {@link withSnapshot} to its end (and changes with every
+   * new one, and with {@link invalidate}); undefined outside a snapshot.
+   * Other memos of the library check the disk once per snapshot by it, as
+   * the index does: one look for read-only work that asks hundreds of times.
+   */
+  snapshotEpoch(): number | undefined {
+    return this.snapshotDepth > 0 ? this.epoch : undefined;
   }
 
   /**
@@ -370,7 +385,10 @@ export class TableLibraryIndex {
    * write the library; `invalidate()` still drops the index at once.
    */
   withSnapshot<T>(fn: () => T): T {
-    if (this.snapshotDepth === 0) this.snapshotChecked = false;
+    if (this.snapshotDepth === 0) {
+      this.snapshotChecked = false;
+      this.epoch++;
+    }
     this.snapshotDepth++;
     try {
       return fn();
@@ -388,6 +406,17 @@ export class TableLibraryIndex {
   /** Whether the next {@link get} lists the library (no index yet, or one known to be stale). */
   isCold(): boolean {
     return this.data === undefined || this.validation === undefined || this.validation.racy || !this.signaturesHold();
+  }
+
+  /**
+   * Whether a directory the last index listed has changed since (a stat of
+   * each; nothing listed). Unlike {@link isCold}, an index built in the same
+   * clock tick as a change ("racy") counts as unchanged until its
+   * directories' signatures move: for work that only needs to notice a
+   * change while it runs, not to decide whether to list again.
+   */
+  listingChanged(): boolean {
+    return this.data !== undefined && this.validation !== undefined && !this.signaturesHold();
   }
 
   /** The index, rebuilt first when a directory it listed changed. */

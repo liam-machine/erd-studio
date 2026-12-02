@@ -97,6 +97,16 @@ export function buildRelationshipsOverview(
   }
 
   const entries: RelationshipEntry[] = [];
+  // Each table's column names, worked out once: a hub table is checked by every relationship that names it.
+  const columnsOf = new Map<SemanticTable, ReadonlySet<string>>();
+  const columnNames = (table: SemanticTable): ReadonlySet<string> => {
+    let have = columnsOf.get(table);
+    if (!have) {
+      have = new Set((table.columns ?? []).map((c) => lower(String(c.name ?? ''))));
+      columnsOf.set(table, have);
+    }
+    return have;
+  };
   for (const { pairs, source } of lines.values()) {
     const first = pairs[0];
     entries.push({
@@ -108,7 +118,7 @@ export function buildRelationshipsOverview(
       ...(first.role ? { role: first.role } : {}),
       first,
       source,
-      problems: problemsOf(pairs, byName),
+      problems: problemsOf(pairs, byName, columnNames),
     });
   }
   entries.sort((a, b) => a.fromModel.localeCompare(b.fromModel) || a.toModel.localeCompare(b.toModel)
@@ -132,7 +142,11 @@ export function buildRelationshipsOverview(
 }
 
 /** A missing table at either end, else each column its table does not have. */
-function problemsOf(pairs: readonly Relationship[], byName: ReadonlyMap<string, SemanticTable>): RelationshipProblem[] {
+function problemsOf(
+  pairs: readonly Relationship[],
+  byName: ReadonlyMap<string, SemanticTable>,
+  columnNames: (table: SemanticTable) => ReadonlySet<string>,
+): RelationshipProblem[] {
   const problems: RelationshipProblem[] = [];
   const check = (tableName: string, columns: string[]): void => {
     const table = byName.get(lower(tableName));
@@ -140,7 +154,7 @@ function problemsOf(pairs: readonly Relationship[], byName: ReadonlyMap<string, 
       problems.push({ kind: 'missingTable', table: tableName });
       return;
     }
-    const have = new Set((table.columns ?? []).map((c) => lower(String(c.name ?? ''))));
+    const have = columnNames(table);
     for (const column of columns) {
       if (!have.has(lower(column))) problems.push({ kind: 'missingColumn', table: table.name, column });
     }

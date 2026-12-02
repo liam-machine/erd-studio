@@ -816,7 +816,7 @@ describe('what the library\'s relationships name, on the canvas', () => {
     const canvas = await open('bronze/diagrams/kunden.dbml');
     const { telemetry } = await import('../../src/services/telemetryService');
     const surveyed = vi.spyOn(telemetry, 'relationshipState').mockImplementation(() => undefined);
-    (canvas.provider as unknown as { recordRelationshipState(d: unknown): void }).recordRelationshipState(canvas.document);
+    await (canvas.provider as unknown as { recordRelationshipState(d: unknown): Promise<void> }).recordRelationshipState(canvas.document);
     expect(surveyed).toHaveBeenCalledTimes(1);
     expect(surveyed.mock.calls[0][0].danglingModel).toBe(0);
   });

@@ -58,6 +58,23 @@ describe('LibraryWarmUp', () => {
     expect(warmUp.slices).toBe(3);
   });
 
+  it('leaves a relationships file over the bound, and the attach that would parse it, to the first read that needs them', async () => {
+    const clock = { t: 0 };
+    const read: string[] = [];
+    const library = {
+      ...fakeLibrary(4, clock, 1),
+      listRelationshipsFiles: () => ['crm/relationships/crm.dbml', 'core/relationships/core.dbml'],
+      relationshipsFileSize: (file: string) => (file.startsWith('crm/') ? 3_000_000 : 2_000),
+      readRelationshipsFile: (file: string) => { read.push(file); },
+    };
+    const warmUp = new LibraryWarmUp(library, { sliceMs: 10, quietMs: 0, now: () => clock.t });
+    expect(await warmUp.start(0)).toBe('done');
+    // Only the small file is read; with the large one unread, an attach would parse it in one go: none.
+    expect(read).toEqual(['core/relationships/core.dbml']);
+    expect(library.attached()).toBe(0);
+    expect(warmUp.relationshipsFilesLeft).toEqual(['crm/relationships/crm.dbml']);
+  });
+
   it('a slice always reads at least one file, however slow', async () => {
     const clock = { t: 0 };
     const library = fakeLibrary(3, clock, 100);
@@ -151,6 +168,31 @@ describe('LibraryWarmUp over a real library', () => {
     expect(library.getTable('t5')?.relationships).toEqual([
       expect.objectContaining({ fromColumn: 'parent_id', toModel: 't4', toColumn: 'id' }),
     ]);
+  });
+
+  it('on a library whose one relationships file holds 30,000 Refs, never blocks for long: the file is left unread', async () => {
+    // The shape of an imported CRM: the tables plus one relationships file of tens of thousands of Refs.
+    const relationships = path.join(root, '.erd-studio', 'gold', 'relationships', 'gold.dbml');
+    const refs: string[] = [];
+    for (let i = 0; i < 30_000; i++) refs.push(`Ref: gold.t${i % 300}.parent_id > gold.t${(i * 7 + 1) % 300}.id`);
+    fs.writeFileSync(relationships, `// ERD Studio relationships: Refs only.\n${refs.join('\n')}\n`);
+    const library = new TableLibraryService(root, '.erd-studio');
+    const readRelationships = vi.spyOn(library, 'readRelationshipsFile');
+    const attach = vi.spyOn(library, 'warmLibraryAttachment');
+    const warmUp = new LibraryWarmUp(library, { sliceMs: 8, quietMs: 0 });
+    let last = performance.now();
+    let longest = 0;
+    const tick = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
+    const outcome = await warmUp.start(0);
+    clearInterval(tick);
+    expect(outcome).toBe('done');
+    // Every table read; the relationships file (and the attach over it) not parsed at all.
+    expect(library.unreadTableFiles()).toHaveLength(0);
+    expect(readRelationships).not.toHaveBeenCalled();
+    expect(attach).not.toHaveBeenCalled();
+    expect(warmUp.relationshipsFilesLeft).toEqual([relationships]);
+    // Its parse took seconds in one go (a 3 MB file, 1.9 s); now no stretch is long. Generous for a loaded CI machine.
+    expect(longest).toBeLessThan(250);
   });
 
   it('a file changed after it was read is read again by whoever needs it', async () => {

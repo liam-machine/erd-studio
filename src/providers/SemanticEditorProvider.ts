@@ -191,7 +191,7 @@ import {
 import { closedBlankFeature, lateReadyFeatures, ReadyWatch } from '../services/readyWatch';
 import { saveDocument, saveDocumentByUri, saveWithoutFormatting } from './documentSave';
 import { dirtyFiles } from './dirtyDocuments';
-import { subjectAreaLoadErrorCode, subjectAreaLoadStepCode, layoutFeature, saveFailureCodes, slowestLoadStep, type SaveFailure, type SubjectAreaLoadFailure, type SubjectAreaLoadStep, type TelemetryFeature } from '../services/telemetryPayload';
+import { subjectAreaLoadErrorCode, subjectAreaLoadStepCode, layoutFeature, saveFailureCodes, slowestLoadStep, utcDay, type SaveFailure, type SubjectAreaLoadFailure, type SubjectAreaLoadStep, type TelemetryFeature } from '../services/telemetryPayload';
 import { openTableFileAt } from '../commands/openModelFile';
 import { redactPaths } from '../types/feedback';
 import {
@@ -231,7 +231,7 @@ import {
   usesLibraryRelationships,
 } from '../services/libraryRelationships';
 import type { RelationshipWriteInput, RelationshipWriteOp } from '../services/libraryRelationships';
-import { auditRelationshipWrite, surveyLibrary } from '../services/relationshipHealth';
+import { SURVEY_FEATURES, auditRelationshipWrite, surveyLibrary } from '../services/relationshipHealth';
 import { namingMigrationIsEmpty } from '../services/namingMigration';
 import type { DbmlConversionCandidates } from '../services/dbmlConversionFiles';
 import { convertOfferApplies } from '../services/convertOffer';
@@ -283,6 +283,8 @@ import { readDbtProjectConfig } from '../services/dbtProjectConfig';
 import { withRelationshipHomes } from '../services/diagramRelationshipHomes';
 import { normaliseName } from '../services/nameUtils';
 import { yieldToEventLoop } from '../services/libraryWarmUp';
+import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
+import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
 import { SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from '../services/showLogs';
@@ -1108,6 +1110,12 @@ export function importsAddedMessage(files: readonly string[]): string {
   return `Added ${list} to this diagram so their relationships are drawn.`;
 }
 
+/** What an open's first `loading` messages said (`postLoading`): the table count, and whether the dbt line is on screen. */
+interface OpenLoadingSaid {
+  readonly tables?: number;
+  readonly readingDbt: boolean;
+}
+
 export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   /**
    * Guard flags to prevent re-sending domain data to the webview when
@@ -1587,8 +1595,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * open, or after a schema yml change or Refresh Manifest; a manifest-only
    * change after a dbt run leaves the yml warm, so it is not said), the count also carries
    * `reading: 'dbt'`: the open reads dbt's files before the diagram (#371).
+   * Returns what it said: the count, and whether the dbt line is on screen.
    */
-  private async postLoading(document: vscode.TextDocument, webview: vscode.Webview): Promise<void> {
+  private async postLoading(document: vscode.TextDocument, webview: vscode.Webview): Promise<OpenLoadingSaid> {
     this.post(webview, { type: 'loading', payload: {} });
     await yieldToEventLoop();
     let tables: number | undefined;
@@ -1596,13 +1605,186 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       tables = this.subjectAreaService.countSubjectAreaTablesInText(document.getText(), document.uri.fsPath);
     } catch {
       // The read that follows reports what is wrong with the file.
-      return;
+      return { readingDbt: false };
     }
     // `peekYmlData?.()`: test harnesses stub the service without it. Not the
     // manifest's peek: that returns the last good manifest after an invalidate.
     const readingDbt = !this.logicalOnly && this.ymlParserService.peekYmlData?.() === undefined;
     this.post(webview, { type: 'loading', payload: { tables, ...(readingDbt ? { reading: 'dbt' as const } : {}) } });
     await yieldToEventLoop();
+    return { tables, readingDbt };
+  }
+
+  /**
+   * The first load's `loading` message once dbt's files are read, before the
+   * diagram is (`sendSubjectAreaData`'s `afterDbtRead`). After a prefetch the
+   * files are parsed: "Drawing the diagram" (`step: 'drawing'`), now and not
+   * before, so the dbt line showed while dbt's files were read. Without one,
+   * the dbt line said comes down (`{ tables }`): the read that follows blocks
+   * this thread and can post no step, so the screen shows the spinner, the
+   * count and the seconds. Nothing when there is nothing to change.
+   */
+  private async postDbtRead(webview: vscode.Webview, said: OpenLoadingSaid, prefetched: boolean): Promise<void> {
+    if (this.disposedWebviews.has(webview) || (!prefetched && !said.readingDbt)) return;
+    const tables = said.tables !== undefined ? { tables: said.tables } : {};
+    this.post(webview, { type: 'loading', payload: prefetched ? { ...tables, step: 'drawing' } : tables });
+    await yieldToEventLoop();
+  }
+
+  // -------------------------------------------------------------------------
+  // Parsing a large diagram's files off the host thread before it is read
+  // -------------------------------------------------------------------------
+
+  /** The DBML parse pool (`dist/dbmlParseWorker.js`), made on first use; null once known to be unavailable. */
+  private parsePool: DbmlParsePool | null | undefined;
+  /** Each canvas's prefetch under way, cancelled when the canvas closes. */
+  private readonly openPrefetches = new Map<vscode.Webview, ParseCancellation>();
+
+  /** Use `pool` for the opens' prefetch (tests, or a host that shares one pool); null: never prefetch. */
+  useParsePool(pool: DbmlParsePool | null): void {
+    this.parsePool?.dispose();
+    this.parsePool = pool;
+  }
+
+  /**
+   * The DBML parse pool, next to the extension's own bundle, for any host
+   * code that wants library files parsed off the host thread (with
+   * `prefetchReadings` from `libraryPrefetch.ts`, then its usual reads).
+   * Null (no prefetch) when the worker file is not there (tests, a dev host
+   * before a build).
+   */
+  dbmlParsePool(): DbmlParsePool | null {
+    return this.parsePoolOrNull();
+  }
+
+  private parsePoolOrNull(): DbmlParsePool | null {
+    if (this.parsePool === undefined) {
+      const extensionPath = this.context.extensionUri?.fsPath;
+      const pool = extensionPath ? new DbmlParsePool({ workerPath: path.join(extensionPath, 'dist', 'dbmlParseWorker.js') }) : undefined;
+      this.parsePool = pool && pool.available() ? pool : null;
+      if (this.parsePool) this.context.subscriptions?.push({ dispose: () => this.parsePool?.dispose() });
+    }
+    return this.parsePool;
+  }
+
+  /**
+   * Before a DBML diagram's first read: parse what the read will parse — its
+   * relationships files that may name a member, its tables and the tables at
+   * the other end of their own Refs — in worker threads, in parallel, when
+   * that is a lot (`prefetchForOpen`), with progress on the canvas
+   * (`loading`'s `step`, `done`, `total`, at most every 100 ms). The read
+   * that follows is unchanged and now served from the caches; without a
+   * pool, for a small diagram or a JSON one, this does nothing. Returns
+   * whether it parsed in the pool. Never throws.
+   *
+   * It runs before dbt's files are read (`sendSubjectAreaData`), so when the
+   * dbt line was said it says it again at its end; "Drawing the diagram" is
+   * `postDbtRead`'s, once dbt's files are read too.
+   */
+  private async prefetchOpen(document: vscode.TextDocument, webview: vscode.Webview, said: OpenLoadingSaid): Promise<boolean> {
+    const tables = said.tables;
+    try {
+      if (!this.isDbmlDocument(document) || this.disposedWebviews.has(webview)) return false;
+      const pool = this.parsePoolOrNull();
+      if (!pool) return false;
+      const fsPath = document.uri.fsPath;
+      const reading = readDbmlDiagram(document.getText(), fsPath);
+      const library = this.tableLibraryService;
+      const members = [
+        ...(reading.uses ?? []).map((u) => ({ name: u.name, ...(u.resolved.startsWith('../') ? {} : { filePath: library.semanticAbsolute(u.resolved) }) })),
+        ...(reading.unlinked ?? []).map((name) => ({ name })),
+      ];
+      if (members.length === 0) return false;
+      const cancellation = new ParseCancellation();
+      this.openPrefetches.get(webview)?.cancel();
+      this.openPrefetches.set(webview, cancellation);
+      let lastStep: PrefetchProgress['step'] | undefined;
+      let lastAt = 0;
+      let lastDone = -1;
+      const report = (progress: PrefetchProgress): void => {
+        if (cancellation.cancelled || this.disposedWebviews.has(webview)) return;
+        const now = Date.now();
+        if (progress.step === lastStep && (progress.done <= lastDone || now - lastAt < 100)) return;
+        lastStep = progress.step;
+        lastAt = now;
+        lastDone = progress.done;
+        this.post(webview, { type: 'loading', payload: { ...(tables !== undefined ? { tables } : {}), step: progress.step, done: progress.done, total: progress.total } });
+      };
+      const started = Date.now();
+      const used = await prefetchForOpen(library, pool, members, { cancellation, onProgress: report });
+      if (this.openPrefetches.get(webview) === cancellation) this.openPrefetches.delete(webview);
+      if (!used || cancellation.cancelled || this.disposedWebviews.has(webview)) return false;
+      canvasLog.info(`Read ${document.uri.fsPath}'s files in worker threads in ${elapsedMs(started)} ms`);
+      // The files are read; dbt's are next when the dbt line was said: back to it (its own message, not a
+      // step's), until postDbtRead says "Drawing the diagram" once they are read.
+      if (said.readingDbt) {
+        this.post(webview, { type: 'loading', payload: { ...(tables !== undefined ? { tables } : {}), reading: 'dbt' } });
+        await yieldToEventLoop();
+      }
+      return true;
+    } catch (err) {
+      // The read that follows reads in this thread.
+      log.debug(`[SemanticEditorProvider] Prefetch skipped: ${err instanceof Error ? err.name : 'unknown'}`);
+      return false;
+    }
+  }
+
+  /**
+   * Start a parse worker while a DBML diagram's page loads, when the library
+   * holds at least `PREFETCH_MIN_BYTES` of relationships files (the files an
+   * open's prefetch reads first): its start-up (a thread and a cold load of
+   * its bundle, about 30 ms here and 150–400 ms on a slow machine) then
+   * overlaps the page's load instead of coming before the first parse. On a
+   * later turn, so the page's HTML goes out first. Measured on the d365
+   * repro: the pooled open about 30 ms quicker here, about 300 ms on a slow
+   * stand-in. An unused worker ends after the pool's idle time. Never throws.
+   */
+  private warmParsePool(document: vscode.TextDocument): void {
+    if (!this.isDbmlDocument(document)) return;
+    const timer = setTimeout(() => {
+      try {
+        const pool = this.parsePoolOrNull();
+        if (!pool) return;
+        const key = this.tableLibraryService.libraryStateKey();
+        if (this.relationshipsBytesKnown?.key !== key) {
+          let bytes = 0;
+          for (const filePath of this.tableLibraryService.listRelationshipsFiles()) {
+            try {
+              bytes += fs.statSync(filePath).size;
+            } catch {
+              // Gone: nothing to read.
+            }
+          }
+          this.relationshipsBytesKnown = { key, large: bytes >= PREFETCH_MIN_BYTES };
+        }
+        if (this.relationshipsBytesKnown.large) pool.warm();
+      } catch {
+        // The open starts a worker when it needs one.
+      }
+    }, 0);
+    (timer as { unref?: () => void }).unref?.();
+  }
+
+  /** Whether the relationships files reach `PREFETCH_MIN_BYTES`, for the library state {@link warmParsePool} last sized them in. */
+  private relationshipsBytesKnown: { key: string; large: boolean } | undefined;
+
+  /**
+   * Before work that reads the whole DBML library (every relationships file
+   * and table file: the relationship survey, the canvas context told apart by
+   * identity), parse what is not read yet in the parse pool when it is a lot
+   * (`prefetchPlan` over `libraryReadPlan`, largest first), so its reads are
+   * served from the caches and no large relationships file is parsed in this
+   * thread. Nothing without a pool or below the threshold. Never throws.
+   */
+  private async prefetchWholeLibrary(): Promise<void> {
+    const pool = this.parsePoolOrNull();
+    if (!pool) return;
+    try {
+      await prefetchPlan(this.tableLibraryService, pool, this.tableLibraryService.libraryReadPlan());
+    } catch (err) {
+      // The reads that follow parse in this thread.
+      log.debug(`[SemanticEditorProvider] Library prefetch skipped: ${err instanceof Error ? err.name : 'unknown'}`);
+    }
   }
 
   /**
@@ -1665,6 +1847,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       await yieldToEventLoop();
       if (!current()) return;
       const library = this.tableLibraryService;
+      // Told apart by identity, the context reads the relationships index: every table and relationships file.
+      if (document !== undefined && this.schemaScoped() && this.isDbmlDocument(document) && library.dirExists() && this.librarySharesNames()) {
+        await this.prefetchWholeLibrary();
+        if (!current()) return;
+      }
       const labels = new Map(this.layerService.getAllLayers().map((l) => [l.id, l.label || l.id]));
       const labelOf = (layer: string | undefined): string | undefined => (layer === undefined ? undefined : labels.get(layer) ?? layer);
       // One look at the library's listing for every lookup below, not one per table.
@@ -1674,8 +1861,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         if (scoped) {
           return buildCanvasContext({
             members,
-            // By identity only where a name is shared (the index reads every table file); else as named, from the Refs alone.
-            libraryTables: library.dirExists() ? this.knownLibraryRelationships(this.librarySharesNames()) : [],
+            // By identity only where a name is shared (the index reads every table file); else as named, from the Refs alone
+            // of the relationships files that may name a member.
+            libraryTables: library.dirExists() ? this.knownLibraryRelationships(this.librarySharesNames(), members) : [],
             ...scoped,
             ...(diagramLayer !== undefined ? { diagramLayerLabel: labelOf(diagramLayer) } : {}),
             layerLabelOf: (name) => labelOf(scoped.entryOf(name)?.layer),
@@ -1687,7 +1875,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             } : {}),
           });
         }
-        const tables = library.dirExists() ? this.knownLibraryRelationships() : [];
+        // Only the Refs that can name a member matter here (a row needs one end on the diagram), so only
+        // the relationships files that may name one are read: never a file of tables this diagram lacks.
+        const tables = library.dirExists() ? this.knownLibraryRelationships(false, members) : [];
         const entries = library.listTableFiles();
         const homes = tableHomesOf(entries);
         // A table's file from the listing: a name with no file gets no File line
@@ -1785,9 +1975,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         const found = library.dbmlTableProblems(name);
         if (found && found.problems.length > 0) memberTables.push({ file: semanticRelative(found.filePath), problems: found.problems });
       }
+      // A relationships file that does not read: each file that may hold a Ref of this diagram's tables
+      // (`relationshipsFilesNaming`, read already by the diagram's own read), each file holding git
+      // conflict markers (a text scan), and each other file read in its current version. A file with a
+      // syntax error that names none of this diagram's tables is not parsed for this note: it is noted
+      // once something has read it (the background warm-up, another diagram, doctor).
       const relationshipsFiles: Array<{ file: string; reading: import('@erd-studio/core').DbmlRelationshipsReading }> = [];
+      const naming = new Set(library.relationshipsFilesNaming(members.flatMap((m) => [m, m.slice(m.lastIndexOf('.') + 1)])));
       for (const filePath of library.listRelationshipsFiles()) {
-        const reading = library.readRelationshipsFile(filePath);
+        const reading = naming.has(filePath) ? library.readRelationshipsFile(filePath) ?? undefined : library.peekRelationshipsReading(filePath);
         if (reading && !reading.readable) relationshipsFiles.push({ file: semanticRelative(filePath), reading });
       }
       return collectFilesNotShown({
@@ -2188,8 +2384,14 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * owns as far as is known without reading a table file: the Refs of every
    * relationships file (a Ref's pairs as one composite line), and each YAML
    * table's own list when its file is already read. For `buildCanvasContext`.
+   *
+   * With `members` (by name), only the relationships files that may hold a
+   * Ref end spelled as one of them are read (`relationshipsFilesNaming`):
+   * every Ref with an end on the diagram is still there, which is all the
+   * canvas context draws from (a row joins a member to a table off the
+   * diagram, matched by the names the Refs spell).
    */
-  private knownLibraryRelationships(byIdentity = false): SemanticTable[] {
+  private knownLibraryRelationships(byIdentity = false, members?: readonly string[]): SemanticTable[] {
     const library = this.tableLibraryService;
     const entries = library.listTableFiles().filter((e) => !e.shadowedBy);
     const owned = new Map<string, TableRelationship[]>();
@@ -2225,10 +2427,23 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         return { name, columns: [], relationships } as unknown as SemanticTable;
       });
     }
-    for (const file of library.listRelationshipsFiles()) {
+    const files = members === undefined
+      ? library.listRelationshipsFiles()
+      // A member named `<schema>.<name>` is spelled by its name in a Ref end: both are looked for.
+      : library.relationshipsFilesNaming(members.flatMap((m) => [m, m.slice(m.lastIndexOf('.') + 1)]));
+    // With members, a Ref naming none of them at either end is left out: the canvas context draws a row only
+    // for a relationship with one end on the diagram, matched by the names the Refs spell (trimmed, any case),
+    // and a link's copies all name the same two tables, so leaving the others out changes no row.
+    const onDiagram = members === undefined ? undefined : new Set(members.flatMap((m) => [m, m.slice(m.lastIndexOf('.') + 1)]).map((m) => m.trim().toLowerCase()));
+    const namesMember = (ref: { relationships: ReadonlyArray<{ fromModel: string; toModel: string }> }): boolean => {
+      const first = ref.relationships[0];
+      return first !== undefined && (onDiagram!.has(first.fromModel.trim().toLowerCase()) || onDiagram!.has(first.toModel.trim().toLowerCase()));
+    };
+    for (const file of files) {
       const reading = library.readRelationshipsFile(file);
       if (!reading?.readable) continue;
       for (const ref of [...reading.refs, ...(reading.pending ?? [])]) {
+        if (onDiagram !== undefined && !namesMember(ref)) continue;
         const composite = ref.relationships.length > 1 ? `ref:${file}:${ref.line}` : undefined;
         for (const { fromModel, ...rel } of ref.relationships) {
           own(fromModel, composite && !rel.compositeKey ? { ...rel, compositeKey: composite } : rel);
@@ -2709,6 +2924,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     webviewPanel.webview.html = this.getHtmlForWebview(webviewPanel.webview);
     // A canvas is opening: the background read of the library waits.
     this.libraryWarmUp?.noteForegroundWork();
+    // While the page loads, a parse worker starts, when the open may well use one.
+    this.warmParsePool(document);
 
     // Track this panel — default to logical stage (v3 unified files have no stage in path)
     const panelKey = document.uri.toString();
@@ -2845,7 +3062,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               // Answer at once, before reading anything: the webview's
               // "Canvas disconnected" timer stops, and it says how many
               // tables are loading while a large diagram is read.
-              await this.postLoading(document, webviewPanel.webview);
+              const said = await this.postLoading(document, webviewPanel.webview);
+              // A large DBML diagram's files are parsed in worker threads first; the read below is then served from the caches.
+              const prefetched = await this.prefetchOpen(document, webviewPanel.webview, said);
               // How to draw the lines, before the diagram: the first routing pass uses the reader's style.
               this.postLineStyle(webviewPanel.webview);
               // And what the line under each name shows: the first layout sizes the tables with it.
@@ -2853,7 +3072,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               // The first load: its timing and canvas-open telemetry. Like every
               // other load it writes nothing (a diagram just created here aside).
               const timing: Partial<Record<SubjectAreaLoadStep, number>> = {};
-              const posted = await this.sendSubjectAreaData(document, webviewPanel.webview, panelKey, { firstLoad: true, timing });
+              const posted = await this.sendSubjectAreaData(document, webviewPanel.webview, panelKey, {
+                firstLoad: true,
+                timing,
+                // The open moves past dbt's files: what the loading screen says now.
+                afterDbtRead: () => this.postDbtRead(webviewPanel.webview, said, prefetched),
+              });
               const loadMs = Date.now() - readyAt;
               const filesRead = this.tableLibraryService.tableFileReads() - readsAtReady;
               canvasLog.info(posted === undefined
@@ -4327,6 +4551,28 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         return id !== undefined ? { model: { ...model, name: id.name }, from: id } : { model };
       },
     };
+  }
+
+  /**
+   * {@link libraryTables}' models (every library table, named as the
+   * library's relationships name it), read a slice at a time with a yield
+   * between slices (`listTablesWithFilesSliced`): for the relationship survey,
+   * which only counts. Null when the library changed meanwhile. A large
+   * DBML library's files are parsed in the parse pool first (`prefetchPlan`
+   * over `libraryReadPlan`), so a large relationships file is never parsed
+   * in this thread; the slices are then served from the caches.
+   */
+  private async libraryTablesSliced(): Promise<SemanticTable[] | null> {
+    const library = this.tableLibraryService;
+    await this.prefetchWholeLibrary();
+    const tables = await library.listTablesWithFilesSliced(yieldToEventLoop);
+    if (tables === null) return null;
+    if (!this.librarySharesNames()) return tables.map(({ model }) => model);
+    return library.withIndexSnapshot(() => tables.flatMap(({ model, entry }) => {
+      if (entry.id === undefined) return [];
+      const ref = library.libraryRef(entry.id) ?? model.name;
+      return [ref === model.name ? model : { ...model, name: ref }];
+    }));
   }
 
   /**
@@ -6858,7 +7104,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     document: vscode.TextDocument,
     webview: vscode.Webview,
     panelKey?: string,
-    options: { firstLoad?: boolean; reshowError?: boolean; timing?: Partial<Record<SubjectAreaLoadStep, number>> } = {},
+    options: {
+      firstLoad?: boolean;
+      reshowError?: boolean;
+      timing?: Partial<Record<SubjectAreaLoadStep, number>>;
+      /** Run once dbt's manifest, schema yml and catalog are read, before the diagram is (the first load's `loading` message). */
+      afterDbtRead?: () => Promise<void>;
+    } = {},
   ): Promise<number | undefined> {
     const errorKey = panelKey ?? document.uri.toString();
     const reshow = options.reshowError === true;
@@ -6927,6 +7179,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       timer.phase('reading dbt catalog.json');
       const catalog = await this.loadCatalog();
       mark('read');
+      await options.afterDbtRead?.();
       const dbtKeyIndex = dbtKeyIndexOf(ymlData, manifest);
 
       timer.phase('reading the diagram and its tables');
@@ -7167,17 +7420,47 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   private scheduleRelationshipSurvey(document: vscode.TextDocument): void {
     const timer = setTimeout(() => {
       if (!telemetry.enabled() || !this.openPanels.has(document.uri.toString())) return;
+      // Decided before anything is read: a survey that could record nothing new today is not run.
+      if (!this.relationshipSurveyDue(document)) return;
       this.libraryWarmUp?.noteForegroundWork();
-      this.recordRelationshipState(document);
+      void this.recordRelationshipState(document);
     }, this.relationshipSurveyDelayMs);
     (timer as { unref?: () => void }).unref?.();
   }
 
+  /** The last relationship survey of this session: its UTC day and {@link relationshipSurveyKey} after it. */
+  private lastRelationshipSurvey: { day: string; key: string } | undefined;
+
+  /**
+   * Whether the relationship survey could record anything new for `document`
+   * today: not when every state it flags is flagged today already (each is
+   * once a day), nor when this session surveyed today and neither the library
+   * nor, for a JSON diagram, the diagram's own text changed since (the same
+   * reads give the same counts). A few stats; nothing read.
+   */
+  private relationshipSurveyDue(document: vscode.TextDocument): boolean {
+    try {
+      if (telemetry.recordedToday(Object.values(SURVEY_FEATURES))) return false;
+      const last = this.lastRelationshipSurvey;
+      return !(last && last.day === utcDay(new Date()) && last.key === this.relationshipSurveyKey(document));
+    } catch {
+      return true;
+    }
+  }
+
+  /** What a survey of `document` reads, as one string: the library's state, and a JSON diagram's own text (a DBML diagram holds no relationships). */
+  private relationshipSurveyKey(document: vscode.TextDocument): string {
+    const own = subjectAreaStorageOf(document.uri.fsPath) === 'dbml' ? '' : `${document.uri.toString()}\u0000${document.getText()}`;
+    return `${this.tableLibraryService.libraryStateKey()}\u0001${own}`;
+  }
+
   /**
    * Usage telemetry for a logical canvas's first load (#133): which states the
-   * relationships it reads are in — counts only, at most once a day each.
+   * relationships it reads are in — counts only, at most once a day each. The
+   * library is read a slice at a time (`listTablesWithFilesSliced`), yielding
+   * between slices, so a large library never holds the host in one stretch.
    */
-  private recordRelationshipState(document: vscode.TextDocument): void {
+  private async recordRelationshipState(document: vscode.TextDocument): Promise<void> {
     try {
       // A DBML diagram is read through its codec (a v5 object, D8), never `JSON.parse`d.
       const parsed = subjectAreaStorageOf(document.uri.fsPath) === 'dbml'
@@ -7188,9 +7471,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const section = this.getStageSection(format === 'v6' ? normaliseSubjectAreaDocument(parsed) : parsed, 'logical');
       const v5 = format === 'v6' || this.isSubjectAreaV5(parsed);
       // Named as the library's relationships name them (its library reference, where two schema folders share a name).
-      const models = v5 ? this.libraryTables().models : ((section.models ?? []) as SemanticTable[]).filter((m) => !!m && typeof m === 'object');
+      const models = v5 ? await this.libraryTablesSliced() : ((section.models ?? []) as SemanticTable[]).filter((m) => !!m && typeof m === 'object');
+      // The library changed while it was read: surveyed on a later open (it is not marked as surveyed).
+      if (models === null) return;
+      // Every relationships file was read above (a v5 diagram): this reads none again.
       const unreadableEntries = v5 && this.tableLibraryService.hasUnreadableRelationships() ? 1 : 0;
       telemetry.relationshipState(surveyLibrary(models, (section.relationships ?? []) as Relationship[], { unreadableEntries }));
+      this.lastRelationshipSurvey = { day: utcDay(new Date()), key: this.relationshipSurveyKey(document) };
     } catch (err) {
       log.error('[SemanticEditorProvider] relationship survey failed:', err);
     }
@@ -8065,6 +8352,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   /** Drop everything kept for one canvas (on its dispose, or when it is found gone). */
   private forgetPanel(panelKey: string, webview: vscode.Webview): void {
     this.disposedWebviews.add(webview);
+    // A prefetch for it stops waiting; what no other canvas waits for is not parsed.
+    this.openPrefetches.get(webview)?.cancel();
+    this.openPrefetches.delete(webview);
     const displaced = (this.displacedPanels.get(panelKey) ?? []).filter((e) => e.webview !== webview && !this.disposedWebviews.has(e.webview));
     // Only this panel's entry: another canvas of the same file may have replaced it.
     if (this.openPanels.get(panelKey)?.webview === webview) {
@@ -11360,6 +11650,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     const styleUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview.css'),
     );
+    // The loading screen's first state (webview/components/LoadingScreen: the
+    // spinner alone, its lines held in place unseen), byte for byte what React
+    // first draws, so it shows while the script bundle loads and runs and
+    // React takes it over without a flash (`loadingScreenMarkup.test.tsx`).
+    // Styled by webview.css alone: no inline style, no script.
+    const loadingMarkup = '<div class="editor-message loading-screen loading-screen--quiet"><div class="loading-screen__main"><span class="editor-message__spinner" aria-hidden="true"></span><div class="loading-screen__lines" role="status" aria-live="polite"><p class="loading-screen__title">Loading diagram…</p><p class="loading-screen__step"></p></div><div class="loading-screen__more"><div class="loading-screen__bar-slot"></div><p class="loading-screen__elapsed"></p><p class="loading-screen__patience" aria-live="polite"></p></div></div></div>';
 
     return /* html */ `<!DOCTYPE html>
 <html lang="en">
@@ -11378,7 +11674,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   <link rel="stylesheet" href="${styleUri}">
 </head>
 <body>
-  <div id="root"></div>
+  <div id="root">${loadingMarkup}</div>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;

@@ -171,6 +171,25 @@ const sqlImportWorkerConfig = {
   plugins: [problemMatcherPlugin],
 };
 
+// DBML parse worker — `dist/dbmlParseWorker.js`, the worker threads that read a
+// diagram's table and relationships files off the extension host's thread when
+// it opens (src/workers/dbmlParseWorker.ts, src/services/dbmlParsePool.ts). It
+// bundles core's DBML readers. No `external`: an import of 'vscode' fails this
+// bundle. Without the file, every open reads in the host thread as before.
+const dbmlParseWorkerConfig = {
+  entryPoints: ['./src/workers/dbmlParseWorker.ts'],
+  bundle: true,
+  outfile: './dist/dbmlParseWorker.js',
+  format: 'cjs',
+  platform: 'node',
+  target: 'node18',
+  sourcemap: !isProduction,
+  minify: isProduction,
+  treeShaking: true,
+  logLevel: 'warning',
+  plugins: [problemMatcherPlugin],
+};
+
 // Webview build — Browser, IIFE, bundle everything including React
 const webviewConfig = {
   entryPoints: ['./webview/index.tsx'],
@@ -224,6 +243,7 @@ async function build() {
       esbuild.context(cliConfig),
       esbuild.context(sqlImportConfig),
       esbuild.context(sqlImportWorkerConfig),
+      esbuild.context(dbmlParseWorkerConfig),
       esbuild.context(draftConfig),
     ]);
     await Promise.all(contexts.map((ctx) => ctx.watch()));
@@ -236,6 +256,7 @@ async function build() {
       esbuild.build(cliConfig),
       esbuild.build(sqlImportConfig),
       esbuild.build(sqlImportWorkerConfig),
+      esbuild.build(dbmlParseWorkerConfig),
       esbuild.build(draftConfig),
     ]);
     console.log('Build complete.');

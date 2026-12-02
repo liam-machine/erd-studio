@@ -529,6 +529,61 @@ describe('selecting several rows (a section the host marks multiSelect)', () => 
   });
 });
 
+describe('Select All over a list shown a page at a time (Show more)', () => {
+  /** A Table Library of `listed` table rows, then a Show more row when `left` are not listed. */
+  function paged(listed: number, left: number): GlassSection[] {
+    const nodes = Array.from({ length: listed }, (_, i) => row(`tables:t${i}`, `t${i}`));
+    if (left > 0) {
+      nodes.push({
+        id: 'tables:more:', label: `Show ${Math.min(500, left)} more`, description: `${left} not shown`,
+        collapsible: 0, hasCommand: true, contextValue: 'glassShowMore', icon: { kind: 'theme', id: 'ellipsis' },
+      });
+    }
+    return [{
+      key: 'tables', title: 'Table Library', visible: true, defaultCollapsed: false, multiSelect: true,
+      actions: { navigation: [], groups: [] }, welcome: [], nodes,
+    }];
+  }
+  const shownAll = (win: Win) => win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'shownAll', section: 'tables' } }));
+
+  it('asks the host for the rows past the page, then selects every row (never the Show more row)', () => {
+    const { win, posted } = load();
+    sendState(win, paged(5, 3));
+    click(win, rowEl(win, 'tables:t1')!);
+    expect(key(win, rowEl(win, 'tables:t1')!, 'a', { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(lastPost(posted)).toEqual({ type: 'showAll', section: 'tables', ids: ['tables:more:'] });
+    // Nothing selected on part of the list meanwhile.
+    expect(selectedIds(win)).toEqual(['tables:t1']);
+    sendState(win, paged(8, 0));
+    shownAll(win);
+    expect(selectedIds(win)).toEqual(Array.from({ length: 8 }, (_, i) => `tables:t${i}`));
+  });
+
+  it('selects at once when every row is listed, and leaves the Show more row out if the host cannot list them', () => {
+    const { win, posted } = load();
+    sendState(win, paged(4, 0));
+    key(win, rowEl(win, 'tables:t0')!, 'a', { ctrlKey: true });
+    expect(posted.some((m) => (m as { type: string }).type === 'showAll')).toBe(false);
+    expect(selectedIds(win)).toEqual(['tables:t0', 'tables:t1', 'tables:t2', 'tables:t3']);
+    // A host that answers without listing them: asked a few times, then what is listed, never the Show more row.
+    sendState(win, paged(4, 2));
+    key(win, rowEl(win, 'tables:t0')!, 'a', { ctrlKey: true });
+    for (let i = 0; i < 5; i++) shownAll(win);
+    expect(posted.filter((m) => (m as { type: string }).type === 'showAll')).toHaveLength(3);
+    expect(selectedIds(win)).toEqual(['tables:t0', 'tables:t1', 'tables:t2', 'tables:t3']);
+  });
+
+  it('a click while the rows are listed wins: the late answer selects nothing', () => {
+    const { win } = load();
+    sendState(win, paged(5, 3));
+    key(win, rowEl(win, 'tables:t0')!, 'a', { ctrlKey: true });
+    click(win, rowEl(win, 'tables:t2')!);
+    sendState(win, paged(8, 0));
+    shownAll(win);
+    expect(selectedIds(win)).toEqual(['tables:t2']);
+  });
+});
+
 describe('the drag picture of several rows', () => {
   /** A Table Library whose rows carry the host's table counts: a schema of 3, its tables, another schema of 2 (folded). */
   function counted(): GlassSection[] {
@@ -1556,3 +1611,50 @@ describe('#357: what ERD Studio is doing in a section', () => {
   });
 });
 
+
+describe('a tooltip the host builds when asked (lazyTooltip)', () => {
+  const lazy = [row('tables:a', 'dim_customer', { lazyTooltip: true }), row('tables:b', 'fct_order', { lazyTooltip: true })];
+  const tip = (win: Win, id: string, tooltip: string) =>
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'tooltip', section: 'tables', id, tooltip } }));
+  const hover = (win: Win, id: string) => rowEl(win, id)!.querySelector('.gs-row__label')!.dispatchEvent(new win.MouseEvent('mouseover', { bubbles: true }));
+  const asked = (posted: unknown[]) => posted.filter((m) => (m as { type: string }).type === 'tooltip');
+
+  it('asks once as the pointer reaches the row, shows the answer, and asks again only for rows sent anew', () => {
+    const { win, posted } = load();
+    sendState(win, sections(lazy));
+    expect(rowEl(win, 'tables:a')!.hasAttribute('title')).toBe(false);
+    hover(win, 'tables:a');
+    hover(win, 'tables:a');
+    expect(asked(posted)).toEqual([{ type: 'tooltip', section: 'tables', id: 'tables:a' }]);
+    tip(win, 'tables:a', 'dim_customer\n\n2 relationships');
+    expect(rowEl(win, 'tables:a')!.title).toBe('dim_customer\n\n2 relationships');
+    // Kept through a state that keeps the rows (only the header changed: `sameNodes`), and never asked for again.
+    sendState(win, sections([], '3 tables').map((s) => ({ ...s, sameNodes: true })));
+    expect(win.document.querySelector('.gs-section__count, [title="3 tables"]')).not.toBeNull();
+    expect(rowEl(win, 'tables:a')!.title).toBe('dim_customer\n\n2 relationships');
+    hover(win, 'tables:a');
+    expect(asked(posted)).toHaveLength(1);
+    // The rows sent anew (they changed): the text may have too, so it is asked for again.
+    sendState(win, sections([...lazy, row('tables:c', 'dim_date', { lazyTooltip: true })]));
+    expect(rowEl(win, 'tables:a')!.hasAttribute('title')).toBe(false);
+    hover(win, 'tables:a');
+    expect(asked(posted)).toHaveLength(2);
+  });
+
+  it('asks as the focus reaches the row (the keyboard), and drops an answer nobody asked for', () => {
+    const { win, posted } = load();
+    sendState(win, sections(lazy));
+    rowEl(win, 'tables:b')!.focus();
+    expect(asked(posted)).toEqual([{ type: 'tooltip', section: 'tables', id: 'tables:b' }]);
+    tip(win, 'tables:a', 'not asked');
+    expect(rowEl(win, 'tables:a')!.hasAttribute('title')).toBe(false);
+  });
+
+  it('never asks about a row that has its tooltip already', () => {
+    const { win, posted } = load();
+    sendState(win, sections([row('tables:a', 'dim_customer', { tooltip: 'here already' })]));
+    hover(win, 'tables:a');
+    expect(asked(posted)).toEqual([]);
+    expect(rowEl(win, 'tables:a')!.title).toBe('here already');
+  });
+});

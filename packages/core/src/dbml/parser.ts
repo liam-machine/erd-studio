@@ -102,6 +102,12 @@ export function lineAt(text: string, offset: number): number {
     const breaks: number[] = [];
     for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) breaks.push(i);
     lineIndex = { text, breaks };
+  } else {
+    // The same text, perhaps another string of it (the file read again): keep this one, so the next
+    // call's comparison is the engine's identity check rather than a character-by-character one, which
+    // on a 3 MB file is about a millisecond and a half for every Ref (a second read of an unchanged
+    // 31,000-Ref file took 30 s and more).
+    lineIndex.text = text;
   }
   const end = Math.min(Math.max(offset, 0), text.length);
   // The number of line breaks before `end`, by binary search.

@@ -278,10 +278,12 @@ describe('relationship telemetry — the provider', () => {
     vi.spyOn(telemetry, 'enabled').mockReturnValue(false);
     h = await createHarness();
     const listTables = vi.spyOn(h.tableLibraryService, 'listTables');
+    const listSliced = vi.spyOn(h.tableLibraryService, 'listTablesWithFilesSliced');
     await h.open('orders');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(state).not.toHaveBeenCalled();
     expect(listTables).not.toHaveBeenCalled();
+    expect(listSliced).not.toHaveBeenCalled();
   });
 });
 

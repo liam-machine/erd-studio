@@ -39,6 +39,22 @@ export interface ExplorerFactsSource {
   relationshipsCount?(filePath: string): number | undefined;
 }
 
+/**
+ * {@link ExplorerFactsSource.relationshipsCount} over the Table Library: the
+ * Refs of a relationships file's reading only when the library already has
+ * it for the file as it is now. The count never parses a file (a
+ * relationships file may hold tens of thousands of Refs, seconds of parsing
+ * on the window's first paint); a file not read yet shows no count until
+ * something reads it (opening a diagram that needs it, the background
+ * warm-up), and `onRelationshipsRead` asks for the counts again then.
+ */
+export function cachedRelationshipsCount(library: { cachedRelationshipsReading(filePath: string): { readable: boolean; refs: readonly unknown[] } | undefined }): (filePath: string) => number | undefined {
+  return (filePath) => {
+    const reading = library.cachedRelationshipsReading(filePath);
+    return reading && reading.readable ? reading.refs.length : undefined;
+  };
+}
+
 /** What the tooltips say beyond the path: read in the background, a slice at a time. */
 interface ExplorerFacts {
   readonly tables: ReadonlyMap<string, { name: string; schema: string; alias?: string; diagrams: number }>;

@@ -46,7 +46,7 @@ import { isStaleStageReply } from './lib/stageRequest';
 import { removableSelectedTables, selectionContextMenuTarget } from './lib/canvasSelection';
 import { answerDropTrace, noteDomainLoaded } from './lib/dropTrace';
 import { notePayloadReceived } from './lib/paintTiming';
-import { useFirstPaintTiming } from './hooks/useFirstPaintTiming';
+import { useDiagramDrawn, useFirstPaintTiming } from './hooks/useFirstPaintTiming';
 import { useEditorStore, editorStoreApi } from './store/editorStore';
 import { vscodeCanvasHost } from './host/vscodeCanvasHost';
 import { DragLine } from './components/Graph/DragLine';
@@ -66,6 +66,8 @@ import { DiscrepancyPanel } from './components/DiscrepancyPanel/DiscrepancyPanel
 import { FeedbackDialog } from './components/FeedbackDialog/FeedbackDialog';
 import { SyncMergeModal } from './components/SyncMergeModal/SyncMergeModal';
 import { ReconnectOverlay } from './components/ReconnectOverlay/ReconnectOverlay';
+import { LoadingScreen } from './components/LoadingScreen/LoadingScreen';
+import { nextHostLoading, type HostLoading } from './lib/hostLoading';
 import { LOADING_STALL_MS, RECONNECT_GRACE_MS, useReconnectWatchdog } from './hooks/useReconnectWatchdog';
 import { useCanvasShortcuts } from './hooks/useCanvasShortcuts';
 import { useLibraryDrop } from './hooks/useLibraryDrop';
@@ -119,6 +121,53 @@ function applySubjectAreaPayload(payload: DisplaySubjectArea): void {
 function FirstPaintTiming(): null {
   useFirstPaintTiming();
   return null;
+}
+
+/**
+ * The longest the loading screen stays over a diagram that has arrived but
+ * whose tables React Flow has not measured: a safety net, so a canvas that
+ * never reports itself drawn is still shown.
+ */
+const LOADING_COVER_MAX_MS = 15_000;
+
+/**
+ * The loading screen, from the page's first frame until the first diagram is
+ * drawn. Before the diagram arrives it is the whole page; once it has, it
+ * covers the canvas while React Flow builds and measures the tables (on a
+ * large diagram, a second or more of an empty canvas otherwise), as "Drawing
+ * the diagram…", and lifts on the render the first-paint timing calls the
+ * diagram drawn (`useDiagramDrawn`). It never comes back: a stage switch, a
+ * refresh or an undo redraws under nothing.
+ *
+ * The spinner keeps its turn and the seconds keep counting as it moves from
+ * the page to over the canvas (LoadingScreen). Its own component, so React
+ * Flow's measuring re-renders only this.
+ */
+function LoadingCover({ loading, startedAt }: { loading: HostLoading | null; startedAt: number }) {
+  const domain = useEditorStore((s) => s.domain);
+  const drawn = useDiagramDrawn();
+  const liftedRef = useRef(false);
+  const [, setTimedOut] = useState(false);
+  // Latched: once lifted, never again.
+  if (drawn) liftedRef.current = true;
+  const hasDomain = domain !== null;
+  useEffect(() => {
+    if (!hasDomain || liftedRef.current) return;
+    const timer = setTimeout(() => {
+      liftedRef.current = true;
+      setTimedOut(true);
+    }, LOADING_COVER_MAX_MS);
+    return () => clearTimeout(timer);
+  }, [hasDomain]);
+  if (liftedRef.current) return null;
+  if (!domain) return <LoadingScreen loading={loading} startedAt={startedAt} />;
+  return (
+    <LoadingScreen
+      cover
+      loading={{ ...(domain.models.length > 0 ? { tables: domain.models.length } : {}), step: 'drawing' }}
+      startedAt={startedAt}
+    />
+  );
 }
 
 function EditorCanvas() {
@@ -260,10 +309,14 @@ function EditorCanvas() {
   const setManifestStale = useEditorStore((s) => s.setManifestStale);
   const setSyncPlanGenerated = useEditorStore((s) => s.setSyncPlanGenerated);
 
-  // The host's `loading` answer (and the table count it carries, and whether
-  // it is reading the dbt project's files first) until the diagram or an
-  // error arrives: proof the host is connected.
-  const [hostLoading, setHostLoading] = useState<{ tables?: number; reading?: 'dbt' } | null>(null);
+  // The host's `loading` answer (the table count it carries, whether it is
+  // reading the dbt project's files first, the step a slow open is on) until
+  // the diagram or an error arrives: proof the host is connected.
+  const [hostLoading, setHostLoading] = useState<HostLoading | null>(null);
+  // When the loading screen's wait began (performance.now()): the page's
+  // start for the first open, so the seconds it shows include the time before
+  // the script ran; a Retry's click after an error page.
+  const loadStartedAtRef = useRef(0);
 
   // A brief note from the host about something it did by itself (`canvasNotice`): an info toast that hides by itself.
   const [notice, setNotice] = useState<string | null>(null);
@@ -284,10 +337,7 @@ function EditorCanvas() {
     (msg: ExtensionMessage) => {
       switch (msg.type) {
         case 'loading':
-          setHostLoading({
-            ...(typeof msg.payload?.tables === 'number' ? { tables: msg.payload.tables } : {}),
-            ...(msg.payload?.reading === 'dbt' ? { reading: 'dbt' as const } : {}),
-          });
+          setHostLoading((previous) => nextHostLoading(msg.payload, previous));
           break;
         case 'existingTables':
           useEditorStore.getState().setManifestModels(msg.payload.manifestModels);
@@ -460,6 +510,7 @@ function EditorCanvas() {
   const handleRetryLoad = useCallback(() => {
     setError(null);
     setHostLoading(null);
+    loadStartedAtRef.current = performance.now();
     vscode.postMessage({ type: 'ready' });
   }, [setError, vscode]);
 
@@ -904,15 +955,15 @@ function EditorCanvas() {
 
   // --- Loading state ---------------------------------------------------------
 
+  // The loading screen, here and over the canvas below until it is drawn (LoadingCover).
+  const loadingCover = <LoadingCover loading={hostLoading} startedAt={loadStartedAtRef.current} />;
+
   if (!domain) {
-    const tables = hostLoading?.tables;
+    // Only while no diagram has arrived: a stage switch or a refresh keeps the
+    // drawn canvas (the domain is never cleared once set).
     return (
       <>
-        <div className={`editor-message${hostLoading ? ' editor-message--loading' : ''}`} role="status" aria-live="polite">
-          {hostLoading && <span className="editor-message__spinner" aria-hidden="true" />}
-          <p>{tables !== undefined && tables > 0 ? `Loading ${tables.toLocaleString()} ${tables === 1 ? 'table' : 'tables'}…` : 'Loading diagram…'}</p>
-          {hostLoading?.reading === 'dbt' && <p className="editor-message__loading-detail">Reading your dbt project's files…</p>}
-        </div>
+        {loadingCover}
         {showReconnectOverlay && <ReconnectOverlay onReload={handleReconnect} onShowLogs={handleShowLogs} />}
       </>
     );
@@ -1063,6 +1114,8 @@ function EditorCanvas() {
 
       {/* The onboarding guide's coach marks (Show Me Around), over the canvas. */}
       {guide && <AreaErrorBoundary area="guide"><CanvasGuide start={guide} onEnd={endGuide} /></AreaErrorBoundary>}
+      {/* The loading screen, over the canvas until the first diagram is drawn (LoadingCover). */}
+      {loadingCover}
     </div>
   );
 }

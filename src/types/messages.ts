@@ -137,12 +137,32 @@ export interface LoadingMessage {
     /**
      * `'dbt'`: the open reads the dbt project's files (manifest, schema yml,
      * catalog) before the diagram, which can take a while (#371). Sent only
-     * with `tables`, in a dbt project whose schema yml was not read yet.
+     * with `tables`, in a dbt project whose schema yml was not read yet:
+     * first, and again when the worker-thread reading of a large diagram's
+     * files ends (dbt's files are read after it). The webview keeps it under
+     * a `relationships` or `tables` step that carries none, showing it again
+     * once that step's `done` reaches `total`; `drawing` ends it.
      * Host to webview only.
      */
     reading?: 'dbt';
+    /**
+     * What the open is doing now, for a slow open: `'relationships'`
+     * (reading the relationships files), `'tables'` (reading table files),
+     * `'drawing'` (building the diagram, posted once dbt's files are read
+     * too). Posted when a step starts and as `done` advances. Absent: what a
+     * message without it always meant (it replaces the last, step included).
+     * Host to webview only.
+     */
+    step?: LoadingStep;
+    /** Files read so far in this `step`. Sent with `total`; both absent when unknown. */
+    done?: number;
+    /** How many files this `step` reads. Sent with `done`; both absent when unknown. */
+    total?: number;
   };
 }
+
+/** A slow open's steps, in {@link LoadingMessage}'s `step`. */
+export type LoadingStep = 'relationships' | 'tables' | 'drawing';
 
 /**
  * The full Add Existing Table list, the answer to

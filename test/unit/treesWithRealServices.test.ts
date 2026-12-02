@@ -137,6 +137,12 @@ describe('Table Library tree with the real library', () => {
     rows.flatMap((n) => (n.type === 'model' ? [n] : tablesUnder(n.children)));
   const nodes = (provider: TableLibraryTreeProvider): TableLibraryTableNode[] =>
     tablesUnder(provider.getChildren() as TableLibraryNode[]);
+  /** The tables listed and drawn, as VS Code draws an open layer: each row's item asked for (which reads an unread file, in the background). */
+  const drawn = (provider: TableLibraryTreeProvider): TableLibraryTableNode[] => {
+    const rows = nodes(provider);
+    for (const row of rows) provider.getTreeItem(row);
+    return rows;
+  };
 
   async function settle(): Promise<void> {
     for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 5));
@@ -149,7 +155,7 @@ describe('Table Library tree with the real library', () => {
     provider.onDidChangeTreeData(refreshed);
     const read = vi.spyOn(tableLibraryService, 'getTableFileError');
 
-    const first = nodes(provider);
+    const first = drawn(provider);
     expect(first).toHaveLength(21);
     expect(read).not.toHaveBeenCalled();
     expect(first.find((n) => n.name === 'broken')?.fileError).toBeUndefined();
@@ -177,6 +183,20 @@ describe('Table Library tree with the real library', () => {
     provider.dispose();
   });
 
+  it('reads a drawn row\'s file even when another root listing came between its listing and its drawing', async () => {
+    const { subjectAreaService, tableLibraryService } = services();
+    const provider = new TableLibraryTreeProvider(tableLibraryService, subjectAreaService, root, '.erd-studio');
+    const read = vi.spyOn(tableLibraryService, 'getTableFileError');
+    const listed = nodes(provider);
+    // Something else lists the root meanwhile (a reveal, the other sidebar); then the first listing's rows are drawn.
+    nodes(provider);
+    for (const row of listed) provider.getTreeItem(row);
+    await settle();
+    expect(read).toHaveBeenCalledTimes(21);
+    expect(nodes(provider).find((n) => n.name === 'broken')?.fileError?.kind).toMatch(/^dbml/);
+    provider.dispose();
+  });
+
   it('renders nothing again when every file it had not read is fine', async () => {
     fs.rmSync(path.join(semantic, 'gold/tables/gold/broken.dbml'));
     const { subjectAreaService, tableLibraryService } = services();
@@ -193,7 +213,7 @@ describe('Table Library tree with the real library', () => {
     write('gold/tables/gold/t4.dbml', "Table gold.t4 [\n  meta_owner: 'orders-team'\n] {\n  id INT [pk]\n}\n");
     const { subjectAreaService, tableLibraryService } = services();
     const provider = new TableLibraryTreeProvider(tableLibraryService, subjectAreaService, root, '.erd-studio');
-    expect(nodes(provider).find((n) => n.name === 't4')?.owner).toBeUndefined();
+    expect(drawn(provider).find((n) => n.name === 't4')?.owner).toBeUndefined();
     await settle();
     const t4 = nodes(provider).find((n) => n.name === 't4')!;
     expect(t4.owner).toBe('orders-team');

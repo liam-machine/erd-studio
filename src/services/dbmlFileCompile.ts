@@ -24,6 +24,11 @@
  *      in place (the other Refs and `use` lines blanked to spaces, so every
  *      line and column stays) with the `use` lines its Refs need, and `use`
  *      lines naming the same table stay in one chunk, so their clash is seen.
+ *      Chunks are built one at a time, each just before its compile, from a
+ *      skeleton of the file (every Ref and `use` line blanked) with its own
+ *      lines put back: its cost is the file's line breaks plus its own Refs,
+ *      never a copy of the whole file (2.0.12 built every chunk first, each
+ *      from the whole file: 30 s and 5 GB for 31,000 Refs).
  * 2. **Refs with the same endpoints** ("References with same endpoints
  *    exist") across files, or across chunks of one: the whole-project
  *    compile reports a pair when some file reaches both through `use` lines.
@@ -42,10 +47,11 @@
  * No `vscode`: the CLI may bundle it.
  */
 
+import { createHash } from 'crypto';
 import * as path from 'path';
 
 import type { DbmlDiagnostic, DbmlStoredRef } from '@erd-studio/core';
-import { compileDbmlProject, outlineDbmlFile, readRelationshipsDbml } from '@erd-studio/core/dbml';
+import { clearDbmlCompileCaches, compileDbmlProject, outlineDbmlFile, readRelationshipsDbml } from '@erd-studio/core/dbml';
 
 /** A multi-file compile with `compileDbmlProject`'s contract. */
 export type DbmlProjectCompile = (files: Readonly<Record<string, string>>, entries: readonly string[]) => Record<string, DbmlDiagnostic[]>;
@@ -60,7 +66,7 @@ const CHUNK_REFS = 24;
 const CHUNK_USES = 48;
 
 /** What one file is, read once per text. */
-interface FileFacts {
+export interface FileFacts {
   parses: boolean;
   uses: Array<{ line: number; resolved: string; wildcard: boolean; tables: string[] }>;
   /** Lower-case names of the tables it declares (empty when it was not outlined: see {@link outlined}). */
@@ -77,10 +83,47 @@ interface FileFacts {
   refColumns: number[];
 }
 
+/** Hooks a caller may pass (both forms take them). */
+export interface DbmlFileCompileHooks {
+  /**
+   * Called once, before the first compile, with the standalone Refs of the
+   * files about to be compiled: a caller can say it is busy (doctor does
+   * when there are many).
+   */
+  onChecking?: (work: { refs: number }) => void;
+}
+
+/**
+ * A file this large (in characters) is read, then core's compile caches are
+ * cleared: its syntax tree (a few hundred bytes per character, 500 MB for a
+ * 3 MB relationships file) would otherwise stay cached through every chunk's
+ * compile. Clearing changes no result; a later read compiles again.
+ */
+const LARGE_FILE = 1_000_000;
+
 /** Results kept between calls (the before and after sets share most files). */
 export class DbmlFileCompileMemo {
   readonly facts = new Map<string, FileFacts>();
+  /** Each compile's diagnostics, keyed by a hash of its layout ({@link layoutKey}), never by the layout's text. */
   readonly results = new Map<string, Record<string, DbmlDiagnostic[]>>();
+  /** What building chunks cost (read by the tests). */
+  readonly chunkStats: DbmlChunkStats = { built: 0, characters: 0 };
+  /** Most Refs a chunk holds: {@link CHUNK_REFS}, set otherwise only by the tests. */
+  constructor(readonly chunkRefs: number = CHUNK_REFS) {}
+}
+
+/**
+ * A compile's layout as a memo key: a SHA-256 of the entry and each file's
+ * path and text (lengths first, so no two layouts read alike), in UTF-16 so
+ * every code unit counts. A key holding the texts kept every chunk's text
+ * alive for as long as the memo.
+ */
+function layoutKey(subset: Readonly<Record<string, string>>, entry: string): string {
+  const hash = createHash('sha256');
+  const part = (value: string): void => { hash.update(`${value.length}:`); hash.update(value, 'utf16le'); };
+  part(entry);
+  for (const p of Object.keys(subset).sort()) { part(p); part(subset[p]); }
+  return hash.digest('hex');
 }
 
 const USE_LINE = /^\s*(?:re)?use\b/m;
@@ -113,7 +156,8 @@ function lineRanges(text: string): number[] {
   return starts;
 }
 
-function readFacts(filePath: string, text: string): FileFacts {
+/** Exported for the tests (the chunk equivalence test reads a file's facts as the compile does). */
+export function readFacts(filePath: string, text: string): FileFacts {
   const code = codeOf(text);
   const hasUse = USE_LINE.test(code);
   const hasRef = /\bRef\b/.test(code);
@@ -150,8 +194,14 @@ function readFacts(filePath: string, text: string): FileFacts {
   const refColumns = refs.map((r) => {
     let at = r.start;
     while (at < text.length && /\s/.test(text[at])) at++;
-    const line = starts.findIndex((s, i) => s <= at && (starts[i + 1] ?? Infinity) > at);
-    return at - (starts[line] ?? 0) + 1;
+    // The last line starting at or before it (lines start in increasing order): a binary search, not a scan per Ref.
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (starts[mid] <= at) low = mid; else high = mid - 1;
+    }
+    return at - starts[low] + 1;
   });
   return { parses, uses, declares, outlined: outline !== null, pureRelationships, exotic, refs, refColumns };
 }
@@ -202,8 +252,9 @@ export function compileDbmlFilesSeparately(
   entries: readonly string[],
   compile: DbmlProjectCompile = compileDbmlProject,
   memo: DbmlFileCompileMemo = new DbmlFileCompileMemo(),
+  hooks: DbmlFileCompileHooks = {},
 ): Record<string, DbmlDiagnostic[]> {
-  const steps = compileSteps(files, entries, compile, memo);
+  const steps = compileSteps(files, entries, compile, memo, hooks);
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
@@ -224,8 +275,9 @@ export async function compileDbmlFilesSeparatelyAsync(
   pause: () => Promise<void>,
   compile: DbmlProjectCompile = compileDbmlProject,
   memo: DbmlFileCompileMemo = new DbmlFileCompileMemo(),
+  hooks: DbmlFileCompileHooks = {},
 ): Promise<Record<string, DbmlDiagnostic[]>> {
-  const steps = compileSteps(files, entries, compile, memo);
+  const steps = compileSteps(files, entries, compile, memo, hooks);
   for (;;) {
     const until = Date.now() + SLICE_MS;
     let step = steps.next();
@@ -241,6 +293,7 @@ function* compileSteps(
   entries: readonly string[],
   compile: DbmlProjectCompile,
   memo: DbmlFileCompileMemo,
+  hooks: DbmlFileCompileHooks,
 ): Generator<void, Record<string, DbmlDiagnostic[]>> {
   const clean = (p: string): string => p.replace(/^\/+/, '');
   const set: Record<string, string> = {};
@@ -254,6 +307,7 @@ function* compileSteps(
     if (!facts) {
       facts = readFacts(p, set[p]);
       memo.facts.set(key, facts);
+      if (set[p].length >= LARGE_FILE) clearDbmlCompileCaches();
     }
     return facts;
   };
@@ -292,7 +346,7 @@ function* compileSteps(
   };
   /** One small compile, remembered by its exact layout: every file's diagnostics. */
   const compileOnce = (subset: Record<string, string>, entry: string): Record<string, DbmlDiagnostic[]> => {
-    const key = JSON.stringify([entry, Object.keys(subset).sort().map((p) => [p, subset[p]])]);
+    const key = layoutKey(subset, entry);
     let out = memo.results.get(key);
     if (!out) {
       out = compile(subset, [entry]);
@@ -313,6 +367,14 @@ function* compileSteps(
 
   // Every file an entry reaches: the whole-project compile reports what is in each.
   const entrySet = new Set(entries.map(clean));
+  // Each entry read first, a file per step (reading a large file is the costly part of the closures below).
+  let refs = 0;
+  for (const entry of entrySet) {
+    if (!Object.prototype.hasOwnProperty.call(set, entry)) continue;
+    refs += factsOf(entry).refs.length;
+    yield;
+  }
+  hooks.onChecking?.({ refs });
   const reached = new Set<string>();
   for (const entry of entrySet) {
     result[entry] ??= [];
@@ -360,9 +422,15 @@ function* compileSteps(
       }
       return subset;
     };
-    const chunks = facts.refs.length > CHUNK_REFS || facts.uses.length > CHUNK_USES ? chunksOf(set[entry], facts) : null;
-    const layouts = chunks ? chunks.map((chunk) => ({ ...layoutFor(chunk.uses), [entry]: chunk.text })) : [layoutFor(facts.uses)];
-    for (const subset of layouts) {
+    const chunks = facts.refs.length > memo.chunkRefs || facts.uses.length > CHUNK_USES ? chunksOf(set[entry], facts, memo.chunkRefs, memo.chunkStats) : null;
+    if (chunks) yield;
+    // One chunk at a time, each built only when the one before it is compiled.
+    for (let index = 0; index < (chunks ? chunks.count : 1); index++) {
+      let subset: Record<string, string>;
+      if (chunks) {
+        const chunk = chunks.chunk(index);
+        subset = { ...layoutFor(chunk.uses), [entry]: chunk.text };
+      } else subset = layoutFor(facts.uses);
       const out = compileOnce(subset, entry);
       for (const d of out[entry] ?? []) add(entry, d);
       harvest(subset, entry, out);
@@ -437,15 +505,41 @@ const SPLITTABLE_USE = /^\s*use\s*\{\s*table\s+[^,{}]+(?:,\s*table\s+[^,{}]+)*\s
 /** Whole on its line, whatever it imports. */
 const WHOLE_USE = /^\s*(?:re)?use\b[^\n]*\bfrom\s+(['"])[^'"\n]*\1\s*(?:\/\/.*)?$/;
 
+/** One chunk of a file (part 1): its text and the `use` lines it keeps. */
+export interface DbmlFileChunk {
+  text: string;
+  uses: FileFacts['uses'];
+}
+
+/**
+ * A file's chunks, built one at a time: `chunk(i)` makes the i-th text only
+ * when it is asked for, so one chunk at a time is alive, and its work is the
+ * chunk's own size (every line break of the file, which keeps the line
+ * numbers, plus its own Refs and `use` lines), never the whole file's.
+ */
+export interface DbmlFileChunks {
+  readonly count: number;
+  chunk(index: number): DbmlFileChunk;
+}
+
+/** What building chunks cost, for the tests: chunks built and characters written. */
+export interface DbmlChunkStats {
+  built: number;
+  characters: number;
+}
+
 /**
  * A file in chunks (part 1), or null when it cannot be split: each chunk is
  * the text with the other chunks' Refs and `use` lines blanked to spaces
  * (everything else, and any `use` line that is not `use { table … }` on one
  * line, stays in every chunk), with the `use` lines it keeps. A chunk keeps
  * every `use` line naming a table its Refs name, and `use` lines naming the
- * same table always stay together, so a clash between them is seen.
+ * same table always stay together, so a clash between them is seen. A line
+ * left only blanks (spaces and tabs) is emptied, its line break kept: every
+ * line keeps its number and every kept character its column, and the
+ * compiler skips no run of spaces.
  */
-function chunksOf(text: string, facts: FileFacts): Array<{ text: string; uses: FileFacts['uses'] }> | null {
+export function chunksOf(text: string, facts: FileFacts, chunkRefs: number = CHUNK_REFS, stats?: DbmlChunkStats): DbmlFileChunks | null {
   const starts = lineRanges(text);
   const lineText = (line: number): string => text.slice(starts[line - 1] ?? 0, starts[line] ?? text.length).replace(/\r?\n$/, '');
   if (!facts.uses.every((u) => WHOLE_USE.test(lineText(u.line)))) return null;
@@ -457,51 +551,224 @@ function chunksOf(text: string, facts: FileFacts): Array<{ text: string; uses: F
   const usesOfName = new Map<string, number[]>();
   facts.uses.forEach((u, i) => {
     if (!splittable[i]) return;
-    for (const t of u.tables) usesOfName.set(t.toLowerCase(), [...(usesOfName.get(t.toLowerCase()) ?? []), i]);
+    for (const t of u.tables) {
+      const ids = usesOfName.get(t.toLowerCase());
+      if (ids) ids.push(i); else usesOfName.set(t.toLowerCase(), [i]);
+    }
   });
   for (const ids of usesOfName.values()) for (const id of ids.slice(1)) { const a = find(ids[0]); const b = find(id); if (a !== b) parent[a] = b; }
   const groupOf = (i: number): number => find(i);
   const groupMembers = new Map<number, number[]>();
-  facts.uses.forEach((_, i) => { if (splittable[i]) groupMembers.set(groupOf(i), [...(groupMembers.get(groupOf(i)) ?? []), i]); });
+  facts.uses.forEach((_, i) => {
+    if (!splittable[i]) return;
+    const members = groupMembers.get(groupOf(i));
+    if (members) members.push(i); else groupMembers.set(groupOf(i), [i]);
+  });
 
-  // Refs in order, CHUNK_REFS to a chunk, each with the groups its tables need.
-  const chunks: Array<{ refs: Set<number>; groups: Set<number> }> = [];
+  // Refs in order, chunkRefs to a chunk, each with the groups its tables need.
+  const plans: Array<{ refs: number[]; groups: Set<number> }> = [];
   facts.refs.forEach((ref, i) => {
-    if (i % CHUNK_REFS === 0) chunks.push({ refs: new Set(), groups: new Set() });
-    const chunk = chunks[chunks.length - 1];
-    chunk.refs.add(i);
+    if (i % chunkRefs === 0) plans.push({ refs: [], groups: new Set() });
+    const plan = plans[plans.length - 1];
+    plan.refs.push(i);
     for (const m of ref.relationships) {
       for (const name of [m.fromModel, m.toModel]) {
-        for (const id of usesOfName.get(name.toLowerCase()) ?? usesOfName.get(lastPart(name)) ?? []) chunk.groups.add(groupOf(id));
+        for (const id of usesOfName.get(name.toLowerCase()) ?? usesOfName.get(lastPart(name)) ?? []) plan.groups.add(groupOf(id));
       }
     }
   });
   // Groups no Ref needs: checked once each, CHUNK_USES lines to a chunk.
-  const needed = new Set(chunks.flatMap((c) => [...c.groups]));
-  let spare: { refs: Set<number>; groups: Set<number> } | undefined;
+  const needed = new Set<number>();
+  for (const plan of plans) for (const g of plan.groups) needed.add(g);
+  let spare: { refs: number[]; groups: Set<number> } | undefined;
   let spareLines = 0;
   for (const [group, members] of groupMembers) {
     if (needed.has(group)) continue;
     if (!spare || spareLines + members.length > CHUNK_USES) {
-      spare = { refs: new Set(), groups: new Set() };
-      chunks.push(spare);
+      spare = { refs: [], groups: new Set() };
+      plans.push(spare);
       spareLines = 0;
     }
     spare.groups.add(group);
     spareLines += members.length;
   }
-  if (chunks.length <= 1) return null;
+  if (plans.length <= 1) return null;
 
-  return chunks.map((chunk) => {
-    const chars = text.split('');
-    facts.refs.forEach((ref, i) => { if (!chunk.refs.has(i)) blankRange(chars, ref.start, ref.fullEnd); });
-    const kept = facts.uses.filter((_, i) => !splittable[i] || chunk.groups.has(groupOf(i)));
-    facts.uses.forEach((u, i) => {
-      if (!splittable[i] || chunk.groups.has(groupOf(i))) return;
-      blankRange(chars, starts[u.line - 1] ?? 0, starts[u.line] ?? text.length);
-    });
-    // A line left only blanks is emptied (its line break stays): every line keeps its number and
-    // every kept character its column, and the compiler skips no run of spaces.
-    return { text: chars.join('').replace(/^[ \t]+$/gm, ''), uses: kept };
+  // What a chunk may blank: every Ref (item i), then every splittable use line (item refs + j), whole line.
+  const ranges: Array<[number, number]> = facts.refs.map((r) => [r.start, r.fullEnd]);
+  const useItem: number[] = [];
+  facts.uses.forEach((u, i) => {
+    if (!splittable[i]) return;
+    useItem[i] = ranges.length;
+    ranges.push([starts[u.line - 1] ?? 0, starts[u.line] ?? text.length]);
   });
+  const texts = LINE_SEPARATOR.test(text) ? new CharacterChunkTexts(text, ranges) : new LineChunkTexts(text, ranges);
+  return {
+    count: plans.length,
+    chunk(index: number): DbmlFileChunk {
+      const plan = plans[index];
+      const kept = facts.uses.filter((_, i) => !splittable[i] || plan.groups.has(groupOf(i)));
+      const keptItems = [...plan.refs];
+      facts.uses.forEach((_, i) => { if (splittable[i] && plan.groups.has(groupOf(i))) keptItems.push(useItem[i]); });
+      const chunkText = texts.textKeeping(keptItems);
+      if (stats) { stats.built++; stats.characters += texts.lastCharacters; }
+      return { text: chunkText, uses: kept };
+    },
+  };
+}
+
+/** Line terminators the emptying regex sees beyond `\n` and `\r`: blanking one would join two lines. */
+const LINE_SEPARATOR = /[\u2028\u2029]/;
+/** A line of blanks (spaces and tabs only, at least one), as `/^[ \t]+$/m` matches it. */
+const BLANK_LINE = /^[ \t]+$/;
+
+/**
+ * Chunk texts for a file with no U+2028 / U+2029: blanking keeps every `\n`
+ * and `\r`, so the file's lines (split at each `\n` and each `\r`, as the
+ * emptying regex's `^` and `$` split them) are the same in every chunk, and
+ * each line is decided by the ranges that touch it. The chunk with every
+ * range blanked (the skeleton) is built once; a chunk is the skeleton with
+ * the lines its own ranges touch rebuilt.
+ */
+class LineChunkTexts {
+  private readonly lineStart: number[] = [];
+  private readonly lineEnd: number[] = [];
+  /** The ranges touching each line (only lines that some range touches). */
+  private readonly touching = new Map<number, number[]>();
+  /** The lines each range touches. */
+  private readonly linesOf: number[][];
+  private readonly skeleton: string;
+  private readonly skeletonAt: number[] = [];
+  private readonly skeletonLength: number[] = [];
+  lastCharacters = 0;
+
+  constructor(private readonly text: string, private readonly ranges: ReadonlyArray<[number, number]>) {
+    let at = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c === 10 || c === 13) { this.lineStart.push(at); this.lineEnd.push(i); at = i + 1; }
+    }
+    this.lineStart.push(at);
+    this.lineEnd.push(text.length);
+    this.linesOf = ranges.map(([from, to], item) => {
+      const start = Math.max(0, from);
+      const end = Math.min(text.length, to);
+      const lines: number[] = [];
+      if (start >= end) return lines;
+      for (let line = this.lineAt(start); line < this.lineStart.length && this.lineStart[line] < end; line++) {
+        if (Math.max(start, this.lineStart[line]) >= Math.min(end, this.lineEnd[line])) continue;
+        lines.push(line);
+        const list = this.touching.get(line);
+        if (list) list.push(item); else this.touching.set(line, [item]);
+      }
+      return lines;
+    });
+    const parts: string[] = [];
+    let length = 0;
+    const none = new Set<number>();
+    for (let line = 0; line < this.lineStart.length; line++) {
+      const content = this.lineKeeping(line, none);
+      this.skeletonAt.push(length);
+      this.skeletonLength.push(content.length);
+      parts.push(content);
+      length += content.length;
+      if (this.lineEnd[line] < text.length) { parts.push(text[this.lineEnd[line]]); length++; }
+    }
+    this.skeleton = parts.join('');
+  }
+
+  /** The line holding offset `at` (the last line starting at or before it). */
+  private lineAt(at: number): number {
+    let low = 0;
+    let high = this.lineStart.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (this.lineStart[mid] <= at) low = mid; else high = mid - 1;
+    }
+    return low;
+  }
+
+  /** One line with every range that touches it and is not kept blanked, emptied when only blanks are left. */
+  private lineKeeping(line: number, kept: ReadonlySet<number>): string {
+    const from = this.lineStart[line];
+    const to = this.lineEnd[line];
+    const blanked: Array<[number, number]> = [];
+    for (const item of this.touching.get(line) ?? []) {
+      if (kept.has(item)) continue;
+      blanked.push([Math.max(from, this.ranges[item][0]), Math.min(to, this.ranges[item][1])]);
+    }
+    let content: string;
+    if (blanked.length === 0) content = this.text.slice(from, to);
+    else {
+      blanked.sort((a, b) => a[0] - b[0]);
+      const parts: string[] = [];
+      let at = from;
+      for (const [start, end] of blanked) {
+        if (end <= at) continue;
+        if (start > at) parts.push(this.text.slice(at, start));
+        parts.push(' '.repeat(end - Math.max(at, start)));
+        at = end;
+      }
+      if (at < to) parts.push(this.text.slice(at, to));
+      content = parts.join('');
+    }
+    return BLANK_LINE.test(content) ? '' : content;
+  }
+
+  textKeeping(items: readonly number[]): string {
+    const kept = new Set(items);
+    const lines = new Set<number>();
+    for (const item of items) for (const line of this.linesOf[item]) lines.add(line);
+    const parts: string[] = [];
+    let at = 0;
+    for (const line of [...lines].sort((a, b) => a - b)) {
+      parts.push(this.skeleton.slice(at, this.skeletonAt[line]), this.lineKeeping(line, kept));
+      at = this.skeletonAt[line] + this.skeletonLength[line];
+    }
+    parts.push(this.skeleton.slice(at));
+    // join copies into one flat string: nothing kept refers to the skeleton or the file.
+    const out = parts.join('');
+    this.lastCharacters = out.length;
+    return out;
+  }
+}
+
+/**
+ * Chunk texts for a file holding U+2028 or U+2029, which the emptying regex
+ * takes for line breaks but blanking turns into spaces: each chunk blanks a
+ * copy of the file character by character (the file's size per chunk), one
+ * chunk at a time.
+ */
+class CharacterChunkTexts {
+  lastCharacters = 0;
+
+  constructor(private readonly text: string, private readonly ranges: ReadonlyArray<[number, number]>) {}
+
+  textKeeping(items: readonly number[]): string {
+    const kept = new Set(items);
+    const chars = this.text.split('');
+    this.ranges.forEach(([start, end], item) => { if (!kept.has(item)) blankRange(chars, start, end); });
+    const out = emptyBlankLines(chars.join(''));
+    this.lastCharacters = this.text.length + out.length;
+    return out;
+  }
+}
+
+/**
+ * `text.replace(/^[ \t]+$/gm, '')`, built as one flat string (a replaced
+ * string can keep its source alive): each line between line terminators
+ * (`\n`, `\r`, U+2028, U+2029) holding only spaces and tabs is emptied.
+ */
+export function emptyBlankLines(text: string): string {
+  const parts: string[] = [];
+  let at = 0;
+  for (let i = 0; i <= text.length; i++) {
+    const c = i < text.length ? text.charCodeAt(i) : -1;
+    if (c !== -1 && c !== 10 && c !== 13 && c !== 0x2028 && c !== 0x2029) continue;
+    const line = text.slice(at, i);
+    parts.push(BLANK_LINE.test(line) ? '' : line);
+    if (c !== -1) parts.push(text[i]);
+    at = i + 1;
+  }
+  return parts.join('');
 }
