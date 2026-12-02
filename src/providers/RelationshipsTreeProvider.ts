@@ -71,7 +71,8 @@ import {
 } from '../services/relationshipsOverview';
 import type { DbmlFileIconResolver } from './dbmlFileKinds';
 import { layerSwatchIcon } from './layerSwatch';
-import { createLogger, elapsedMs, plural } from '../services/logger';
+import { createLogger, plural } from '../services/logger';
+import { took } from '../services/trace';
 import type { TableHome } from '../services/tableHomes';
 import type { SemanticTable } from '../types/semantic';
 import { tableIdKey } from '../types/tableId';
@@ -526,7 +527,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     const overview = buildRelationshipsOverview(tables, diagrams);
     this.builds++;
     this.data = { signature, overview, identityKeys: byRef?.keys ?? new Map(), libraryHomes: byRef?.homes };
-    treeLog.debug(`Listed ${plural(overview.entries.length, 'relationship')} across ${plural(overview.tables.length, 'table')} in ${elapsedMs(start)} ms`);
+    took(treeLog, start, () => `Listed ${plural(overview.entries.length, 'relationship')} across ${plural(overview.tables.length, 'table')}`);
   }
 
   /**
@@ -1167,7 +1168,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     try {
       const taken = await prefetchReadings(service as TableLibraryService, pool, jobs, { cancellation });
       this.prefetches++;
-      treeLog.debug(`Parsed ${plural(taken, 'file')} of ${jobs.length} off the host thread in ${elapsedMs(start)} ms`);
+      took(treeLog, start, () => `Parsed ${plural(taken, 'file')} of ${jobs.length} off the host thread`);
     } catch {
       // The build reads what is not cached, here.
     } finally {

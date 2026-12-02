@@ -1,9 +1,11 @@
 /**
  * Phase A of the onboarding guide (Show Me Around) on the draft page: the
  * banner, More ways to start, and the control that keeps the draft — the
- * last step waits for that click (no Next). Steps and text come from the
+ * last step waits for that click, or for the callout's own button of the
+ * same name, in Next's place. Steps and text come from the
  * pure `draftGuideSteps` (the user's own source, tables and relationships);
- * the page posts only `{ type: 'guide', action: 'step' | 'skip' }`. Hidden
+ * the guide itself posts only `{ type: 'guide', action: 'step' | 'skip' }`
+ * (its button runs the banner's own handler). Hidden
  * while the host works (Saving…, Drawing…), back if a Keep did not save.
  */
 
@@ -12,8 +14,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DraftToHost, DraftView } from '../../src/types/draft';
 import {
   GUIDE_LABELS,
+  draftGuideProgress,
   draftGuideSteps,
-  guideProgress,
   guideTargetSelector,
   type GuideStep,
 } from '../../src/types/onboardingGuide';
@@ -29,6 +31,8 @@ export interface DraftGuideProps {
   /** The host is working on an answer: the guide steps aside until it is back. */
   hidden: boolean;
   post(message: DraftToHost): void;
+  /** The last step's button: what the banner's control does. */
+  onPress(action: NonNullable<GuideStep['press']>['action']): void;
   /** Skip guide (or Esc): the page stops showing it. */
   onEnd(): void;
 }
@@ -52,7 +56,7 @@ function bannerRects(): GuideRect[] {
   return r.width > 0 || r.height > 0 ? [{ left: r.left, top: r.top, width: r.width, height: r.height }] : [];
 }
 
-export function DraftGuide({ view, nothingFound, semanticDir, resumed, hidden, post, onEnd }: DraftGuideProps) {
+export function DraftGuide({ view, nothingFound, semanticDir, resumed, hidden, post, onPress, onEnd }: DraftGuideProps) {
   const steps = useMemo(
     () => draftGuideSteps({ view, ...(nothingFound ? { nothingFound } : {}), ...(semanticDir !== undefined ? { semanticDir } : {}), ...(resumed ? { resumed } : {}) }),
     [view, nothingFound, semanticDir, resumed],
@@ -71,16 +75,19 @@ export function DraftGuide({ view, nothingFound, semanticDir, resumed, hidden, p
   }, [post, onEnd]);
 
   if (!step || hidden) return null;
+  const { press } = step;
   return (
     <CoachMark
       stepKey={step.id}
       title={step.title}
       text={step.text}
-      progress={guideProgress(at, steps.length)}
+      progress={draftGuideProgress(at, steps.length)}
       resolveAnchor={() => anchorRect(step)}
       avoid={bannerRects}
       {...(at > 0 ? { onBack: () => setIndex(at - 1) } : {})}
-      {...(step.waitsForClick ? {} : { next: { label: GUIDE_LABELS.next, onClick: () => setIndex(at + 1) } })}
+      next={press
+        ? { label: press.label, onClick: () => onPress(press.action), deliberate: true }
+        : { label: GUIDE_LABELS.next, onClick: () => setIndex(at + 1) }}
       backLabel={GUIDE_LABELS.back}
       skipLabel={GUIDE_LABELS.skip}
       onSkip={skip}

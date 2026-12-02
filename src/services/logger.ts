@@ -52,6 +52,26 @@ export const LOG_BUFFER_CAPACITY = 200;
 const BUFFERED: ReadonlySet<LogLevel> = new Set<LogLevel>(['info', 'warn', 'error']);
 
 let sink: LogSink | undefined;
+/** Severity order, lowest first. */
+const LEVEL_ORDER: readonly LogLevel[] = ['trace', 'debug', 'info', 'warn', 'error'];
+/** The lowest level the sink shows; `off` shows nothing. Everything, until the sink's owner says. */
+let shownLevel: LogLevel | 'off' = 'trace';
+
+/**
+ * Tell the logger the lowest level its sink shows (`activate()` passes the
+ * output channel's own level, set with **Developer: Set Log Level…**, and
+ * follows its changes). The sink still filters for itself; this only lets a
+ * caller skip building a line nobody will see ({@link logLevelEnabled}).
+ */
+export function setLogLevel(level: LogLevel | 'off'): void {
+  shownLevel = level;
+}
+
+/** Whether a line at `level` would show: a sink is plugged in and its level lets it through. */
+export function logLevelEnabled(level: LogLevel): boolean {
+  if (!sink || shownLevel === 'off') return false;
+  return LEVEL_ORDER.indexOf(level) >= LEVEL_ORDER.indexOf(shownLevel);
+}
 const buffer: string[] = [];
 /** Told the source of every `error` line (see {@link setErrorHook}); never its text. */
 let errorHook: ((source: string) => void) | undefined;

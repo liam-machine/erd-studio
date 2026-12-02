@@ -286,6 +286,7 @@ import { yieldToEventLoop } from '../services/libraryWarmUp';
 import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
 import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
+import { inSpan, startSpan } from '../services/trace';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
 import { SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from '../services/showLogs';
 import type { SessionPromptKind } from '../services/activationPrompts';
@@ -1776,11 +1777,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * served from the caches and no large relationships file is parsed in this
    * thread. Nothing without a pool or below the threshold. Never throws.
    */
-  private async prefetchWholeLibrary(): Promise<void> {
+  private async prefetchWholeLibrary(reason: string): Promise<void> {
     const pool = this.parsePoolOrNull();
     if (!pool) return;
     try {
-      await prefetchPlan(this.tableLibraryService, pool, this.tableLibraryService.libraryReadPlan());
+      await prefetchPlan(this.tableLibraryService, pool, this.tableLibraryService.libraryReadPlan(), { reason });
     } catch (err) {
       // The reads that follow parse in this thread.
       log.debug(`[SemanticEditorProvider] Library prefetch skipped: ${err instanceof Error ? err.name : 'unknown'}`);
@@ -1839,7 +1840,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * background warm-up reads them, on the next refresh). Writes nothing;
    * never throws.
    */
-  private async sendCanvasContext(webview: vscode.Webview, members: readonly string[], diagramLayer: string | undefined, document?: vscode.TextDocument): Promise<void> {
+  private async sendCanvasContext(...args: Parameters<SemanticEditorProvider['sendCanvasContextNow']>): ReturnType<SemanticEditorProvider['sendCanvasContextNow']> {
+    return inSpan(canvasLog, 'Canvas context (related tables and relationships not on the diagram)', () => this.sendCanvasContextNow(...args));
+  }
+
+  /** {@link sendCanvasContext}, without its span. */
+  private async sendCanvasContextNow(webview: vscode.Webview, members: readonly string[], diagramLayer: string | undefined, document?: vscode.TextDocument): Promise<void> {
     const run = (this.canvasContextRuns.get(webview) ?? 0) + 1;
     this.canvasContextRuns.set(webview, run);
     const current = (): boolean => this.canvasContextRuns.get(webview) === run && !this.disposedWebviews.has(webview);
@@ -1849,7 +1855,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const library = this.tableLibraryService;
       // Told apart by identity, the context reads the relationships index: every table and relationships file.
       if (document !== undefined && this.schemaScoped() && this.isDbmlDocument(document) && library.dirExists() && this.librarySharesNames()) {
-        await this.prefetchWholeLibrary();
+        await this.prefetchWholeLibrary('a canvas whose library has a table name in two schema folders');
         if (!current()) return;
       }
       const labels = new Map(this.layerService.getAllLayers().map((l) => [l.id, l.label || l.id]));
@@ -1935,7 +1941,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * files of its members, the relationships files, the diagram's own import
    * drift), so it costs a stat per file. Reads only; never throws.
    */
-  private async sendFilesNotShown(webview: vscode.Webview, panelKey: string, document: vscode.TextDocument, members: readonly string[]): Promise<void> {
+  private async sendFilesNotShown(...args: Parameters<SemanticEditorProvider['sendFilesNotShownNow']>): ReturnType<SemanticEditorProvider['sendFilesNotShownNow']> {
+    return inSpan(canvasLog, 'Files the diagram does not show', () => this.sendFilesNotShownNow(...args));
+  }
+
+  /** {@link sendFilesNotShown}, without its span. */
+  private async sendFilesNotShownNow(webview: vscode.Webview, panelKey: string, document: vscode.TextDocument, members: readonly string[]): Promise<void> {
     const run = (this.filesNotShownRuns.get(webview) ?? 0) + 1;
     this.filesNotShownRuns.set(webview, run);
     const current = (): boolean => this.filesNotShownRuns.get(webview) === run && !this.disposedWebviews.has(webview);
@@ -2325,7 +2336,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * reader's drift) gets Add the import's edit, queued behind its other
    * edits. Each canvas is its own edit and its own undo step. Never throws.
    */
-  private async settleImportsAfterSave(): Promise<void> {
+  private async settleImportsAfterSave(...args: Parameters<SemanticEditorProvider['settleImportsAfterSaveNow']>): ReturnType<SemanticEditorProvider['settleImportsAfterSaveNow']> {
+    return inSpan(canvasLog, 'Settle imports after a relationships file was saved', () => this.settleImportsAfterSaveNow(...args));
+  }
+
+  /** {@link settleImportsAfterSave}, without its span. */
+  private async settleImportsAfterSaveNow(): Promise<void> {
     const saved = [...this.savedRelationshipsFiles];
     this.savedRelationshipsFiles.clear();
     // A bulk command holds the canvases: it redraws them when it is done, and the strip offers the button.
@@ -2921,6 +2937,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       localResourceRoots: [this.context.extensionUri],
     };
 
+    // The first line of an open, before the page exists: the time between it and `Opening …` (the page's
+    // `ready`) is the page loading, or the extension host being too busy to hear it. The span says each
+    // step when the open took a second or more (every open, at the debug log level).
+    canvasLog.info(`Tab opened for ${document.uri.fsPath}; loading its page`);
+    const openSpan = startSpan(canvasLog, `Open ${document.uri.fsPath}`);
+    openSpan.step('waiting for the page to say ready');
     webviewPanel.webview.html = this.getHtmlForWebview(webviewPanel.webview);
     // A canvas is opening: the background read of the library waits.
     this.libraryWarmUp?.noteForegroundWork();
@@ -3059,12 +3081,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               // Table files read before this load: the difference after it says a cold open from a warm one (#333).
               const readsAtReady = this.tableLibraryService.tableFileReads();
               canvasLog.info(`Opening ${document.uri.fsPath}`);
+              openSpan.step('telling the page what is loading');
               // Answer at once, before reading anything: the webview's
               // "Canvas disconnected" timer stops, and it says how many
               // tables are loading while a large diagram is read.
               const said = await this.postLoading(document, webviewPanel.webview);
+              openSpan.step('reading its files in worker threads');
               // A large DBML diagram's files are parsed in worker threads first; the read below is then served from the caches.
               const prefetched = await this.prefetchOpen(document, webviewPanel.webview, said);
+              openSpan.step(prefetched ? 'reading the diagram from the readings and posting it' : 'reading the diagram in the extension host and posting it');
               // How to draw the lines, before the diagram: the first routing pass uses the reader's style.
               this.postLineStyle(webviewPanel.webview);
               // And what the line under each name shows: the first layout sizes the tables with it.
@@ -3080,6 +3105,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               });
               const loadMs = Date.now() - readyAt;
               const filesRead = this.tableLibraryService.tableFileReads() - readsAtReady;
+              openSpan.count('table file(s) read from disk', filesRead);
+              if (posted !== undefined) openSpan.count('table(s) posted', posted);
+              for (const [step, ms] of Object.entries(timing)) openSpan.count(`ms in ${step}`, Math.round(ms ?? 0));
+              openSpan.end(posted === undefined ? 'ended without a diagram' : undefined);
               canvasLog.info(posted === undefined
                 ? `Opening ${document.uri.fsPath} ended without a diagram after ${elapsedMs(readyAt)} ms`
                 : `Opened ${document.uri.fsPath}: ${plural(posted, 'table')} posted ${elapsedMs(readyAt)} ms after ready; ${plural(filesRead, 'table file')} read from disk`);
@@ -4564,7 +4593,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    */
   private async libraryTablesSliced(): Promise<SemanticTable[] | null> {
     const library = this.tableLibraryService;
-    await this.prefetchWholeLibrary();
+    await this.prefetchWholeLibrary('the relationship survey');
     const tables = await library.listTablesWithFilesSliced(yieldToEventLoop);
     if (tables === null) return null;
     if (!this.librarySharesNames()) return tables.map(({ model }) => model);
@@ -4810,7 +4839,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * and, unless the user chose the move, the offer to turn round this
    * diagram's relationships drawn backwards (#163).
    */
-  private async offerRelationshipPrompts(document: vscode.TextDocument, webview: vscode.Webview, panelKey: string): Promise<void> {
+  private async offerRelationshipPrompts(...args: Parameters<SemanticEditorProvider['offerRelationshipPromptsNow']>): ReturnType<SemanticEditorProvider['offerRelationshipPromptsNow']> {
+    return inSpan(canvasLog, 'Relationship offers and survey', () => this.offerRelationshipPromptsNow(...args));
+  }
+
+  /** {@link offerRelationshipPrompts}, without its span. */
+  private async offerRelationshipPromptsNow(document: vscode.TextDocument, webview: vscode.Webview, panelKey: string): Promise<void> {
     // At most one prompt per canvas open (#182): the DBML conversion's (§6.4)
     // first, then the naming migration's; either, when it is made, leaves
     // #126's and #163's offers for a later open.
@@ -5402,7 +5436,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     else delete model.relationships;
   }
 
-  private async applyTableEdit(
+  private async applyTableEdit(...args: Parameters<SemanticEditorProvider['applyTableEditNow']>): ReturnType<SemanticEditorProvider['applyTableEditNow']> {
+    return inSpan(canvasLog, 'Edit a table file', () => this.applyTableEditNow(...args));
+  }
+
+  /** {@link applyTableEdit}, without its span. */
+  private async applyTableEditNow(
     document: vscode.TextDocument,
     webview: vscode.Webview,
     modelName: string,
@@ -5743,7 +5782,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    *   of their own (#133 L5). A file open with unsaved edits is refused by
    *   name, before anything is written; an unreadable one is left alone.
    */
-  private async applySubjectAreaEdit(
+  private async applySubjectAreaEdit(...args: Parameters<SemanticEditorProvider['applySubjectAreaEditNow']>): ReturnType<SemanticEditorProvider['applySubjectAreaEditNow']> {
+    return inSpan(canvasLog, `Edit ${path.basename(args[0].uri.fsPath)}${args[2].errorLabel ? ` (${args[2].errorLabel})` : ''}`, () => this.applySubjectAreaEditNow(...args));
+  }
+
+  /** {@link applySubjectAreaEdit}, without its span. */
+  private async applySubjectAreaEditNow(
     document: vscode.TextDocument,
     mutator: (section: Record<string, unknown>, parsed: Record<string, unknown>) => void,
     options: {
@@ -6142,7 +6186,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * `applyFileWrites`, with the primary's replace first so the step undoes
    * as one.
    */
-  private async applyStorageEdit(
+  private async applyStorageEdit(...args: Parameters<SemanticEditorProvider['applyStorageEditNow']>): ReturnType<SemanticEditorProvider['applyStorageEditNow']> {
+    return inSpan(canvasLog, 'Edit the library files', () => this.applyStorageEditNow(...args));
+  }
+
+  /** {@link applyStorageEdit}, without its span. */
+  private async applyStorageEditNow(
     document: vscode.TextDocument,
     file: ParsedSubjectArea,
     text: string,
@@ -7100,7 +7149,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * `timing`, when given, is filled with the milliseconds each step took
    * (the `ready` path's #371 telemetry: which step held a slow open).
    */
-  private async sendSubjectAreaData(
+  private async sendSubjectAreaData(...args: Parameters<SemanticEditorProvider['sendSubjectAreaDataNow']>): ReturnType<SemanticEditorProvider['sendSubjectAreaDataNow']> {
+    return inSpan(canvasLog, `Read and post ${path.basename(args[0].uri.fsPath)}${args[3]?.firstLoad ? ' (first load)' : ' (refresh)'}`, () => this.sendSubjectAreaDataNow(...args));
+  }
+
+  /** {@link sendSubjectAreaData}, without its span. */
+  private async sendSubjectAreaDataNow(
     document: vscode.TextDocument,
     webview: vscode.Webview,
     panelKey?: string,
@@ -7766,7 +7820,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * Called by extension.ts when manifest changes.
    * Stage-aware: panels viewing physical stage get physical data.
    */
-  async refreshAllOpenSubjectAreas(): Promise<void> {
+  async refreshAllOpenSubjectAreas(...args: Parameters<SemanticEditorProvider['refreshAllOpenSubjectAreasNow']>): ReturnType<SemanticEditorProvider['refreshAllOpenSubjectAreasNow']> {
+    return inSpan(canvasLog, `Refresh ${this.openPanels.size} open canvas(es)`, () => this.refreshAllOpenSubjectAreasNow(...args));
+  }
+
+  /** {@link refreshAllOpenSubjectAreas}, without its span. */
+  private async refreshAllOpenSubjectAreasNow(): Promise<void> {
     // Held (holdRefreshes): the command that holds redraws every canvas once it releases.
     if (this.refreshHolds > 0) { this.droppedRefreshes++; return; }
     let failed = false;

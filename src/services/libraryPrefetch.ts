@@ -13,6 +13,35 @@
 
 import type { DbmlParseJob, DbmlParseResult } from './dbmlParseJob';
 import type { DbmlParsePool, ParseCancellation } from './dbmlParsePool';
+import { createLogger } from './logger';
+import { formatBytes, formatMs, startSpan, type Span } from './trace';
+
+const prefetchLog = createLogger('Parse Pool');
+
+/**
+ * A span over one prefetch, closed with what the pool did meanwhile (the
+ * difference of its counts; other prefetches running at the same time are in
+ * it too, which the line says by the pool's queue). Logged at `debug`, or at
+ * `info` once it took a second.
+ */
+function prefetchSpan(pool: DbmlParsePool, reason: string, files: number, bytes: number): { span: Span; end: (accepted?: number) => void } {
+  const before = pool.stats();
+  const span = startSpan(prefetchLog, `Reading ${files} file(s), ${formatBytes(bytes)}, in worker threads for ${reason}`);
+  return {
+    span,
+    end: (accepted) => {
+      const after = pool.stats();
+      const jobs = after.jobsDone - before.jobsDone;
+      span.end(
+        `finished (${jobs} answered${accepted !== undefined ? `, ${accepted} used` : ''}` +
+        `, ${after.jobsTimedOut - before.jobsTimedOut} timed out, ${after.jobsGivenUp - before.jobsGivenUp} left to the extension host` +
+        `; ${after.workersStarted - before.workersStarted} worker(s) started, ${after.workers} of ${after.size} running` +
+        `; longest wait in the queue ${formatMs(after.longestQueuedMs)}, longest job ${formatMs(after.longestRanMs)} so far in this window` +
+        `; ${after.queued} still queued for other work)`,
+      );
+    },
+  };
+}
 
 /** What the prefetch needs of the library (`TableLibraryService`). */
 export interface PrefetchLibrary {
@@ -78,13 +107,15 @@ export async function prefetchPlan(
   library: Pick<PrefetchLibrary, 'acceptReading'>,
   pool: DbmlParsePool,
   plan: ReadonlyArray<{ readonly job: DbmlParseJob; readonly size: number }>,
-  options: { cancellation?: ParseCancellation; minBytes?: number } = {},
+  options: { cancellation?: ParseCancellation; minBytes?: number; reason?: string } = {},
 ): Promise<boolean> {
   if (!pool.available()) return false;
   const bytes = plan.reduce((sum, item) => sum + item.size, 0);
   if (bytes < (options.minBytes ?? PREFETCH_MIN_BYTES)) return false;
   const jobs = [...plan].sort((a, b) => b.size - a.size).map((item) => item.job);
-  await prefetchReadings(library, pool, jobs, options.cancellation ? { cancellation: options.cancellation } : {});
+  const logged = prefetchSpan(pool, options.reason ?? 'a whole-library read', jobs.length, bytes);
+  const accepted = await prefetchReadings(library, pool, jobs, options.cancellation ? { cancellation: options.cancellation } : {});
+  logged.end(accepted);
   return true;
 }
 
@@ -105,10 +136,14 @@ export async function prefetchForOpen(
   options: { cancellation?: ParseCancellation; minBytes?: number; onProgress?: (progress: PrefetchProgress) => void } = {},
 ): Promise<boolean> {
   if (!pool.available() || members.length === 0) return false;
+  const planStarted = performance.now();
   const plan = library.openReadPlan(members);
   const bytes = [...plan.tables, ...plan.relationships].reduce((sum, item) => sum + item.size, 0);
   if (bytes < (options.minBytes ?? PREFETCH_MIN_BYTES)) return false;
   const cancellation = options.cancellation;
+  const logged = prefetchSpan(pool, `a diagram of ${members.length} table(s)`, plan.tables.length + plan.relationships.length, bytes);
+  logged.span.count('ms to plan', Math.round(performance.now() - planStarted));
+  logged.span.step(`${plan.relationships.length} relationships file(s)`);
 
   // The relationships files first (the longest parses, and the far ends wait for them), then the members'
   // tables beside them; the tables are counted in the tables step.
@@ -129,13 +164,19 @@ export async function prefetchForOpen(
   const memberTables = prefetchReadings(library, pool, [...tableJobs.values()], { cancellation, onDone: tableDone });
 
   await relationships;
-  if (cancellation?.cancelled) return true;
+  if (cancellation?.cancelled) {
+    logged.span.end('cancelled');
+    return true;
+  }
 
+  logged.span.step('planning the tables at the other end of its Refs');
   const farEnds = library.farEndReadPlan(members.map((m) => m.name)).map((item) => item.job).filter((job) => !tableJobs.has(job.filePath));
   for (const job of farEnds) tableJobs.set(job.filePath, job);
   tablesTotal = tableJobs.size;
   tablesStep = true;
   options.onProgress?.({ step: 'tables', done: tablesDone, total: tablesTotal });
+  logged.span.step(`${tablesTotal} table file(s)`);
   await Promise.all([memberTables, prefetchReadings(library, pool, farEnds, { cancellation, onDone: tableDone })]);
+  logged.end();
   return true;
 }

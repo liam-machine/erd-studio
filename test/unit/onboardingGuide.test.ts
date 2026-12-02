@@ -12,6 +12,7 @@ import {
   DRAFT_GUIDE_ACTIONS,
   GUIDE_ACTIONS,
   canvasGuideSteps,
+  draftGuideProgress,
   draftGuideSteps,
   draftSourcePhrase,
   guideCanvasDue,
@@ -62,9 +63,10 @@ describe('phase A: the steps on the draft page, per kind of draft', () => {
     expect(steps.map((s) => s.id)).toEqual(['draftBanner', 'draftMoreWays', 'draftKeep']);
     expect(steps[0].text).toBe('This is a draft of your model, drawn from 2 SQL files (PostgreSQL): 3 tables, 2 relationships. Nothing is saved yet.');
     expect(steps[1].text).toBe('Is your data model somewhere else? Import… reads SQL scripts, Power BI and Fabric models, and DBML. Import Your Data Model… shows how to get it out of Databricks, Snowflake, SQL Server, Fabric and more, into an open format.');
-    expect(steps[2].text).toBe('Keep as Diagram makes it your first logical model: one DBML file per table in .erd-studio/, ready to commit. Press it to continue.');
-    expect(steps[2].waitsForClick).toBe(true);
-    expect(steps.slice(0, 2).every((s) => !s.waitsForClick)).toBe(true);
+    expect(steps[2].text).toBe('Keep as Diagram makes it your first logical model: one DBML file per table in .erd-studio/, ready to commit. Press Keep as Diagram to continue the guide on the diagram.');
+    expect(steps[2].title).toBe('Keep it to continue');
+    expect(steps[2].press).toEqual({ action: 'keep', label: 'Keep as Diagram' });
+    expect(steps.slice(0, 2).every((s) => !s.press)).toBe(true);
     expect(steps[2].anchor).toEqual({ kind: 'target', targets: ['draft-keep', 'draft-primary'] });
   });
 
@@ -96,8 +98,8 @@ describe('phase A: the steps on the draft page, per kind of draft', () => {
     expect(steps.map((s) => s.id)).toEqual(['draftBanner', 'draftMoreWays', 'draftKeep']);
     expect(steps[0].text).toBe('Nothing here to draw from yet, so this is an example: 2 tables, 1 relationship. Nothing is saved yet.');
     expect(steps[1].anchor).toEqual({ kind: 'target', targets: ['draft-more', 'draft-start-guide'] });
-    expect(steps[2].text).toBe('Keep This Example makes it a diagram in this folder: one DBML file per table in .erd-studio/, ready to commit. Press it to continue.');
-    expect(steps[2].waitsForClick).toBe(true);
+    expect(steps[2].text).toBe('Keep This Example makes it a diagram in this folder: one DBML file per table in .erd-studio/, ready to commit. Press Keep This Example to continue the guide on the diagram.');
+    expect(steps[2].press).toEqual({ action: 'keep', label: 'Keep This Example' });
   });
 
   it('the example the user asked for (not nothing found) does not say nothing was found', () => {
@@ -111,13 +113,14 @@ describe('phase A: the steps on the draft page, per kind of draft', () => {
     expect(steps[0].text).toBe('No folder is open, so this is an example: 2 tables, 1 relationship. Nothing is saved yet.');
     expect(steps[1].text).toMatch(/^Open Folder… opens the folder your data model lives in\./);
     expect(steps[1].anchor).toEqual({ kind: 'target', targets: ['draft-primary'] });
-    expect(steps[1].waitsForClick).toBe(true);
+    expect(steps[1].text).toMatch(/Press Open Folder… to continue the guide there\.$/);
+    expect(steps[1].press).toEqual({ action: 'openFolder', label: 'Open Folder…' });
   });
 
   it('a bundled example project: Save This Example… is the step to press', () => {
     const view = fixture('example-no-folder');
     const steps = draftGuideSteps({ view: { ...view, source: 'exampleProject', banner: { ...view.banner, keepLabel: 'Save This Example…', primary: 'keep' } } });
-    expect(steps.at(-1)?.text).toBe('Save This Example… copies it to a folder of its own and opens it there, ready to explore. Press it to continue.');
+    expect(steps.at(-1)?.text).toBe('Save This Example… copies it to a folder of its own and opens it there, ready to explore. Press Save This Example… to continue the guide on the diagram.');
   });
 
   it('names the semantic dir the project uses', () => {
@@ -150,6 +153,8 @@ describe('the source phrase and counts', () => {
     expect(guideCounts(1, 0)).toBe('1 table, no relationships');
     expect(guideCounts(1204, 1)).toBe('1,204 tables, 1 relationship');
     expect(guideProgress(1, 7)).toBe('2 of 7');
+    // The draft page's last step must not read as the guide's end.
+    expect(draftGuideProgress(2, 3)).toBe('Part 1 · 3 of 3');
   });
 });
 

@@ -44,6 +44,7 @@ import { LAYERS_CONFIG_FILE, LOGICAL_MODELS_DIR, RELATIONSHIPS_DIR, TABLES_DIR, 
 import type { TableId } from '@erd-studio/core';
 import type { TableFileEntry } from './logicalModelService';
 import { createLogger } from './logger';
+import { fsCheck, took } from './trace';
 
 const indexLog = createLogger('Table Library');
 
@@ -58,7 +59,7 @@ export interface ListedName {
 /** The entries of `dir`, or null when it cannot be listed. */
 export function listDir(dir: string): ListedName[] | null {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true }).map((d) => ({ name: d.name, file: d.isFile(), dir: d.isDirectory(), link: d.isSymbolicLink() }));
+    return fsCheck(() => fs.readdirSync(dir, { withFileTypes: true })).map((d) => ({ name: d.name, file: d.isFile(), dir: d.isDirectory(), link: d.isSymbolicLink() }));
   } catch {
     return null;
   }
@@ -121,7 +122,7 @@ const ABSENT_SIGNATURE = '-';
 /** A directory's or file's signature (inode, mtime, size), or `-` when it cannot be stat'ed. */
 function statSignature(filePath: string): { sig: string; mtimeMs: number; dir: boolean } {
   try {
-    const stat = fs.statSync(filePath);
+    const stat = fsCheck(() => fs.statSync(filePath));
     return { sig: `${stat.ino}:${stat.mtimeMs}:${stat.size}`, mtimeMs: stat.mtimeMs, dir: stat.isDirectory() };
   } catch {
     return { sig: ABSENT_SIGNATURE, mtimeMs: 0, dir: false };
@@ -610,7 +611,7 @@ export class TableLibraryIndex {
     this.data = data;
     this.validation = { paths, sigs, racy: isRacyBuild(newest, startedAt) };
     this.builds++;
-    indexLog.debug(`Library index built: ${data.tableFiles.size} table file(s), ${paths.length} folder(s) watched, ${Date.now() - startedAt} ms`);
+    took(indexLog, startedAt, () => `Library index built: ${data.tableFiles.size} table file(s), ${paths.length} folder(s) listed`);
     return data;
   }
 

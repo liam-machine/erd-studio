@@ -8,6 +8,17 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Added
+
+- **The log now says what was slow.** The **ERD Studio** log warns when VS Code's extension host stopped answering for a second or more: for how long, what ERD Studio was doing then (or that it was doing nothing, which points at another extension or a busy computer) and how much memory was in use. Opening a diagram logs a line as soon as its tab opens, so a wait before the page loads is visible, and anything that takes a second or more (an open, an edit, a save, a refresh, a read of the whole table library, a file read in a worker thread) gets a line with its steps. A worker thread that fails or does not answer is logged instead of passing silently. For every step, set the log level with **Developer: Set Log Level… → ERD Studio → Debug**; the FAQ says how to send the log.
+
+### Changed
+
+- **Usage telemetry, if you have it on, now also says how often VS Code's extension host was held.** Every extension runs on that one thread; while it is held, a diagram stays blank and a save waits. The anonymous daily report counts each hold of a second or more in a fixed range (1–5 s, 5–30 s, 30 s–2 min, over 2 min), split by whether ERD Studio work was running then (`hostBusyErd*`) or not (`hostBusyOther*`), and each stretch of up to 2 minutes in which the host got no turn at all (`hostStarved`; a longer one is the computer sleeping and is never counted). Counts only: never a time, what was running, a name or a path.
+- **Show Me Around makes it clear how to carry on from the draft.** The guide's last card on the draft page had no button of its own and read "3 of 3", so it looked like the end. It is now called **Keep it to continue**, has the button that continues (**Keep as Diagram**, **Keep This Example**, **Save This Example…** or **Open Folder…**) on the card itself, and says the guide goes on from there. The draft page's cards count as "Part 1 · 3 of 3".
+
 ## 2.0.14 — 2026-12-02
 
 ### Added

@@ -61,7 +61,7 @@ export default story({
       await s.wb.click(s.sel.walkthroughLink('Show Me Around'));
       draft = await waitForDraft(s, 'Example: Coffee shop');
       s.assert.deepEqual(draft.primary, ['Open Folder…'], 'with no folder open, Open Folder… is the draft\'s primary');
-      const mark = await waitForMark(s, draft.page, 'An example', { progress: '1 of 2' });
+      const mark = await waitForMark(s, draft.page, 'An example', { progress: 'Part 1 · 1 of 2' });
       s.assert.equal(mark.text, 'No folder is open, so this is an example: 6 tables, 8 relationships. Nothing is saved yet.');
       s.assert.equal(mark.side, 'below', 'the first callout points at the banner, below it');
       s.expect(!fs.existsSync(path.join(folder, '.erd-studio')), 'nothing written');
@@ -69,8 +69,8 @@ export default story({
     }, { say: 'I press Show Me Around. With no folder open, it shows me an example as a draft: 6 tables and 8 relationships. Nothing is saved.' });
 
     await s.step('2 of 2, Open your folder: the guide waits for Open Folder…', async () => {
-      const mark = await nextMark(s, draft.page, 'Open your folder', { progress: '2 of 2' });
-      s.assert.equal(mark.text, 'Open Folder… opens the folder your data model lives in. ERD Studio draws what it finds there, and keeping it saves your first logical model as DBML files in .erd-studio/, ready to commit. Press it to continue.');
+      const mark = await nextMark(s, draft.page, 'Open your folder', { progress: 'Part 1 · 2 of 2' });
+      s.assert.equal(mark.text, 'Open Folder… opens the folder your data model lives in. ERD Studio draws what it finds there, and keeping it saves your first logical model as DBML files in .erd-studio/, ready to commit. Press Open Folder… to continue the guide there.');
       s.expect(!mark.buttons.includes('Next'), `no Next on the Open your folder step: ${mark.buttons.join(', ')}`);
       await s.pause(2000);
     }, { say: 'Next. Open Folder opens the folder my data model lives in. ERD Studio draws what it finds there, and keeping it saves my first logical model. The guide waits for me to press it.' });
@@ -94,7 +94,7 @@ export default story({
       await s.eventually(async () => (await s.ui.windowTitle()).includes('shop-database'), { message: 'the window never opened shop-database' });
       draft = await waitForDraft(s, 'Draft: sales', { tables: 4 });
       s.assert.equal(draft.headline, 'Draft from 2 SQL files (PostgreSQL) · 4 tables, 3 relationships · not saved');
-      const mark = await waitForMark(s, draft.page, 'Your draft', { progress: '1 of 2' });
+      const mark = await waitForMark(s, draft.page, 'Your draft', { progress: 'Part 1 · 1 of 2' });
       s.assert.equal(mark.text, 'This is a draft of your model, drawn from 2 SQL files (PostgreSQL): 4 tables, 3 relationships. Nothing is saved yet.');
       s.expect(!(await s.wb.ev(`!!${s.sel.notification(FOUND)}`)), 'no start suggestion: I already asked to see what is in my folder');
       s.expect(s.erdLog().includes("Session prompt: draft (the folder opened from a draft's Open Folder…, the guide carries on)"), 'the draft took the window because of the Open Folder');
@@ -103,8 +103,8 @@ export default story({
     }, { at: 'left', say: 'The window opens my folder, and a draft of my own model shows straight away: 4 tables and 3 relationships, from my create table scripts. The guide carries on. Nothing is saved yet.' });
 
     await s.step('2 of 2, Keep it: More ways to start is not shown again', async () => {
-      const mark = await nextMark(s, draft.page, 'Keep it', { progress: '2 of 2' });
-      s.assert.equal(mark.text, 'Keep as Diagram makes it your first logical model: one DBML file per table in .erd-studio/, ready to commit. Press it to continue.');
+      const mark = await nextMark(s, draft.page, 'Keep it to continue', { progress: 'Part 1 · 2 of 2' });
+      s.assert.equal(mark.text, 'Keep as Diagram makes it your first logical model: one DBML file per table in .erd-studio/, ready to commit. Press Keep as Diagram to continue the guide on the diagram.');
       s.expect(!mark.buttons.includes('Next'), `no Next on the Keep step: ${mark.buttons.join(', ')}`);
       await s.pause(2000);
     }, { say: 'Next. Keep as Diagram makes it my first logical model: one DBML file per table, ready to commit. The guide waits for me to press it.' });

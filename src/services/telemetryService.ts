@@ -69,6 +69,8 @@ import {
   TRAIL_AWAY_MIN_MS,
   trailError,
   utcDay,
+  hostWaitFeature,
+  type HostWait,
   type ActivationOutcome,
   type CounterEnv,
   type DailyCounters,
@@ -744,6 +746,16 @@ export const telemetry = {
   canvasPaint(ms: number): void {
     const key = canvasPaintFeature(ms);
     if (key) active?.update((s) => recordCanvasPaint(s, key));
+  },
+  /**
+   * One gap the host-lag monitor saw (`hostLag.ts`'s `onBlock`): counted under
+   * one fixed range key (`hostWaitFeature`), never the time; an idle gap over
+   * 2 min (sleep) and one under 1 s count nothing. Off the onboarding trail.
+   * Gaps before the service exists are not counted.
+   */
+  hostWait(wait: HostWait): void {
+    const key = hostWaitFeature(wait);
+    if (key) active?.update((s) => recordFeature(s, key));
   },
   /** Whether anything would be recorded now, so a caller can skip work whose only use is telemetry. */
   enabled(): boolean {
