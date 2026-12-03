@@ -895,6 +895,22 @@ export const FEATURES = [
   'dbtLookStopped',
   'dbtLookLonger',
   'dbtLookLongerFound',
+  // The host-lag monitor (src/services/hostLag.ts): each time the extension
+  // host's one thread was held for 1 s or more while the process was running
+  // (busy), one count in a fixed duration range, split by whether ERD Studio
+  // work (a trace.ts span) overlapped it; and each time the host got no turn
+  // at all for 1 s to 2 min (a starved machine; longer is sleep, never
+  // counted). Counts per range, never a time, a name or what was running.
+  // Off the onboarding trail.
+  'hostBusyErd1to5s',
+  'hostBusyErd5to30s',
+  'hostBusyErd30to120s',
+  'hostBusyErdOver120s',
+  'hostBusyOther1to5s',
+  'hostBusyOther5to30s',
+  'hostBusyOther30to120s',
+  'hostBusyOtherOver120s',
+  'hostStarved',
 ] as const;
 export type TelemetryFeature = (typeof FEATURES)[number];
 
@@ -2484,10 +2500,66 @@ export const MODEL_SHARE_FEATURES = [
  */
 export const NO_READY_FEATURES = ['noReadyHostHeld', 'noReadyClosed30to60s', 'noReadyClosedOver60s'] as const;
 
+/**
+ * The host-lag monitor's keys (`hostWaitFeature`). Kept by the trim like
+ * {@link NO_READY_FEATURES}: an oversized day is most likely a large
+ * project's, the day a held host is most likely.
+ */
+export const HOST_WAIT_FEATURES = [
+  'hostBusyErd1to5s',
+  'hostBusyErd5to30s',
+  'hostBusyErd30to120s',
+  'hostBusyErdOver120s',
+  'hostBusyOther1to5s',
+  'hostBusyOther5to30s',
+  'hostBusyOther30to120s',
+  'hostBusyOtherOver120s',
+  'hostStarved',
+] as const satisfies readonly TelemetryFeature[];
+export type HostWaitFeature = (typeof HOST_WAIT_FEATURES)[number];
+
+/**
+ * One gap the host-lag monitor saw, in numbers only. The same shape as
+ * `HostBlock` in `hostLag.ts`, declared here so telemetry never imports that
+ * module (it imports the logger's type, and telemetry must not reach the log).
+ */
+export interface HostWait {
+  /** How late the monitor's timer fired, in ms. */
+  gapMs: number;
+  /** `busy`: the process used CPU for at least a quarter of the gap; `idle`: it never got a turn. */
+  kind: 'busy' | 'idle';
+  /** Whether an ERD Studio span overlapped the gap. */
+  erdStudioWorking: boolean;
+}
+
+/** Below this a gap is not counted (the monitor's own warn bar). */
+export const HOST_WAIT_MIN_MS = 1000;
+/** An idle gap longer than this is sleep or hibernation, never counted; also the edge of the longest busy range. */
+export const HOST_WAIT_SLEEP_MS = 120_000;
+
+/**
+ * The key one gap counts under, or `undefined` for none: under 1 s, an idle
+ * gap over 2 min (the machine slept), or a value that is not a finite number.
+ * Busy ranges, upper edges included (as `canvasLoad*`): 1 to 5 s, over 5 to
+ * 30 s, over 30 s to 2 min, over 2 min.
+ */
+export function hostWaitFeature(wait: HostWait): HostWaitFeature | undefined {
+  const ms = wait.gapMs;
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < HOST_WAIT_MIN_MS) return undefined;
+  if (wait.kind === 'idle') return ms <= HOST_WAIT_SLEEP_MS ? 'hostStarved' : undefined;
+  if (wait.kind !== 'busy') return undefined;
+  const ours = wait.erdStudioWorking === true;
+  if (ms <= 5000) return ours ? 'hostBusyErd1to5s' : 'hostBusyOther1to5s';
+  if (ms <= 30_000) return ours ? 'hostBusyErd5to30s' : 'hostBusyOther5to30s';
+  if (ms <= HOST_WAIT_SLEEP_MS) return ours ? 'hostBusyErd30to120s' : 'hostBusyOther30to120s';
+  return ours ? 'hostBusyErdOver120s' : 'hostBusyOtherOver120s';
+}
+
 const UNTRIMMED_FEATURES: ReadonlySet<string> = new Set<string>([
   'heartbeatProvisional',
   'heartbeatTrimmed',
   ...NO_READY_FEATURES,
+  ...HOST_WAIT_FEATURES,
   ...LIBRARY_TABLE_FEATURES,
   ...LARGE_DIAGRAM_FEATURES,
   ...OUTSIDE_CHANGE_SOURCE_FEATURES,

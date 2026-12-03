@@ -754,11 +754,40 @@ describe('validation — acceptance and normalisation', () => {
     );
     assert.deepEqual(JSON.parse(params[17]), features);
     assert.equal(params[18], '{}');
-    // The newest keys close the list.
     assert.deepEqual(
-      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('canvasLoadSlowOther') + 1),
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('canvasLoadSlowOther') + 1, WORKER_FEATURES.indexOf('dbtLookLongerFound') + 1),
       ['dbtLookStopped', 'dbtLookLonger', 'dbtLookLongerFound'],
     );
+  });
+
+  it('keeps how often the host was held or starved, after #357\'s keys, and drops a time, a look-alike or an error-side copy', async () => {
+    const features = {
+      hostBusyErd1to5s: 12, hostBusyErd5to30s: 3, hostBusyErd30to120s: 1, hostBusyErdOver120s: 1,
+      hostBusyOther1to5s: 40, hostBusyOther5to30s: 2, hostBusyOther30to120s: 1, hostBusyOtherOver120s: 1,
+      hostStarved: 100,
+    };
+    const params = await storedParams(
+      heartbeat({
+        features: { ...features, hostBusyErdMs: 45000, hostBusyErdOver300s: 1, hostSlept: 1, hostBusy: 1 },
+        errors: { hostBusyErdOver120s: 1, hostStarved: 1 },
+      }),
+    );
+    assert.deepEqual(JSON.parse(params[17]), features);
+    assert.equal(params[18], '{}');
+    // The newest keys close the list.
+    assert.deepEqual(
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('dbtLookLongerFound') + 1),
+      [
+        'hostBusyErd1to5s', 'hostBusyErd5to30s', 'hostBusyErd30to120s', 'hostBusyErdOver120s',
+        'hostBusyOther1to5s', 'hostBusyOther5to30s', 'hostBusyOther30to120s', 'hostBusyOtherOver120s',
+        'hostStarved',
+      ],
+    );
+  });
+
+  it('refuses a host-wait count over the per-key cap', async () => {
+    const res = await post(heartbeat({ features: { hostStarved: 101 } }));
+    assert.equal(res.status, 400);
   });
 
   it('keeps the automatic draft\'s time-limit drop key, after the import outcome keys', async () => {

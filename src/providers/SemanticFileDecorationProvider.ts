@@ -6,7 +6,10 @@ import { classifySemanticFile } from '@erd-studio/core';
 import type { LayerService } from '../services/layerService';
 import type { TableFileEntry } from '../services/logicalModelService';
 import { otherLayerCounts, tableHomesById, tableHomesOf } from '../services/tableHomes';
-import { plural } from '../services/logger';
+import { createLogger, plural } from '../services/logger';
+import { took } from '../services/trace';
+
+const explorerLog = createLogger('Explorer');
 import type { TableUsageKeys } from '../services/sidebarTables';
 import { tableIdOfEntry } from '../services/tableLibraryIndex';
 import type { TableId } from '../types/tableId';
@@ -146,7 +149,13 @@ export class SemanticFileDecorationProvider implements vscode.FileDecorationProv
       : undefined;
   }
 
+  /** Decorations VS Code asked for since the counts were last read (the log's line says how many each read set off). */
+  private asked = 0;
+  /** Reads of the counts so far in this window. */
+  private factReads = 0;
+
   provideFileDecoration(uri: vscode.Uri): vscode.FileDecoration | undefined {
+    this.asked++;
     if (uri.scheme && uri.scheme !== 'file') return undefined;
     const rel = this.relativeToSemanticDir(uri.fsPath);
     if (rel === null || rel === '') return undefined;
@@ -252,8 +261,14 @@ export class SemanticFileDecorationProvider implements vscode.FileDecorationProv
     if (!source || this.disposed) return;
     this.building = true;
     this.again = false;
+    const startedAt = Date.now();
+    const askedBefore = this.asked;
+    this.asked = 0;
+    this.factReads++;
+    let listed = 0;
     try {
       const entries = source.listTableFiles();
+      listed = entries.length;
       const keys = source.usage?.();
       const byIdentity = keys?.byIdentity === true;
       // By identity, homes and counts are keyed by each table's identity (`TableUsageKeys.keyOf`), not its name.
@@ -308,6 +323,11 @@ export class SemanticFileDecorationProvider implements vscode.FileDecorationProv
       this.building = false;
     }
     if (this.disposed) return;
+    // Its own time is spread over slices; the line is for a read that keeps coming back (each one makes VS Code
+    // ask for every decoration again) or that a slow disk stretches.
+    took(explorerLog, startedAt, () =>
+      `Read the Explorer's counts for ${listed} table file(s) (read ${this.factReads} in this window; ` +
+      `VS Code asked for ${askedBefore} decoration(s) since the one before${this.again ? '; asked again meanwhile, so another follows' : ''})`);
     this._onDidChangeFileDecorations.fire(undefined);
     if (this.again) this.schedule(FACTS_DEBOUNCE_MS);
   }
