@@ -379,6 +379,15 @@ export function isRefusedWrite(err: unknown): err is RefusedWrite {
     || err instanceof TableNamingWriteRefused || err instanceof DbmlEditRefused;
 }
 
+/**
+ * The sample-rows safety net stopped a DBML write (core's `reason:
+ * 'sampleRows'`, #409): a refusal in its words, but ERD Studio's own bug, so
+ * every host that shows it offers Send Feedback as well as Open File.
+ */
+export function isSampleRowsRefusal(err: unknown): err is DbmlEditRefused {
+  return err instanceof DbmlEditRefused && err.reason === 'sampleRows';
+}
+
 /** Where a refusal points: the file and line to open, when it names them. */
 export function refusalLocation(err: RefusedWrite, semanticRoot: string): { filePath: string; line?: number } | undefined {
   if (err instanceof DbmlEditRefused) {

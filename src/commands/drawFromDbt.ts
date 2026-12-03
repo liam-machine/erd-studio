@@ -28,7 +28,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-import { afterScope, dbtDraftFingerprint, dbtDraftLogLines, dbtDraftScopes, draftFromDbt as buildDbtDraftView, DRAFT_REDRAWN_NOTICE } from '../services/draftModel';
+import { afterScope, dbtDraftFingerprint, dbtDraftLogLines, dbtDraftScopes, draftFromDbt as buildDbtDraftView, DRAFT_REDRAWN_NOTICE, YAML_TABLE_IN_DBML_DIAGRAM } from '../services/draftModel';
+import { ADD_EXISTING_TABLES_PATH } from '../types/canvasLabels';
 import type { Draft, DraftKeepOutcome, DraftPreview, DraftTarget, DraftTrigger } from '../types/draft';
 import {
   buildDbtDraft,
@@ -44,7 +45,7 @@ import {
   type DraftSkipped,
 } from '../services/dbtDraft';
 import { pickDraftScope, type DraftScopePick } from '../providers/dbtDraftPicker';
-import { openTableFileAt } from './openModelFile';
+import { refusalActions } from './openModelFile';
 import { dirtyFiles, openOrDiskText } from '../providers/dirtyDocuments';
 import { describeUnstoredRelationships, drawnDiagramCopies, routeToLibrary, usesLibraryRelationships } from '../services/libraryRelationships';
 import { readSubjectAreaRelationships } from './moveRelationshipsToLibrary';
@@ -710,9 +711,7 @@ async function runDrawFromDbt(deps: DrawFromDbtDeps, resume: DrawFromDbtResume |
 /** The refusal's own sentence, with Open File when it knows the file. */
 function showRefusal(err: RefusedWrite, outcome: string, semanticRoot?: string): void {
   const location = semanticRoot === undefined ? (err instanceof DbmlEditRefused ? undefined : err.location) : refusalLocation(err, semanticRoot);
-  showErrorWithActions(`${TITLE}: ${err.message} ${outcome}`, location
-    ? { [OPEN_FILE_BUTTON]: () => openTableFileAt(location.filePath, location.line) }
-    : {});
+  showErrorWithActions(`${TITLE}: ${err.message} ${outcome}`, refusalActions(TITLE, err, location));
 }
 
 /** The one-line note after drawing — only when something was left out. */
@@ -735,7 +734,7 @@ const DBT_SKIP_REPORT: Partial<Record<DraftSkipped['reason'], { cause: 'capped' 
   'invalid-name': { cause: 'other', detail: 'not drawn: a name ERD Studio cannot use' },
   'not-found': { cause: 'notInFiles', detail: 'not drawn: not found in the project, or it has no columns' },
   disabled: { cause: 'notDesign', detail: 'not drawn: disabled in dbt' },
-  'over-limit': { cause: 'capped', detail: 'not drawn, to keep the diagram readable (Add Existing Model adds it)' },
+  'over-limit': { cause: 'capped', detail: `not drawn, to keep the diagram readable (${ADD_EXISTING_TABLES_PATH} adds it)` },
   'yaml-table': { cause: 'other', detail: "not drawn: a YAML table can't join a DBML diagram" },
 };
 
@@ -756,7 +755,7 @@ const SKIP_REASONS_WORTH_NAMING = new Set<DraftSkipped['reason']>(['invalid-name
 
 /** The reasons a DBML diagram adds (§5.7), each with its own sentence. */
 const DBML_SKIP_REASONS: Partial<Record<DraftSkipped['reason'], string>> = {
-  'yaml-table': "a YAML table can't join a DBML diagram; convert the project first",
+  'yaml-table': YAML_TABLE_IN_DBML_DIAGRAM,
 };
 
 function describeSkipped(skipped: readonly DraftSkipped[]): string {

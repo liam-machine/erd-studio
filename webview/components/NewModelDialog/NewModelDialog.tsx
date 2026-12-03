@@ -25,6 +25,7 @@ import type { ColumnDef, DesignTable, TableRole, TableTemplate } from '../../../
 import { COLUMN_NAME_PATTERN, COLUMN_NAME_RULE, TABLE_NAME_PATTERN, findDuplicateNames, sameName } from '../../../src/types/naming';
 import { SCHEMA_FOLDER_RULE, isSchemaFolderName, newTablePathPreview } from '../../../src/types/schemaFolder';
 import type { DisplaySubjectArea } from '../../../src/types/display';
+import { ADD_EXISTING_TABLES_LABEL } from '../../../src/types/canvasLabels';
 import './NewModelDialog.css';
 
 // ---------------------------------------------------------------------------
@@ -96,7 +97,7 @@ function validateForm(
     // The model library (logical-models/) is shared across domains — a new
     // model must not overwrite one another domain already uses.
     const existing = libraryModelNames.find((n) => sameName(n, modelName));
-    errors.modelName = `Table "${existing}" already exists in the Table Library — use "Add Existing Tables" instead`;
+    errors.modelName = `Table "${existing}" already exists in the Table Library — use "${ADD_EXISTING_TABLES_LABEL}" instead`;
   }
 
   // Bridge entity validation (check for requiresLeftEntity/requiresRightEntity flags)

@@ -43,6 +43,7 @@ import { log } from '../services/logger';
 import { normaliseName } from '../services/nameUtils';
 import { tableUsageByName, type SidebarTable, type TableUsageKeys } from '../services/sidebarTables';
 import { chooseDiagram } from './sidebarRowClick';
+import { ADD_EXISTING_TABLES_PATH } from '../types/canvasLabels';
 
 export interface RelationshipsViewDeps {
   /** The DBML Ref's file and line, when a relationships file holds it. */
@@ -294,7 +295,7 @@ export async function openInDiagram(
     const them = [...new Set(tables.map(normaliseName))].length === 1 ? 'it' : 'them';
     const message = `ERD Studio: No${other} diagram shows ${subject} yet.`;
     if (!deps.addToDiagram) {
-      void vscode.window.showInformationMessage(`${message} To add ${them}, open a diagram and use + Add → Add Existing Tables.`);
+      void vscode.window.showInformationMessage(`${message} To add ${them}, open a diagram and use ${ADD_EXISTING_TABLES_PATH}.`);
       return;
     }
     const answer = await vscode.window.showInformationMessage(`${message} Add ${them} to one?`, ADD_TO_DIAGRAM);

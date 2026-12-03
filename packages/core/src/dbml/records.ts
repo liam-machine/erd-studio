@@ -341,14 +341,22 @@ export interface RecordsSpliceInput {
   file: string;
 }
 
+/**
+ * The end of both safety-net messages: whose problem it is, and the way to
+ * make the edit now. File only, never a value.
+ */
+function recordsWayOut(file: string): string {
+  return `This is a bug in ERD Studio, not something in your file. To make the edit now, change the records block in ${file} by hand, or remove it (its sample rows go with it).`;
+}
+
 /** The fixed message of a cut that would cross a line break (a writer bug, never something to show a value with). */
 export function recordsCutCrossedLineMessage(file: string, line: number): string {
-  return `ERD Studio stopped this edit: a sample data (records) cut in ${file} at line ${line} crossed a line break. Nothing was changed.`;
+  return `ERD Studio stopped this edit: it could not change the sample data (records, line ${line}) of ${file} safely. Nothing was changed. ${recordsWayOut(file)}`;
 }
 
 /** The fixed refusal of an edit that would leave a block out of step with its columns (the safety net's). */
 export function recordsOutOfStepMessage(file: string, line: number): string {
-  return `ERD Studio stopped this edit: it would not keep the sample data (records, line ${line}) of ${file} in step. Nothing was changed.`;
+  return `ERD Studio stopped this edit: it would not keep the sample data (records, line ${line}) of ${file} in step with its columns. Nothing was changed. ${recordsWayOut(file)}`;
 }
 
 /** Index of the column a list name names: the same spelling, else the same name in another case. */
@@ -474,7 +482,7 @@ export function planRecordsSplices(input: RecordsSpliceInput): { edits: TextEdit
     const { elements, commas } = row;
     // A block that compiled has one value per position in every row; anything else is not cut by position.
     if (elements.length !== columnAt.length || commas.length !== elements.length - 1) {
-      throw new DbmlEditRefused(file, recordsOutOfStepMessage(file, plan.line), plan.line);
+      throw new DbmlEditRefused(file, recordsOutOfStepMessage(file, plan.line), plan.line, 'sampleRows');
     }
     const firstKept = elements.findIndex((_, i) => !removeAt.has(i));
     if (keptCount === 1 && isDummy(elements[firstKept])) {
@@ -540,7 +548,9 @@ function guard(text: string, file: string, span: { start: number; end: number },
     at = Math.max(at, node.end);
   }
   rest += text.slice(at, span.end);
-  if (breaksLine(rest)) throw new Error(recordsCutCrossedLineMessage(file, lineAt(text, span.start)));
+  if (!breaksLine(rest)) return;
+  const line = lineAt(text, span.start);
+  throw new DbmlEditRefused(file, recordsCutCrossedLineMessage(file, line), line, 'sampleRows');
 }
 
 /**

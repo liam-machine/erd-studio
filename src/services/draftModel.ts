@@ -50,6 +50,8 @@ import {
   type DescribeDbmlImportOptions,
 } from './dbmlImport';
 import { IMPORT_GUIDE_LABEL, OPEN_FOLDER_LABEL, START_ACTION_LABELS } from '../types/startActions';
+import { ADD_EXISTING_TABLES_PATH } from '../types/canvasLabels';
+import { DBML_CONVERT_FIRST_MESSAGE } from '@erd-studio/core/dbml';
 import { readDbml, readDbmlImportLayout } from './dbmlImportParse';
 import { folderRank, type DbtDraft, type DraftRelationshipCondition, type DraftScope, type DraftSkipped, type DraftSourceTable } from './dbtDraft';
 import { describeImportTable, relationshipLines, buildImportReview } from './importReview';
@@ -682,6 +684,13 @@ export const DBT_KEEP_SELECTORS_SENTENCE = "Keep also adds a selector for it to 
 /** The banner's selectors sentence when the project has no selectors.yml: Keep creates none, the command does. */
 export const DBT_NO_SELECTORS_SENTENCE = 'Running ERD Studio: Regenerate dbt selectors.yml once makes a dbt selector for each diagram.';
 
+/**
+ * Why a dbt draw leaves a YAML table out of a DBML diagram, and the way to
+ * draw it (#409), mid-sentence and with no full stop: the draft's Not drawn
+ * line and Import from dbt's notice both say it.
+ */
+export const YAML_TABLE_IN_DBML_DIAGRAM = `a YAML table can't join a DBML diagram. ${DBML_CONVERT_FIRST_MESSAGE}, then run ERD Studio: Import from dbt… again`;
+
 /** A few names, the rest counted: `a, b, c and 4 more`. */
 function someNames(names: readonly string[], shown = 3): string {
   const head = names.slice(0, shown).join(', ');
@@ -691,7 +700,7 @@ function someNames(names: readonly string[], shown = 3): string {
 /** A dbt draft's link to a model it does not draw, as Not drawn says it. */
 function undrawnLinkLine(link: NonNullable<DbtDraft['undrawnLinks']>[number]): string {
   switch (link.why) {
-    case 'addable': return `Drawn when you add ${link.toModel} (Add Existing Model).`;
+    case 'addable': return `Drawn when you add ${link.toModel}: click ${KEEP_AS_DIAGRAM}, then use ${ADD_EXISTING_TABLES_PATH} on the canvas.`;
     case 'noColumns': return `${link.toModel} has no columns in your schema yml, so it can't be drawn.`;
     case 'notAModel': return `${link.toModel} is not a model in this project (a package's or a source?), so it can't be drawn.`;
     case 'source': return `${link.toModel} is a dbt source, not a model, so it can't be drawn.`;
@@ -803,7 +812,7 @@ function skippedLine(s: DraftSkipped): string | undefined {
     case 'invalid-name': return s.message ?? 'Not a name ERD Studio can use.';
     case 'not-found': return 'Found no columns for it in your dbt project.';
     case 'disabled': return 'Disabled in dbt.';
-    case 'yaml-table': return "A YAML table can't join a DBML diagram; convert the project first.";
+    case 'yaml-table': return `${YAML_TABLE_IN_DBML_DIAGRAM.charAt(0).toUpperCase()}${YAML_TABLE_IN_DBML_DIAGRAM.slice(1)}.`;
     default: return undefined;
   }
 }

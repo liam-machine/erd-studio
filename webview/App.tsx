@@ -55,6 +55,7 @@ import { NewTableDialog } from './components/NewModelDialog/NewModelDialog';
 import { NewFkDialog } from './components/NewFkDialog/NewFkDialog';
 import { AddExistingTableDialog } from './components/AddExistingModelDialog/AddExistingModelDialog';
 import { Toast, type ToastActionButton } from './components/Toast/Toast';
+import { errorToastButtons } from './lib/errorToastButtons';
 import { ContextMenu } from './components/ContextMenu/ContextMenu';
 import { PhysicalSourceNotice } from './components/Canvas/PhysicalSourceNotice';
 import { ManifestHint } from './components/Canvas/ManifestHint';
@@ -178,6 +179,7 @@ function EditorCanvas() {
   const errorFileProblem = useEditorStore((s) => s.errorFileProblem);
   const errorNewerSchema = useEditorStore((s) => s.errorNewerSchema);
   const errorFeedback = useEditorStore((s) => s.errorFeedback);
+  const errorOpenFile = useEditorStore((s) => s.errorOpenFile);
   const nodes = useEditorStore((s) => s.nodes);
   const edges = useEditorStore((s) => s.edges);
   // The first-open fit, decided once from the first nodes the canvas gets: a
@@ -403,6 +405,7 @@ function EditorCanvas() {
               : null,
             msg.payload.newerSchema === true,
             msg.payload.feedback ?? null,
+            msg.payload.openFile ?? null,
           );
           break;
         case 'openFeedback':
@@ -541,10 +544,14 @@ function EditorCanvas() {
 
   // Host error toast dismissal (canvas stays mounted; see render below)
   const dismissError = useCallback(() => setError(null), [setError]);
-  // A host error that is ERD Studio's (#319) offers Send Feedback, filled in by the host.
+  // A host error that is ERD Studio's (#319) offers Send Feedback, filled in by the host,
+  // and Open File when the host names the file it is in (#409: the sample-rows safety net).
   const errorToastActions = useMemo<ToastActionButton[] | undefined>(
-    () => (errorFeedback ? [{ label: 'Send Feedback', onClick: () => setFeedbackDialogOpen(true, errorFeedback) }] : undefined),
-    [errorFeedback, setFeedbackDialogOpen],
+    () => errorToastButtons(errorFeedback, errorOpenFile, {
+      sendFeedback: (prefill) => setFeedbackDialogOpen(true, prefill),
+      openFile: (at) => vscode.postMessage({ type: 'openNotedFile', payload: at }),
+    }),
+    [errorFeedback, errorOpenFile, setFeedbackDialogOpen, vscode],
   );
 
   // Global keyboard shortcuts (Escape, Delete/Backspace, Ctrl+F, copy/paste

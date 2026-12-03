@@ -462,6 +462,23 @@ interface ReadFile {
   roles: Partial<Record<CatalogCsvRole, number>>;
 }
 
+/**
+ * Every row of the files left its table or column cell blank (#409): the
+ * file, the headings read as the table and column names (every file has
+ * both, or it was refused as not a catalog export), and what to do. Headings
+ * only, never a cell.
+ */
+function noNamedRowsMessage(files: readonly ReadFile[]): string {
+  const what = 'names both a table and a column, so there is nothing to draw';
+  const fix = 'Export the catalog again with them filled in, and import that file.';
+  if (files.length !== 1) {
+    return `No row of the ${files.length} files ${what}: the table name or the column name is blank on every row. ${fix}`;
+  }
+  const { file, read, roles } = files[0];
+  const heading = (i: number | undefined): string => ledgerText(i === undefined ? '' : read.header[i] ?? '', 40) || '(blank)';
+  return `No row of ${file.name} ${what}: its ${heading(roles.table)} or ${heading(roles.column)} column is blank on every row. ${fix}`;
+}
+
 function headersFound(header: readonly string[]): string {
   return header.slice(0, 8).map((h) => ledgerText(h, 40) || '(blank)').join(', ') + (header.length > 8 ? `, … (${header.length} in all)` : '');
 }
@@ -661,7 +678,7 @@ export function catalogCsvToDbml(files: readonly CatalogCsvFile[], check?: DbmlC
     const name = files[0]?.name ?? '';
     if (views + systemRows > 0) return fail('nothingToImport', name, `No tables to import: every row is a view or a system table (${plural(views + systemRows, 'row')}).`);
     if (longNames.length) return fail('nothingToImport', name, `No tables to import: every table, or every column of it, has a name longer than ${MAX_CATALOG_NAME_CHARS} characters.`);
-    return fail('nothingToImport', name, 'No rows name both a table and a column.');
+    return fail('nothingToImport', name, noNamedRowsMessage(readFiles));
   }
 
   // 3. Column order, keys.

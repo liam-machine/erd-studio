@@ -109,6 +109,8 @@ describe('refusals', () => {
     expect(err.message).toBe('gold/tables/gold/t.dbml: removing id would start sample row 2 (records, line 8) with a minus or plus sign, which DBML 9 and 10 tools reject. Edit that row in the file first.');
     expect((err as DbmlEditRefused).line).toBe(8);
     expect((err as DbmlEditRefused).file).toBe('gold/tables/gold/t.dbml');
+    // Something in the user's rows, not a writer bug: no Send Feedback (#409).
+    expect((err as DbmlEditRefused).reason).toBeUndefined();
   });
 
   it('R2: the first row may start with a sign (every parser reads it), and a plus sign is refused too', () => {
@@ -123,12 +125,19 @@ describe('refusals', () => {
     expect(write(text, keep('id', 'amount'))).toBe('Table gold.t {\n  id int\n  amount decimal\n\n  records (amount, id) {\n    1.5, 1\n    -2.5, 2\n  }\n}\n');
   });
 
-  it('a cut that would cross a line break throws the fixed internal message (file and line only), and nothing is written', () => {
+  it('a cut that would cross a line break is refused as a writer bug (sampleRows), with the fixed message (file and line only), and nothing is written', () => {
     // A row the parser reads on, over a line break, from a comma that leads the next line.
     const text = `${HEAD}  records (id, name) {\n    1\n    , '${SENTINEL}'\n  }\n}\n`;
     const err = thrown(() => write(text, keep('name')));
-    expect(err).not.toBeInstanceOf(DbmlEditRefused);
-    expect(err.message).toBe('ERD Studio stopped this edit: a sample data (records) cut in gold/tables/gold/t.dbml at line 7 crossed a line break. Nothing was changed.');
+    // A refusal the host can tell is ERD Studio's own (#409): it offers Send Feedback and Open File.
+    expect(err).toBeInstanceOf(DbmlEditRefused);
+    expect((err as DbmlEditRefused).reason).toBe('sampleRows');
+    expect((err as DbmlEditRefused).file).toBe('gold/tables/gold/t.dbml');
+    expect((err as DbmlEditRefused).line).toBe(7);
+    expect(err.message).toBe(
+      'ERD Studio stopped this edit: it could not change the sample data (records, line 7) of gold/tables/gold/t.dbml safely. Nothing was changed. '
+        + 'This is a bug in ERD Studio, not something in your file. To make the edit now, change the records block in gold/tables/gold/t.dbml by hand, or remove it (its sample rows go with it).',
+    );
   });
 
   it('a block comment over two lines in a cut slot is one row, not a line break the cut crosses', () => {
@@ -167,7 +176,11 @@ describe('the safety net', () => {
     expect(compileOne(TEXT, parser).errors).toEqual([]);
     const err = thrown(() => write(TEXT, keep('id', 'name'), { parser }));
     expect(err).toBeInstanceOf(DbmlEditRefused);
-    expect(err.message).toBe('ERD Studio stopped this edit: it would not keep the sample data (records, line 6) of gold/tables/gold/t.dbml in step. Nothing was changed.');
+    expect((err as DbmlEditRefused).reason).toBe('sampleRows');
+    expect(err.message).toBe(
+      'ERD Studio stopped this edit: it would not keep the sample data (records, line 6) of gold/tables/gold/t.dbml in step with its columns. Nothing was changed. '
+        + 'This is a bug in ERD Studio, not something in your file. To make the edit now, change the records block in gold/tables/gold/t.dbml by hand, or remove it (its sample rows go with it).',
+    );
     expect((err as DbmlEditRefused).line).toBe(6);
     expect(err.message).not.toContain(SENTINEL);
     // The same edit with the real parser passes the net.
