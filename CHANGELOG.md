@@ -16,6 +16,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Changed
 
+- **A plain, calmer background.** The blue, violet and teal shading behind the canvas, the glass side panel and ERD Studio's other pages is gone: they sit on your theme's own plain background, with the dot grid on the canvas as before.
 - **Usage telemetry, if you have it on, now also says how often VS Code's extension host was held.** Every extension runs on that one thread; while it is held, a diagram stays blank and a save waits. The anonymous daily report counts each hold of a second or more in a fixed range (1–5 s, 5–30 s, 30 s–2 min, over 2 min), split by whether ERD Studio work was running then (`hostBusyErd*`) or not (`hostBusyOther*`), and each stretch of up to 2 minutes in which the host got no turn at all (`hostStarved`; a longer one is the computer sleeping and is never counted). Counts only: never a time, what was running, a name or a path.
 - **Show Me Around makes it clear how to carry on from the draft.** The guide's last card on the draft page had no button of its own and read "3 of 3", so it looked like the end. It is now called **Keep it to continue**, has the button that continues (**Keep as Diagram**, **Keep This Example**, **Save This Example…** or **Open Folder…**) on the card itself, and says the guide goes on from there. The draft page's cards count as "Part 1 · 3 of 3".
 

@@ -11,7 +11,7 @@
 /* ---------------------------------------------------------------------------
    Notice tray — the strips above the flow area (PhysicalSourceNotice,
    ManifestHint, EmbeddedTablesBanner, FilesNotShownBanner), stacked as inset
-   cards on the canvas wash rather than full-width bars. In flow, so a notice
+   cards on the canvas background rather than full-width bars. In flow, so a notice
    never covers a node; with nothing to say it collapses to nothing and the
    flow area runs full-bleed. The cards' own look belongs to each notice's
    stylesheet (see the layout contract).
@@ -39,7 +39,7 @@
 
 /* ---------------------------------------------------------------------------
    Full-canvas status screens ("Loading…", the error screens). They sit on the
-   same ambient wash as the canvas, with the message in a glass card.
+   same plain background as the canvas, with the message in a glass card.
    --------------------------------------------------------------------------- */
 
 /* Full-canvas status/error screen ("Loading…", "Error: …") */
@@ -54,8 +54,6 @@
   text-align: center;
   color: var(--text-primary);
   background-color: var(--editor-bg);
-  background-image: var(--canvas-wash);
-  background-repeat: no-repeat;
 }
 
 /* Full-screen error page — only shown when the initial domain load failed

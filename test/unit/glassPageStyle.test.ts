@@ -64,7 +64,7 @@ describe('glassPageStyle', () => {
 
   it('defines tokens', () => {
     expect(tokens.length).toBeGreaterThan(100);
-    for (const name of ['--glass-surface-2', '--glass-border', '--control-fill', '--text-primary', '--radius-md', '--space-4', '--duration-fast', '--canvas-wash']) {
+    for (const name of ['--glass-surface-2', '--glass-border', '--control-fill', '--text-primary', '--radius-md', '--space-4', '--duration-fast']) {
       expect(tokens.some((t) => t.name === name)).toBe(true);
     }
   });
