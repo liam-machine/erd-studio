@@ -126,35 +126,6 @@ body {
   -webkit-font-smoothing: antialiased;
   scrollbar-width: thin;
   scrollbar-color: var(--glass-scrollbar) transparent;
-  /* The ambient wash, as on the canvas: soft colour fields the cards float over. */
-  /* Fixed to the viewport (so it never scrolls or repaints with the list):
-     the stage blue at the top, violet down the right, teal at the bottom. */
-  --gs-wash:
-    radial-gradient(150% 34% at 0% 0%, var(--ambient-1) 0%, transparent 74%),
-    radial-gradient(110% 40% at 100% 38%, var(--ambient-2) 0%, transparent 72%),
-    radial-gradient(130% 30% at 0% 72%, var(--ambient-1) 0%, transparent 76%),
-    radial-gradient(150% 36% at 30% 100%, var(--ambient-3) 0%, transparent 72%);
-}
-
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image: var(--gs-wash);
-  background-repeat: no-repeat;
-}
-
-/* High contrast zeroes the ambient tokens already; reduced transparency
-   keeps them, so drop the wash here (the canvas does the same). */
-body.vscode-high-contrast::before,
-body.vscode-high-contrast-light::before {
-  background-image: none;
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  body::before { background-image: none; }
 }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -198,7 +169,7 @@ svg.gs-icon {
   display: flex;
   align-items: center;
   padding: var(--space-4) var(--gs-gutter) var(--space-3);
-  /* Clear over the wash at rest; once the list scrolls under it, a frosted
+  /* Clear at rest; once the list scrolls under it, a frosted
      strip with a hairline, so rows never show through the field. */
   border-bottom: 1px solid transparent;
   transition: background-color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard);

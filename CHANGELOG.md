@@ -12,6 +12,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Changed
 
+- **A plain, calmer background.** The blue, violet and teal shading behind the canvas, the glass side panel and ERD Studio's other pages is gone: they sit on your theme's own plain background, with the dot grid on the canvas as before.
 - **Show Me Around makes it clear how to carry on from the draft.** The guide's last card on the draft page had no button of its own and read "3 of 3", so it looked like the end. It is now called **Keep it to continue**, has the button that continues (**Keep as Diagram**, **Keep This Example**, **Save This Example…** or **Open Folder…**) on the card itself, and says the guide goes on from there. The draft page's cards count as "Part 1 · 3 of 3".
 
 ## 2.0.14 — 2026-12-02

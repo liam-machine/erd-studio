@@ -3,10 +3,9 @@
  * routing (`EdgeRouter`, the x-ray `EdgeOverlay`, `LayerLineColour`). Render
  * it as a child of `<ReactFlow>`.
  *
- * The ambient colour wash the dots sit on is CSS, not an element: the
- * canvas root (`.editor-canvas`) paints `--canvas-wash` and the flow area is
- * transparent (styles/theme.css, "Floating shell"). It is static and lives
- * outside the viewport, so panning never repaints it. The dots and the
+ * The dots sit on the plain editor background, painted by the canvas root
+ * (`.editor-canvas`); the flow area is transparent (styles/theme.css,
+ * "Floating shell"). The dots and the
  * minimap take their colours from theme tokens (`--canvas-dot`,
  * `--minimap-mask`, `--minimap-view-stroke`); the minimap's glass tile is
  * styled by `.erd-minimap` in theme.css. Its size follows the canvas

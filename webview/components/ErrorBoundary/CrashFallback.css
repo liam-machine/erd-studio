@@ -1,6 +1,6 @@
 /*
  * The crash screen (CrashFallback.tsx): fills the panel the crash left blank
- * with the canvas's own ambient wash, and puts the message in a raised glass
+ * with the canvas's own plain background, and puts the message in a raised glass
  * card with a red warning badge. Shared by the canvas and the draft page,
  * both of which load theme.css. Glass tokens only.
  */
@@ -16,8 +16,6 @@
   padding: var(--space-6);
 
   background-color: var(--editor-bg);
-  background-image: var(--canvas-wash);
-  background-repeat: no-repeat;
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--text-md);
