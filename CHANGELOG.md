@@ -10,6 +10,11 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ## Unreleased
 
+### Fixed
+
+- **Diagrams no longer freeze VS Code when a DBML language extension is installed and your ERD Studio folder is not called `.erd-studio`.** ERD Studio gives its diagram, table and relationships files their own languages (**DBML Diagram**, **DBML Table**, **DBML Relationships**), so an extension that checks every `.dbml` file you open leaves them alone. That only worked inside a folder called `.erd-studio`: with `erdStudio.semanticDir` set to another folder, such an extension checked each file ERD Studio opened, and on a large diagram VS Code could stop answering for half a minute. The languages now follow the shape of an ERD Studio folder wherever it is, with nothing to set. A `.dbml` file elsewhere that only looks like one (in a folder called `diagrams` or `tables`, say) opens as plain DBML as before.
+
+
 ### Changed
 
 - **The log's "extension host was blocked" line now names more of what ERD Studio was doing.** Reading your dbt project's schema `.yml` files, `catalog.json` and `manifest.json`, building a diagram's Physical tab, checking whether `selectors.yml` is up to date, building the glass side panel, and every action on the canvas (switching to Physical, comparing with dbt, adding tables from dbt…) are now timed. So when the line says no ERD Studio work was running, the hold came from another extension or the computer, and when it was ERD Studio, it says which work. Any of these that takes a second or more gets its own line, with how many files it read.
