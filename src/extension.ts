@@ -267,6 +267,7 @@ import { startHostLagMonitor } from './services/hostLag';
 import { diskSpeedLine, timedSync } from './services/trace';
 import { registerDbmlFormatting } from './providers/dbmlFormattingProvider';
 import { dbmlFileIcon } from './providers/dbmlFileKinds';
+import { guardDbmlLanguages } from './providers/dbmlLanguageGuard';
 import { LOG_CHANNEL_NAME, SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from './services/showLogs';
 import { selectorNameGaps, selectorNameGapsNote, type SelectorNameGap } from './services/dbtCommand';
 import { pickActivationPrompt, SessionPromptGate, type SessionPromptKind } from './services/activationPrompts';
@@ -2090,6 +2091,8 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   const domainTreeView = diagramsView?.view;
   void vscode.commands.executeCommand('setContext', 'erdStudio.hasDbtProject', hasDbt);
   if (!workspaceRoot) {
+    // No project: a .dbml that only its folder's shape labelled a DBML project file is plain DBML.
+    context.subscriptions.push(guardDbmlLanguages(undefined));
     // The only folder stopped being a directory while the look ran: the
     // view made before it goes, and its loading text with it.
     if (diagramsView) {
@@ -2143,6 +2146,9 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     : `ERD Studio: Opened ${workspaceRoot} (no dbt_project.yml: logical-only)`);
 
   const semanticDir = getErdStudioSetting('semanticDir', '.erd-studio');
+  // A .dbml shaped like a project file but outside this project's semantic folder is plain DBML again;
+  // the project's own keep their languages, so an extension keyed on `dbml` never checks them (dbmlLanguageGuard.ts).
+  context.subscriptions.push(guardDbmlLanguages(path.join(workspaceRoot, semanticDir)));
   // Draft-first's staleness (§5.1): bumped by the semantic-dir watchers below for
   // changes that are not ERD Studio's own (the watchers drop own writes), and
   // for ERD Studio's own writes under the semantic dir as each lands (a canvas

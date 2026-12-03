@@ -8,7 +8,12 @@
  * - `<layer>/diagrams/<name>.dbml` → `dbml-diagram` (the canvas opens it);
  * - `<layer>/tables/<schema>/<name>.dbml` → `dbml-table`;
  * - `<layer>/relationships/<name>.dbml` → `dbml-relationships`;
- * - any other `.dbml` (an export, a file outside `.erd-studio`) stays `dbml`.
+ * - any other `.dbml` (an export) stays `dbml`.
+ *
+ * The patterns name `.erd-studio`, then the same shape in any folder, so a
+ * custom `erdStudio.semanticDir` gets the languages too; `dbmlLanguageGuard.ts`
+ * hands a file the shape alone labelled, outside the open project's semantic
+ * folder, back to `dbml` when it opens.
  *
  * The paths in {@link dbmlFileIconPath} are the ones `package.json` names, so
  * the trees and the Explorer draw the same files. Host only (imports `vscode`).

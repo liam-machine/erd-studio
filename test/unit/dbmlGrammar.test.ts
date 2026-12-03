@@ -562,10 +562,15 @@ function vscodeGlob(glob: string): RegExp {
   return new RegExp(`^${re}$`, 'i');
 }
 
-/** The language VS Code gives `filePath`: a matching `filenamePatterns` entry beats an extension. */
+/**
+ * The language VS Code gives `filePath`: a matching `filenamePatterns` entry
+ * beats an extension, and of several matching patterns the longest wins (VS
+ * Code's `getAssociationByPath`).
+ */
 function vscodeLanguageOf(filePath: string): string | undefined {
   const languages = pkg.contributes.languages as Array<{ id: string; filenamePatterns?: string[]; extensions?: string[] }>;
-  const byPattern = languages.find((l) => (l.filenamePatterns ?? []).some((p) => vscodeGlob(p).test(filePath)));
+  const matches = languages.flatMap((l) => (l.filenamePatterns ?? []).filter((p) => vscodeGlob(p).test(filePath)).map((p) => ({ id: l.id, p })));
+  const byPattern = matches.reduce<{ id: string; p: string } | undefined>((best, m) => (!best || m.p.length > best.p.length ? m : best), undefined);
   if (byPattern) return byPattern.id;
   return languages.find((l) => (l.extensions ?? []).some((e) => filePath.toLowerCase().endsWith(e.toLowerCase())))?.id;
 }
@@ -647,17 +652,19 @@ describe('package.json: the dbml languages', () => {
   it('contributes a language for each kind of project file, chosen by path alone (no extensions), each with its own icon', () => {
     expect(languages.map((l) => l.id)).toEqual(LANGUAGE_IDS);
     expect([...DBML_LANGUAGE_IDS].sort()).toEqual([...LANGUAGE_IDS].sort());
-    const kinds: Array<[DbmlFileKind, string, string]> = [
-      ['diagram', 'DBML Diagram', '**/.erd-studio/*/diagrams/*.dbml'],
-      ['table', 'DBML Table', '**/.erd-studio/*/tables/*/*.dbml'],
-      ['relationships', 'DBML Relationships', '**/.erd-studio/*/relationships/*.dbml'],
+    // `.erd-studio` first (the canvas selector's pattern), then the same shape in any folder, so a custom
+    // erdStudio.semanticDir's files get the languages too (dbmlLanguageGuard.ts hands back the rest).
+    const kinds: Array<[DbmlFileKind, string, string[]]> = [
+      ['diagram', 'DBML Diagram', ['**/.erd-studio/*/diagrams/*.dbml', '**/*/diagrams/*.dbml']],
+      ['table', 'DBML Table', ['**/.erd-studio/*/tables/*/*.dbml', '**/*/tables/*/*.dbml']],
+      ['relationships', 'DBML Relationships', ['**/.erd-studio/*/relationships/*.dbml', '**/*/relationships/*.dbml']],
     ];
-    for (const [kind, alias, pattern] of kinds) {
+    for (const [kind, alias, patterns] of kinds) {
       const language = languages.find((l) => l.id === DBML_KIND_LANGUAGE_IDS[kind]);
       expect(language, kind).toEqual({
         id: DBML_KIND_LANGUAGE_IDS[kind],
         aliases: [alias],
-        filenamePatterns: [pattern],
+        filenamePatterns: patterns,
         configuration: './syntaxes/dbml.language-configuration.json',
         icon: dbmlFileIconPath(kind),
       });
@@ -779,6 +786,39 @@ describe('package.json: the dbml languages', () => {
       expect(canvas.test(filePath), filePath).toBe(opens);
     }
   });
+  it('a custom semantic folder\'s files get the project languages by shape, and the canvas selector still names .erd-studio only', () => {
+    const canvas = vscodeGlob(canvasDbmlPattern());
+    // [path, VS Code's language, opens in the canvas from the Explorer]
+    const rows: Array<[string, string, boolean]> = [
+      // A project whose erdStudio.semanticDir is `datamodels`: kept from an extension keyed on `dbml`.
+      ['/p/datamodels/bronze/diagrams/purchasing.dbml', 'dbml-diagram', false],
+      ['/p/datamodels/bronze/tables/sales/orders.dbml', 'dbml-table', false],
+      ['/p/datamodels/bronze/relationships/bronze.dbml', 'dbml-relationships', false],
+      ['C:/Work/xxx/datamodels/bronze/diagrams/purchasing.dbml', 'dbml-diagram', false],
+      // The longest matching pattern wins: under .erd-studio, a schema folder named
+      // relationships or diagrams is still a table folder ...
+      ['/p/.erd-studio/gold/tables/relationships/x.dbml', 'dbml-table', false],
+      ['/p/.erd-studio/gold/tables/diagrams/x.dbml', 'dbml-table', false],
+      // ... and in a custom folder, accepted: `relationships` is the longer shape, so the table shows the
+      // relationships icon. Either way it is a project language, so a `dbml` extension skips it.
+      ['/p/datamodels/gold/tables/relationships/x.dbml', 'dbml-relationships', false],
+      // Shapes alone cannot tell an ERD Studio folder: these are labelled by VS Code and handed back to
+      // plain dbml when they open unless they are in the open project's semantic folder (dbmlLanguageGuard).
+      ['/p/docs/diagrams/schema.dbml', 'dbml-diagram', false],
+      // Still plain dbml: an export, a file at a diagrams/ folder's depth below, a .dbml at the root.
+      ['/p/exports/sales.dbml', 'dbml', false],
+      ['/p/datamodels/gold/diagrams/a/b.dbml', 'dbml', false],
+      ['/sales.dbml', 'dbml', false],
+    ];
+    for (const [filePath, language, opens] of rows) {
+      expect(vscodeLanguageOf(filePath), filePath).toBe(language);
+      expect(canvas.test(filePath), filePath).toBe(opens);
+    }
+    // A tie (both patterns are 20 characters): VS Code's registration order picks the table or the
+    // diagram language. Either is a project language, so only the icon is at stake.
+    expect(['dbml-table', 'dbml-diagram']).toContain(vscodeLanguageOf('/p/datamodels/gold/tables/diagrams/x.dbml'));
+  });
+
   it('the language configuration is valid: its regexes compile and brackets indent', () => {
     const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));
     expect(config.comments).toEqual({ lineComment: '//', blockComment: ['/*', '*/'] });
