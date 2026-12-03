@@ -129,7 +129,23 @@ export interface HarnessInstallResult {
   error?: string;
   /** The failure's errno (`EACCES`, `ENOSPC`, …) when it had one: usage telemetry's write class, never a path. */
   errno?: string;
-  /** Workspace-relative (POSIX) paths this install wrote, set on success. */
+  /**
+   * On failure: the file or folder the write was refused at (`err.path`, an
+   * absolute path), when the error named one. What the failure message names
+   * (project-relative) and Show Folder reveals (#388).
+   */
+  failedPath?: string;
+  /**
+   * On failure: whether this install had already written or removed some of
+   * the target's files before it failed, so the target is left part-updated
+   * (#388). Never set on success.
+   */
+  partial?: boolean;
+  /**
+   * Workspace-relative (POSIX) paths this install wrote, set on success only:
+   * a failure says whether it left some written (`partial`), so the Welcome
+   * panel never lists a failed install's files as installed.
+   */
   filesWritten?: string[];
   /**
    * Workspace-relative (POSIX) paths this install removed: in a root without
@@ -1690,6 +1706,11 @@ export class HarnessService {
       && alreadyExisted && fileState(filePath) === 'unmanaged';
     // A file from a newer ERD Studio (a teammate's) is never replaced with older text.
     const primaryNewer = alreadyExisted && target.id !== 'codex' && fileState(filePath) === 'newer';
+    // Filled as each file lands (not when a step returns), so a failure part-way
+    // knows whether it left the target part-updated (#388).
+    const filesWritten: string[] = [];
+    const filesRemoved: string[] = [];
+    const rel = (p: string) => path.relative(workspaceRoot, p).split(path.sep).join('/');
 
     try {
       // Ensure parent directory exists
@@ -1715,10 +1736,11 @@ export class HarnessService {
             success: true,
             filePath,
             alreadyExisted: true,
-            filesWritten: this.writeCodexCompanions(workspaceRoot, { repairOnly: true, replaceUnmanaged: false, dbt }),
+            filesWritten: this.writeCodexCompanions(workspaceRoot, { repairOnly: true, replaceUnmanaged: false, dbt }, filesWritten),
           };
         }
         fs.writeFileSync(filePath, mergeCodexContent(existing, content), 'utf-8');
+        filesWritten.push(rel(filePath));
       } else if (keepPrimary || primaryNewer) {
         // "Keep mine": the user's SKILL.md stays exactly as it is; a newer one too.
       } else if (alreadyExisted && !overwrite) {
@@ -1731,19 +1753,16 @@ export class HarnessService {
         };
       } else {
         fs.writeFileSync(filePath, content, 'utf-8');
+        filesWritten.push(rel(filePath));
       }
-
-      const rel = (p: string) => path.relative(workspaceRoot, p).split(path.sep).join('/');
-      const filesWritten: string[] = keepPrimary || primaryNewer ? [] : [rel(filePath)];
 
       // Codex's region points at the DBML and YAML/JSON parts: they come with it (§7.3).
       if (target.id === 'codex') {
-        filesWritten.push(...this.writeCodexCompanions(workspaceRoot, { repairOnly: false, replaceUnmanaged: options.replaceUnmanagedCompanions === true, dbt }));
+        this.writeCodexCompanions(workspaceRoot, { repairOnly: false, replaceUnmanaged: options.replaceUnmanagedCompanions === true, dbt }, filesWritten);
       }
 
       // Companion files for the two skill targets
       let setupDirExisted = true;
-      const filesRemoved: string[] = [];
       if (skillTarget) {
         const paths = skillTargetPaths(skillTarget, dbt);
         // SYNC.md (dbt projects only), DBML.md, LEGACY.md — loaded on demand
@@ -1785,7 +1804,7 @@ export class HarnessService {
         // Checked before writing so the ignore step below knows whether
         // this is the directory's first appearance (upgraders included).
         setupDirExisted = fs.existsSync(path.join(workspaceRoot, paths.setupDir));
-        filesWritten.push(...this.writeSetupSkill(workspaceRoot, skillTarget, options.replaceUnmanagedSetupSkill === true, dbt, filesRemoved));
+        this.writeSetupSkill(workspaceRoot, skillTarget, options.replaceUnmanagedSetupSkill === true, dbt, filesRemoved, filesWritten);
       }
 
       // Add to .gitignore on first install only — subsequent updates and
@@ -1827,6 +1846,7 @@ export class HarnessService {
       };
     } catch (err) {
       const errno = errnoOf(err);
+      const failedAt = errPath(err);
       return {
         target,
         success: false,
@@ -1834,6 +1854,8 @@ export class HarnessService {
         alreadyExisted,
         error: err instanceof Error ? err.message : String(err),
         ...(errno ? { errno } : {}),
+        ...(failedAt ? { failedPath: failedAt } : {}),
+        partial: filesWritten.length > 0 || filesRemoved.length > 0,
       };
     }
   }
@@ -1846,10 +1868,14 @@ export class HarnessService {
    * the user confirmed Replace (`replaceUnmanaged`), and a newer one (a
    * teammate's) is never replaced. `repairOnly` writes only a missing or
    * outdated one (one written for the other kind of root counts as
-   * outdated). Returns the workspace-relative paths written.
+   * outdated). Returns the workspace-relative paths written, each also pushed
+   * onto `written` as it lands (so a failure part-way still counts it).
    */
-  private writeCodexCompanions(workspaceRoot: string, options: { repairOnly: boolean; replaceUnmanaged: boolean; dbt: boolean }): string[] {
-    const written: string[] = [];
+  private writeCodexCompanions(
+    workspaceRoot: string,
+    options: { repairOnly: boolean; replaceUnmanaged: boolean; dbt: boolean },
+    written: string[] = [],
+  ): string[] {
     for (const [relativePath, generate] of CODEX_COMPANIONS) {
       const filePath = path.join(workspaceRoot, ...relativePath.split('/'));
       const state = fileState(filePath, options.dbt);
@@ -1873,15 +1899,22 @@ export class HarnessService {
    * false) the dbt-only references are not written, and a copy of one (or
    * of a renamed one under its dbt name) whose text ERD Studio shipped is
    * removed, its path pushed onto `removed`; any other file there is left
-   * alone. Returns the workspace-relative paths written.
+   * alone. Each path written is pushed onto `written` as it lands, so a
+   * failure part-way still counts it.
    */
-  private writeSetupSkill(workspaceRoot: string, target: SkillHarnessTarget, replaceUnmanaged: boolean, dbt: boolean, removed: string[]): string[] {
+  private writeSetupSkill(
+    workspaceRoot: string,
+    target: SkillHarnessTarget,
+    replaceUnmanaged: boolean,
+    dbt: boolean,
+    removed: string[],
+    written: string[],
+  ): void {
     const paths = skillTargetPaths(target, dbt);
     const state = fileState(path.join(workspaceRoot, paths.setupSkill));
     if ((!replaceUnmanaged && state === 'unmanaged') || state === 'newer') {
-      return [];
+      return;
     }
-    const written: string[] = [];
     for (const [relativePath, content] of this.setupSkillFiles(target, { dbt })) {
       const filePath = path.join(workspaceRoot, ...paths.setupDir.split('/'), ...relativePath.split('/'));
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -1889,7 +1922,6 @@ export class HarnessService {
       written.push(`${paths.setupDir}/${relativePath}`);
     }
     if (!dbt) { removed.push(...this.removeFiles(workspaceRoot, this.dbtLeftovers(workspaceRoot, target).setup)); }
-    return written;
   }
 
   /**
@@ -2255,6 +2287,7 @@ export class HarnessService {
     }
 
     const filesWritten: string[] = [];
+    const installedTargets: SkillHarnessTarget[] = [];
     for (const t of targets) {
       if (upToDate(t)) { continue; }
       const target = HARNESS_TARGETS.find((h) => h.id === t)!;
@@ -2271,8 +2304,12 @@ export class HarnessService {
         return {
           status: 'failed', unmanaged: [], filesWritten, targets, ...skipped, error: result.error,
           failedTarget: t, ...(result.errno ? { errno: result.errno } : {}),
+          ...(result.failedPath ? { failedPath: result.failedPath } : {}),
+          partial: result.partial === true,
+          installedTargets,
         };
       }
+      installedTargets.push(t);
     }
     // Every folder was current but a hook was missing (removed, or a new assistant appeared).
     for (const f of this.installAssistantHooks(workspaceRoot, hookAssistants)) {
@@ -2468,6 +2505,19 @@ export class HarnessService {
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf-8');
     return true;
   }
+}
+
+/**
+ * The path a Node `fs` error names (`err.path`), when it names one, moved up
+ * to the first part that does not exist: a recursive `mkdir` names the whole
+ * path it was asked to make, so its parent is the folder that refused it.
+ */
+function errPath(err: unknown): string | undefined {
+  const p = err && typeof err === 'object' && 'path' in err ? (err as { path: unknown }).path : undefined;
+  if (typeof p !== 'string' || p.length === 0) return undefined;
+  let at = p;
+  while (!fs.existsSync(path.dirname(at)) && path.dirname(at) !== at) at = path.dirname(at);
+  return at;
 }
 
 /** A Node error's `code` (`EACCES`, `ENOSPC`, …), when it has a short upper-case one. */
