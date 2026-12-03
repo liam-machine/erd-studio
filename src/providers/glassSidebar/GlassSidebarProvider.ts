@@ -47,7 +47,11 @@ import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { registerCommand } from '../../commands/heldCommands';
 
-import { log } from '../../services/logger';
+import { createLogger, log } from '../../services/logger';
+import { timedSync } from '../../services/trace';
+
+/** Timings of building the glass side panel's state (what held the extension host, and why). */
+const sidePanelLog = createLogger('Side Panel');
 import type { LibraryDragRelease } from '../../types/messages';
 import { validateDragReleasePayload } from '../payloadValidation';
 import { describeFilterOutcome, type FilterNoun, type FilterOutcome } from '../../services/treeSearch';
@@ -1145,6 +1149,12 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
   private post(): void {
     if (!this.view || !this.ready || !this.view.visible) return;
     if (this.postTimer) { clearTimeout(this.postTimer); this.postTimer = undefined; }
+    // Every shown row, built and compared as JSON in one go: timed, so the host-lag monitor names it.
+    timedSync(sidePanelLog, 'Built the side panel\'s state', () => this.postNow());
+  }
+
+  private postNow(): void {
+    if (!this.view) return;
     const { sections, ...rest } = this.snapshot();
     const last = this.lastPosted;
     const json = sections.map(({ nodes, ...head }) => ({ head: JSON.stringify(head), nodes: JSON.stringify(nodes) }));

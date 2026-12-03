@@ -446,6 +446,9 @@ export const LOGGED_ERROR_AREAS: Readonly<Record<string, LoggedErrorArea>> = {
   'Parse Pool': 'Other',
   Selectors: 'Other',
   Watcher: 'Other',
+  // The dbt project's files and the Physical tab built from them; the glass side panel's state (timing lines only).
+  dbt: 'Other',
+  'Side Panel': 'Other',
   // Tags of unscoped log lines
   'ERD Studio': 'Other',
   SemanticEditorProvider: 'Canvas',

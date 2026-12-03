@@ -33,7 +33,11 @@ import type { CompositeForeignKey } from '../types/manifest';
 import { readMeta, type Meta } from '@erd-studio/core';
 import { normaliseName, parseRefModelName, parseSourceCall, unquoteIdentifier } from './nameUtils';
 import { defaultDbtProjectConfig, type DbtProjectConfig } from './dbtProjectConfig';
-import { log } from './logger';
+import { createLogger, log } from './logger';
+import { fsCheck, timedSync } from './trace';
+
+/** Timings of reading the dbt project's files (what held the extension host, and why). */
+const dbtLog = createLogger('dbt');
 
 /**
  * Directories to skip during filesystem walk. Mirrors LegacyTagCleanupService.
@@ -241,6 +245,18 @@ export class YmlParserService {
   // ---------------------------------------------------------------------------
 
   private async parseAllYmlFiles(projectPath: string): Promise<YmlData> {
+    // One synchronous stretch (a walk of the project, then a parse of every
+    // schema file): timed, so the host-lag monitor names it when it holds the host.
+    let counted = { yml: 0, source: 0 };
+    return timedSync(
+      dbtLog,
+      `Read the dbt project's schema yml files in ${projectPath}`,
+      () => this.parseAllYmlFilesNow(projectPath, (yml, source) => { counted = { yml, source }; }),
+      (data) => `${counted.yml} yml file(s), ${counted.source} model/seed/snapshot file(s) listed, ${data.models.size} model(s), ${data.sources?.length ?? 0} source table(s)`,
+    );
+  }
+
+  private parseAllYmlFilesNow(projectPath: string, listed: (yml: number, source: number) => void): YmlData {
     const models = new Map<string, YmlModelInfo>();
     const relationshipTests: YmlRelationshipTest[] = [];
     const uniqueColumns = new Map<string, Set<string>>();
@@ -253,6 +269,7 @@ export class YmlParserService {
     // One walk finds both the schema .yml files and the source files that
     // define models, seeds and snapshots.
     const { ymlFiles, resourceYmlFiles, sourceFilePaths } = this.findProjectFiles(projectPath);
+    listed(ymlFiles.length + resourceYmlFiles.length, sourceFilePaths.length);
 
     for (const filePath of ymlFiles) {
       try {
@@ -428,7 +445,7 @@ export class YmlParserService {
   private walkDir(dir: string, ymlFiles: string[], sourceFiles: string[]): void {
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = fsCheck(() => fs.readdirSync(dir, { withFileTypes: true }));
     } catch {
       return; // permission error or deleted dir — skip
     }

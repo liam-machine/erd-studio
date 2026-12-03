@@ -49,7 +49,11 @@ import { normaliseName } from './nameUtils';
 import type { TableId } from '../types/tableId';
 import { sameName } from '../types/naming';
 import { catalogNodeFor, resolveColumnType } from './columnTypes';
-import { log } from './logger';
+import { createLogger, log } from './logger';
+import { timedSync } from './trace';
+
+/** Timings of reading the dbt project's files and building the Physical tab from them. */
+const dbtLog = createLogger('dbt');
 
 // The pure domain parsing lives in @erd-studio/core; these are re-exported so
 // existing imports of this module keep working.
@@ -1121,7 +1125,25 @@ export class SubjectAreaService {
     return out;
   }
 
+  /**
+   * The Physical tab of a diagram: what the dbt project holds for its tables.
+   * Timed, so the host-lag monitor names it when a large diagram holds the host.
+   */
   buildPhysicalSubjectArea(
+    unifiedDomain: UnifiedSubjectArea,
+    ymlData: YmlData,
+    manifest?: ManifestData,
+    catalog?: CatalogData,
+  ): DisplaySubjectArea {
+    return timedSync(
+      dbtLog,
+      `Built the Physical tab of the diagram ${unifiedDomain.domain}`,
+      () => this.buildPhysicalSubjectAreaNow(unifiedDomain, ymlData, manifest, catalog),
+      (display) => `${display.models.length} table(s)`,
+    );
+  }
+
+  private buildPhysicalSubjectAreaNow(
     unifiedDomain: UnifiedSubjectArea,
     ymlData: YmlData,
     manifest?: ManifestData,

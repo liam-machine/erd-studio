@@ -29,7 +29,11 @@ import type {
   CatalogNodeInfo,
   CatalogResourceType,
 } from '../types/catalog';
-import { log } from './logger';
+import { createLogger, log } from './logger';
+import { formatBytes, timedSync } from './trace';
+
+/** Timings of reading the dbt project's files. */
+const dbtLog = createLogger('dbt');
 
 /**
  * Upper bound on a catalog we are willing to read into memory. A catalog is
@@ -157,7 +161,13 @@ export class CatalogService {
         return undefined;
       }
       const raw = await fs.promises.readFile(catalogPath, 'utf-8');
-      return extractCatalogData(JSON.parse(raw) as Record<string, unknown>);
+      // Parsed on the extension host (a catalog is far smaller than a manifest): timed, so a large one is named.
+      return timedSync(
+        dbtLog,
+        `Parsed ${catalogPath}`,
+        () => extractCatalogData(JSON.parse(raw) as Record<string, unknown>),
+        () => formatBytes(stat.size),
+      );
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code !== 'ENOENT') {
