@@ -41,7 +41,7 @@ import {
   topLevel,
   type AstNode,
 } from './parser.js';
-import { readRelationshipsDbml } from './readRelationships.js';
+import { readRelationshipsParsed } from './readRelationships.js';
 import { applyTextEdits, applyTextEditsTracked, attachedStart, closeCutGaps, cutEdit, eolOf, headerEnd, leadingCommentEnd, lineEndOf, nextLineStart, refuseOverlaps, type TextEdit } from './splice.js';
 
 /** One relationship unit: a Ref line (a composite is one unit), canonical (`from` is the foreign-key table). */
@@ -620,7 +620,8 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
     return stored.relationships.map((r) => ({ ...r, fromModel: owner, toModel: target }));
   };
   if (oldText !== null) {
-    const reading = readRelationshipsDbml(text, parser);
+    // One parse of the old text: its reading, and the tree the splice below works on (#397).
+    const { reading, parsed } = readRelationshipsParsed(text, parser);
     if (edit.identify) {
       const identify = edit.identify;
       const folder = dirnamePosix(file);
@@ -674,9 +675,9 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
       const where = problem?.line !== undefined && !/^line \d/i.test(message) ? `line ${problem.line}: ` : '';
       refuse(file, `Fix the DBML in ${file} first (${where}${message}). ERD Studio never rewrites a file it cannot read.`, problem?.line);
     }
-    // The tree alone, as `readRelationshipsDbml` just read it (a lex and parse: binding a large file's
-    // `use` lines is most of a compile, and a compile would be kept in the compile cache).
-    ast = parseSyntax(text, parser).ast;
+    // The tree the reading was made from (a lex and parse, no binding: binding a large file's `use`
+    // lines is most of a compile, and a compile would be kept in the compile cache).
+    ast = (parsed ?? parseSyntax(text, parser)).ast;
     const refNodes = new Map<number, AstNode>();
     for (const node of topLevel(ast)) if (lower(elementType(node) ?? '') === 'ref') refNodes.set(node.start, node);
     for (const stored of reading.refs) {

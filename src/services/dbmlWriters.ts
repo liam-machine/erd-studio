@@ -42,6 +42,7 @@ import {
   editSubjectAreaDbml as spliceSubjectArea,
   editTableDbml as spliceTable,
   formatDbml,
+  isCanonicalDbml,
   renderNewSubjectAreaDbml as renderSubjectArea,
   renderNewTableDbml as renderTable,
 } from '@erd-studio/core/dbml';
@@ -58,15 +59,20 @@ const log = createLogger('dbml');
  * the formatter declines; the text then comes back as it is.
  */
 export function formatWrittenDbml(text: string, file: string): string {
+  return formatWritten(text, file).text;
+}
+
+/** {@link formatWrittenDbml}, saying whether the text came back in the canonical layout (the formatter did not decline it). */
+function formatWritten(text: string, file: string): { text: string; canonical: boolean } {
   const result = formatDbml(text);
   if (result.skipped) {
     const why = result.skipped === 'parse-errors'
       ? `${result.errors?.length ?? 0} syntax error${result.errors?.length === 1 ? '' : 's'}${result.errors?.[0] ? ` (first: line ${result.errors[0].line}: ${result.errors[0].message})` : ''}`
       : `its self-check failed${result.detail ? ` (${result.detail})` : ''}`;
     log.info(`${file} was written without formatting: ${why}.`);
-    return text;
+    return { text, canonical: false };
   }
-  return result.text;
+  return { text: result.text, canonical: true };
 }
 
 /**
@@ -80,10 +86,32 @@ export function canonicalDbml(text: string): string | undefined {
   return result.skipped ? undefined : result.text;
 }
 
+/**
+ * Texts this module last found or made in the canonical layout, most recent
+ * last (#397). Whether a text is canonical depends on the text alone, so
+ * an edit whose old text is one ERD Studio just wrote (the usual case: the
+ * file it saved a moment ago) answers {@link isCanonical} without formatting
+ * the whole file again, which on a 30,000-Ref relationships file is a
+ * quarter of a second or more. A text the user or a save participant changed
+ * is a different string and is formatted as before.
+ */
+const knownCanonical: string[] = [];
+const KNOWN_CANONICAL_MAX = 8;
+
+/** Remember `text` as in the canonical layout ({@link knownCanonical}). */
+function rememberCanonical(text: string): void {
+  const at = knownCanonical.indexOf(text);
+  if (at !== -1) knownCanonical.splice(at, 1);
+  knownCanonical.push(text);
+  if (knownCanonical.length > KNOWN_CANONICAL_MAX) knownCanonical.shift();
+}
+
 /** Whether `text` is already in the canonical layout (the formatter reads it and would change nothing). */
 function isCanonical(text: string): boolean {
-  const result = formatDbml(text);
-  return !result.skipped && result.text === text;
+  if (knownCanonical.includes(text)) return true;
+  const canonical = isCanonicalDbml(text);
+  if (canonical) rememberCanonical(text);
+  return canonical;
 }
 
 /** `text` with runs of white space as one space and none at either end: a line as the formatter sees it. */
@@ -100,7 +128,8 @@ const squeezed = (line: string): string => line.replace(/\s+/g, ' ').trim();
  * as spliced.
  */
 function formatTouchedLines(oldText: string, out: string, file: string): string {
-  const formatted = linesOf(formatWrittenDbml(out, file));
+  const whole = formatWritten(out, file);
+  const formatted = linesOf(whole.text);
   const lines = linesOf(out);
   if (formatted.length !== lines.length) return out;
   const oldLineAt = new Map<number, number>();
@@ -121,7 +150,10 @@ function formatTouchedLines(oldText: string, out: string, file: string): string 
   for (let i = 0; i < lines.length; i++) {
     if (!touched.has(i) && squeezed(formatted[i]) !== squeezed(lines[i])) return out;
   }
-  return lines.map((line, i) => (touched.has(i) ? formatted[i] : line)).join('');
+  const result = lines.map((line, i) => (touched.has(i) ? formatted[i] : line)).join('');
+  // The formatter's own output is canonical (it is idempotent): the next edit of this text need not check it.
+  if (whole.canonical && result === whole.text) rememberCanonical(result);
+  return result;
 }
 
 /**
