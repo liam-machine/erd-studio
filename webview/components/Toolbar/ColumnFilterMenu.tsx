@@ -2,10 +2,12 @@
  * ColumnFilterMenu — the toolbar's Columns control: one button that says
  * which columns every table shows, and the checklist it opens.
  *
- *   - All columns
  *   - any of primary keys, foreign keys and natural (business) keys, plus the
  *     columns whose name matches a pattern: a column is shown when it matches
  *     any rule that is ticked
+ *   - a pattern of `*`: every column (the `all` level). There is no separate
+ *     "All columns" tick (#408): it showed the same columns as `*` by a
+ *     second route.
  *   - nothing ticked: table names only
  *
  * It replaced the Names / Keys / All switch (#359), and drives the same
@@ -22,6 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   COLUMN_NAME_PATTERN_MAX,
   columnNameTerms,
+  normaliseColumnFilter,
   resolveVisibleColumns,
   type ColumnFilter,
   type TableDetail,
@@ -46,9 +49,19 @@ export const COLUMN_FILTER_RULES: ReadonlyArray<{ key: KeyRule; label: string; b
 
 const NO_RULES: Rules = { primaryKeys: false, foreignKeys: false, naturalKeys: false, namePattern: '' };
 
+/** What the name box holds at the `all` level. */
+export const ALL_COLUMNS_PATTERN = '*';
+
+/** Whether `pattern` has a term of only `*`, which matches every column name. */
+export function matchesEveryName(pattern: string): boolean {
+  return columnNameTerms(pattern).some((term) => /^\*+$/.test(term));
+}
+
 /**
  * The rules the checklist shows as ticked. At `name` nothing is; otherwise
- * the filter, where null is the three key kinds and no pattern.
+ * the filter, where null is the three key kinds and no pattern. At `all` the
+ * key ticks are the filter's, kept for when the pattern is cleared, and the
+ * pattern is `*`.
  */
 function rulesOf(level: TableDetail | null, filter: ColumnFilter | null): Rules {
   if (level === 'name') return NO_RULES;
@@ -56,7 +69,7 @@ function rulesOf(level: TableDetail | null, filter: ColumnFilter | null): Rules 
     primaryKeys: filter?.primaryKeys !== false,
     foreignKeys: filter?.foreignKeys !== false,
     naturalKeys: filter?.naturalKeys !== false,
-    namePattern: filter?.namePattern ?? '',
+    namePattern: level === 'all' ? ALL_COLUMNS_PATTERN : filter?.namePattern ?? '',
   };
 }
 
@@ -86,7 +99,6 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
   const setColumnFilter = useEditorStore((s) => s.setColumnFilter);
   const setTableDetail = useEditorStore((s) => s.setTableDetail);
   const nodes = useEditorStore((s) => s.nodes ?? NO_NODES);
-  const all = level === 'all';
   const current = rulesOf(level, filter);
 
   // The box keeps its own text and hands it on shortly after the last
@@ -108,10 +120,18 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
     [setTableDetail],
   );
 
-  /** Show the columns `rules` match: the `keys` level under that filter, or names only when no rule is on. */
+  /**
+   * Show the columns `rules` match: every column when the pattern matches
+   * every name, names only when no rule is on, otherwise the `keys` level
+   * under that filter. At `all` the filter keeps only the key ticks, so a
+   * later move to `keys` never carries a `*` that shows everything.
+   */
   const apply = useCallback(
     (rules: Rules) => {
-      if (hasNoRule(rules)) {
+      if (matchesEveryName(rules.namePattern)) {
+        setColumnFilter(normaliseColumnFilter({ ...rules, namePattern: '' }));
+        goTo('all');
+      } else if (hasNoRule(rules)) {
         setColumnFilter(null);
         goTo('name');
       } else {
@@ -126,7 +146,6 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
     (value: string) => {
       cancelTimer();
       const state = useEditorStore.getState();
-      if ((state.tableDetail ?? null) === 'all') return;
       const latest = rulesOf(state.tableDetail ?? null, state.columnFilter ?? null);
       if (latest.namePattern !== value) apply({ ...latest, namePattern: value });
     },
@@ -155,17 +174,6 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
     // The pattern as typed, in case its pause has not run out yet.
     cancelTimer();
     apply({ ...current, namePattern: text, [key]: !current[key] });
-  };
-
-  const toggleAll = () => {
-    cancelTimer();
-    if (!all) {
-      goTo('all');
-    } else if (hasNoRule(rulesOf('keys', filter))) {
-      goTo('name');
-    } else {
-      goTo('keys');
-    }
   };
 
   const keysOnly = () => {
@@ -211,33 +219,25 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
         }
       }}
     >
-      <label className="column-filter__rule column-filter__rule--all">
-        <input type="checkbox" className="column-filter__checkbox" checked={all} onChange={toggleAll} />
-        <span className="column-filter__rule-label">All columns</span>
-      </label>
-      <div className="column-filter__heading">
-        {all ? 'Untick to choose which columns to show:' : 'Show a column when it is any of:'}
-      </div>
+      <div className="column-filter__heading">Show a column when it is any of:</div>
       {COLUMN_FILTER_RULES.map((rule) => (
-        <label key={rule.key} className={`column-filter__rule${all ? ' column-filter__rule--off' : ''}`}>
+        <label key={rule.key} className="column-filter__rule">
           <input
             type="checkbox"
             className="column-filter__checkbox"
             checked={current[rule.key]}
-            disabled={all}
             onChange={() => toggleRule(rule.key)}
           />
           <span className="column-filter__rule-label">{rule.label}</span>
           <span className="column-filter__badge" aria-hidden="true">{rule.badge}</span>
         </label>
       ))}
-      <label className={`column-filter__pattern${all ? ' column-filter__rule--off' : ''}`}>
+      <label className="column-filter__pattern">
         <span className="column-filter__pattern-label">Name matches</span>
         <input
           type="text"
           className="column-filter__input"
           value={text}
-          disabled={all}
           maxLength={COLUMN_NAME_PATTERN_MAX}
           placeholder="e.g. date, *_at, etl_*"
           spellCheck={false}
@@ -253,8 +253,8 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
       </label>
       <div className="column-filter__hint">
         A name matches anywhere in the column name. Separate names with commas;{' '}
-        <code>*</code> stands for any text, <code>?</code> for one character. With nothing ticked,
-        tables show their names only.
+        <code>*</code> stands for any text, <code>?</code> for one character, so <code>*</code> on
+        its own shows every column. With nothing ticked, tables show their names only.
       </div>
       <div className="column-filter__footer">
         <span className="column-filter__summary" role="status">

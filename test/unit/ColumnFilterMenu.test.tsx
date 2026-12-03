@@ -2,9 +2,10 @@
 /**
  * ColumnFilterMenu — the toolbar's Columns control (#359), which replaced
  * the Names / Keys / All switch: one button saying what the tables show, and
- * a checklist of All columns, the three key kinds and a name pattern. A
- * column is shown when it matches any rule that is ticked; nothing ticked is
- * table names only. It drives the table detail level and the column filter,
+ * a checklist of the three key kinds and a name pattern. A column is shown
+ * when it matches any rule that is ticked; a pattern of `*` is every column
+ * (#408: no separate "All columns" tick); nothing ticked is table names
+ * only. It drives the table detail level and the column filter,
  * and posts nothing to the host.
  */
 import { readFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ vi.mock('../../webview/hooks/useVsCodeApi', () => ({
 }));
 
 import {
-  ColumnFilterMenu, COLUMN_PATTERN_DEBOUNCE_MS, describeColumns,
+  ColumnFilterMenu, COLUMN_PATTERN_DEBOUNCE_MS, describeColumns, matchesEveryName,
 } from '../../webview/components/Toolbar/ColumnFilterMenu';
 import { useEditorStore } from '../../webview/store/editorStore';
 
@@ -55,7 +56,7 @@ const pattern = () => screen.getByRole('textbox', { name: 'Name matches' }) as H
 const state = () => useEditorStore.getState();
 const filter = () => state().columnFilter ?? null;
 const level = () => state().tableDetail ?? null;
-const ticks = () => [box('All columns').checked, box('Primary keys').checked, box('Foreign keys').checked, box('Natural').checked];
+const ticks = () => [box('Primary keys').checked, box('Foreign keys').checked, box('Natural').checked];
 const summary = () => screen.getByRole('status').textContent;
 
 describe('ColumnFilterMenu: the button', () => {
@@ -98,25 +99,48 @@ describe('ColumnFilterMenu: the three levels the switch had', () => {
   it('Keys: the three key kinds ticked', () => {
     render(<ColumnFilterMenu />);
     open();
-    expect(ticks()).toEqual([false, true, true, true]);
+    expect(ticks()).toEqual([true, true, true]);
     expect(pattern().value).toBe('');
     expect(summary()).toBe('4 columns in 2 of 3 tables');
   });
 
-  it('All: "All columns" ticked, the rules set aside until it is unticked', () => {
+  it('All: there is no "All columns" tick; a name pattern of * is every column', () => {
     render(<ColumnFilterMenu />);
     open();
-    fireEvent.click(box('All columns'));
+    expect(screen.queryByRole('checkbox', { name: /All columns/ })).toBeNull();
+
+    fireEvent.change(pattern(), { target: { value: '*' } });
+    fireEvent.keyDown(pattern(), { key: 'Enter' });
 
     expect(level()).toBe('all');
-    expect(box('All columns').checked).toBe(true);
-    expect(box('Primary keys').disabled).toBe(true);
-    expect(pattern().disabled).toBe(true);
+    expect(button().textContent).toBe('ColumnsAll');
     expect(summary()).toBe('8 columns in 3 of 3 tables');
-
-    fireEvent.click(box('All columns'));
-    expect(level()).toBe('keys');
+    // The filter keeps the key ticks only, so it never carries the * to `keys`.
+    expect(filter()).toBeNull();
     expect(box('Primary keys').disabled).toBe(false);
+    expect(pattern().disabled).toBe(false);
+
+    fireEvent.change(pattern(), { target: { value: '' } });
+    fireEvent.keyDown(pattern(), { key: 'Enter' });
+    expect(level()).toBe('keys');
+    expect(ticks()).toEqual([true, true, true]);
+  });
+
+  it('a diagram already at All opens with * in the box', () => {
+    act(() => { state().setTableDetail('all'); });
+    render(<ColumnFilterMenu />);
+    open();
+    expect(pattern().value).toBe('*');
+    expect(ticks()).toEqual([true, true, true]);
+  });
+
+  it('at All a key tick still changes, and the * keeps every column showing', () => {
+    act(() => { state().setTableDetail('all'); });
+    render(<ColumnFilterMenu />);
+    open();
+    fireEvent.click(box('Primary keys'));
+    expect(level()).toBe('all');
+    expect(filter()).toEqual({ primaryKeys: false, foreignKeys: true, naturalKeys: true, namePattern: '' });
   });
 
   it('Names only: nothing ticked', () => {
@@ -128,7 +152,7 @@ describe('ColumnFilterMenu: the three levels the switch had', () => {
     fireEvent.click(box('Natural'));
 
     expect(level()).toBe('name');
-    expect(ticks()).toEqual([false, false, false, false]);
+    expect(ticks()).toEqual([false, false, false]);
     expect(summary()).toBe('0 columns in 0 of 3 tables');
     expect(button().textContent).toBe('ColumnsNames only');
   });
@@ -137,7 +161,7 @@ describe('ColumnFilterMenu: the three levels the switch had', () => {
     act(() => { state().setTableDetail('name'); });
     render(<ColumnFilterMenu />);
     open();
-    expect(ticks()).toEqual([false, false, false, false]);
+    expect(ticks()).toEqual([false, false, false]);
 
     fireEvent.click(box('Foreign keys'));
 
@@ -146,13 +170,19 @@ describe('ColumnFilterMenu: the three levels the switch had', () => {
     expect(summary()).toBe('1 column in 1 of 3 tables');
   });
 
-  it('unticking All goes back to the rules that were chosen, or to names only when there were none', () => {
+  it('clearing the * goes back to the rules that were chosen, or to names only when there were none', () => {
     act(() => { state().setColumnFilter({ primaryKeys: false, naturalKeys: false }); state().setTableDetail('all'); });
     render(<ColumnFilterMenu />);
     open();
-    fireEvent.click(box('All columns'));
+    fireEvent.change(pattern(), { target: { value: '' } });
+    fireEvent.keyDown(pattern(), { key: 'Enter' });
     expect(level()).toBe('keys');
-    expect(ticks()).toEqual([false, false, true, false]);
+    expect(ticks()).toEqual([false, true, false]);
+
+    act(() => { state().setColumnFilter({ primaryKeys: false, foreignKeys: false, naturalKeys: false }); state().setTableDetail('all'); });
+    fireEvent.change(pattern(), { target: { value: '' } });
+    fireEvent.keyDown(pattern(), { key: 'Enter' });
+    expect(level()).toBe('name');
   });
 
   it('"Keys only" goes back to the three key kinds from anywhere', () => {
@@ -169,7 +199,9 @@ describe('ColumnFilterMenu: the three levels the switch had', () => {
     expect(pattern().value).toBe('');
     expect(keysOnly.disabled).toBe(true);
 
-    fireEvent.click(box('All columns'));
+    fireEvent.change(pattern(), { target: { value: '*' } });
+    fireEvent.keyDown(pattern(), { key: 'Enter' });
+    expect(level()).toBe('all');
     expect(keysOnly.disabled).toBe(false);
     fireEvent.click(keysOnly);
     expect(level()).toBe('keys');
@@ -240,7 +272,7 @@ describe('ColumnFilterMenu: rules and the name pattern', () => {
     act(() => { state().setColumnFilter({ primaryKeys: false, namePattern: 'date, *_at' }); });
     render(<ColumnFilterMenu />);
     open();
-    expect(ticks()).toEqual([false, false, true, true]);
+    expect(ticks()).toEqual([false, true, true]);
     expect(pattern().value).toBe('date, *_at');
   });
 });
@@ -264,7 +296,8 @@ describe('ColumnFilterMenu: what a change leaves alone', () => {
     state().toggleExpansion('fct_order');
     render(<ColumnFilterMenu />);
     open();
-    fireEvent.click(box('All columns'));
+    fireEvent.change(pattern(), { target: { value: '*' } });
+    fireEvent.keyDown(pattern(), { key: 'Enter' });
     expect(state().expandedNodes.size).toBe(0);
   });
 
@@ -302,6 +335,13 @@ describe('ColumnFilterMenu: what a change leaves alone', () => {
     render(<ColumnFilterMenu />);
     open();
     expect(document.body.innerHTML.toLowerCase()).not.toContain('dbt');
+  });
+});
+
+describe('matchesEveryName', () => {
+  it('is true for a term of only *, among any others', () => {
+    for (const p of ['*', ' ** ', 'date, *', '*,']) expect(matchesEveryName(p)).toBe(true);
+    for (const p of ['', 'date', '*_at', 'dbt_*', '?*', ',']) expect(matchesEveryName(p)).toBe(false);
   });
 });
 
