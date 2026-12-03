@@ -17,6 +17,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Changed
 
+- **The Columns menu has no "All columns" tick any more: type `*` in Name matches to show every column.** The tick showed the same columns as `*` by a second route, and greyed out the rest of the menu while it was on. A diagram showing every column now opens the menu with `*` in the box; clear it to go back to the keys you had ticked. The button still reads **All**. (#408)
 - **The log's "extension host was blocked" line now names more of what ERD Studio was doing.** Reading your dbt project's schema `.yml` files, `catalog.json` and `manifest.json`, building a diagram's Physical tab, checking whether `selectors.yml` is up to date, building the glass side panel, and every action on the canvas (switching to Physical, comparing with dbt, adding tables from dbt…) are now timed. So when the line says no ERD Studio work was running, the hold came from another extension or the computer, and when it was ERD Studio, it says which work. Any of these that takes a second or more gets its own line, with how many files it read.
 - **A plain, calmer background.** The blue, violet and teal shading behind the canvas, the glass side panel and ERD Studio's other pages is gone: they sit on your theme's own plain background, with the dot grid on the canvas as before.
 
