@@ -264,7 +264,7 @@ import { isErdStudioSaving, saveDocumentByUri } from './providers/documentSave';
 import { dirtyFiles, openOrDiskText } from './providers/dirtyDocuments';
 import { log, elapsedMs, setLogSink, setLogLevel, createLogger, type LogLevel } from './services/logger';
 import { startHostLagMonitor } from './services/hostLag';
-import { diskSpeedLine } from './services/trace';
+import { diskSpeedLine, timedSync } from './services/trace';
 import { registerDbmlFormatting } from './providers/dbmlFormattingProvider';
 import { dbmlFileIcon } from './providers/dbmlFileKinds';
 import { LOG_CHANNEL_NAME, SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from './services/showLogs';
@@ -2328,13 +2328,15 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       // check never reads that table as missing and a write never leaves it
       // out (the command and the post-edit write run this too). Cached after the first load.
       prepareCheck: async () => {
-        const needsDbtData = subjectAreaService.listSubjectAreas(workspaceRoot, semanticDir).some((summary) => {
-          try {
-            return subjectAreaService.hasSharedNameTable(subjectAreaService.getSubjectArea(summary.filePath));
-          } catch {
-            return false;
-          }
-        });
+        // Reads every diagram, from a watcher as often as from the user: timed, so the host-lag monitor names it.
+        const needsDbtData = timedSync(createLogger('Selectors'), 'Read every diagram to see whether selectors.yml needs dbt\'s names', () =>
+          subjectAreaService.listSubjectAreas(workspaceRoot, semanticDir).some((summary) => {
+            try {
+              return subjectAreaService.hasSharedNameTable(subjectAreaService.getSubjectArea(summary.filePath));
+            } catch {
+              return false;
+            }
+          }));
         if (!needsDbtData) return;
         await ymlParserService.loadYmlData(workspaceRoot);
         await manifestService.loadManifest(workspaceRoot).catch(() => undefined);

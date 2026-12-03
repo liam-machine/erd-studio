@@ -10,13 +10,19 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ## Unreleased
 
+### Changed
+
+- **The log's "extension host was blocked" line now names more of what ERD Studio was doing.** Reading your dbt project's schema `.yml` files, `catalog.json` and `manifest.json`, building a diagram's Physical tab, checking whether `selectors.yml` is up to date, building the glass side panel, and every action on the canvas (switching to Physical, comparing with dbt, adding tables from dbt…) are now timed. So when the line says no ERD Studio work was running, the hold came from another extension or the computer, and when it was ERD Studio, it says which work. Any of these that takes a second or more gets its own line, with how many files it read.
+- **A plain, calmer background.** The blue, violet and teal shading behind the canvas, the glass side panel and ERD Studio's other pages is gone: they sit on your theme's own plain background, with the dot grid on the canvas as before.
+
+## 2.0.15 — 2026-12-02
+
 ### Added
 
 - **The log now says what was slow.** The **ERD Studio** log warns when VS Code's extension host stopped answering for a second or more: for how long, what ERD Studio was doing then (or that it was doing nothing, which points at another extension or a busy computer) and how much memory was in use. Opening a diagram logs a line as soon as its tab opens, so a wait before the page loads is visible, and anything that takes a second or more (an open, an edit, a save, a refresh, a read of the whole table library, a file read in a worker thread) gets a line with its steps. A worker thread that fails or does not answer is logged instead of passing silently. For every step, set the log level with **Developer: Set Log Level… → ERD Studio → Debug**; the FAQ says how to send the log.
 
 ### Changed
 
-- **A plain, calmer background.** The blue, violet and teal shading behind the canvas, the glass side panel and ERD Studio's other pages is gone: they sit on your theme's own plain background, with the dot grid on the canvas as before.
 - **Usage telemetry, if you have it on, now also says how often VS Code's extension host was held.** Every extension runs on that one thread; while it is held, a diagram stays blank and a save waits. The anonymous daily report counts each hold of a second or more in a fixed range (1–5 s, 5–30 s, 30 s–2 min, over 2 min), split by whether ERD Studio work was running then (`hostBusyErd*`) or not (`hostBusyOther*`), and each stretch of up to 2 minutes in which the host got no turn at all (`hostStarved`; a longer one is the computer sleeping and is never counted). Counts only: never a time, what was running, a name or a path.
 - **Show Me Around makes it clear how to carry on from the draft.** The guide's last card on the draft page had no button of its own and read "3 of 3", so it looked like the end. It is now called **Keep it to continue**, has the button that continues (**Keep as Diagram**, **Keep This Example**, **Save This Example…** or **Open Folder…**) on the card itself, and says the guide goes on from there. The draft page's cards count as "Part 1 · 3 of 3".
 

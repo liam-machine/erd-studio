@@ -26,7 +26,11 @@ import {
 } from './dbtProjectConfig';
 import { normaliseName } from './nameUtils';
 import { extractManifestData } from '../workers/manifestExtractor';
-import { log } from './logger';
+import { createLogger, log } from './logger';
+import { timedSync } from './trace';
+
+/** Timings of reading the dbt project's files. */
+const dbtLog = createLogger('dbt');
 
 /** Default upper bound for a single worker parse before it is abandoned. */
 export const DEFAULT_PARSE_TIMEOUT_MS = 120_000;
@@ -435,7 +439,17 @@ export class ManifestService {
           reject(new Error(`Failed to parse manifest.json: ${(msg as ManifestWorkerError).error}`));
           return;
         }
-        resolve(deserializeWorkerResult(msg as ManifestWorkerResult));
+        // The worker parsed the file; turning its answer into maps runs on the extension host.
+        try {
+          resolve(timedSync(
+            dbtLog,
+            `Took the worker's reading of ${manifestPath}`,
+            () => deserializeWorkerResult(msg as ManifestWorkerResult),
+            (data) => `${data.models.size} model(s)`,
+          ));
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
       });
 
       worker.once('error', (err) => {
@@ -471,16 +485,19 @@ export class ManifestService {
    * Errors are worded as the worker's are, so `loadManifest` treats them alike.
    */
   private async parseManifestInProcess(manifestPath: string): Promise<ManifestData> {
-    let result: ManifestWorkerResult;
-    try {
-      const raw = fs.readFileSync(manifestPath, 'utf-8');
-      result = extractManifestData(JSON.parse(raw) as Record<string, unknown>);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      log.error(`[ManifestService] Failed to parse manifest: ${message}`);
-      throw new Error(`Failed to parse manifest.json: ${message}`);
-    }
-    return deserializeWorkerResult(result);
+    // All of it on the extension host: timed, so the host-lag monitor names it.
+    return timedSync(dbtLog, `Parsed ${manifestPath} in the extension host (no worker thread)`, () => {
+      let result: ManifestWorkerResult;
+      try {
+        const raw = fs.readFileSync(manifestPath, 'utf-8');
+        result = extractManifestData(JSON.parse(raw) as Record<string, unknown>);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        log.error(`[ManifestService] Failed to parse manifest: ${message}`);
+        throw new Error(`Failed to parse manifest.json: ${message}`);
+      }
+      return deserializeWorkerResult(result);
+    }, (data) => `${data.models.size} model(s)`);
   }
 
   private emptyManifest(): ManifestData {

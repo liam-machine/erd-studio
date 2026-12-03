@@ -286,7 +286,7 @@ import { yieldToEventLoop } from '../services/libraryWarmUp';
 import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
 import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
-import { inSpan, startSpan } from '../services/trace';
+import { inSpan, startSpan, TIMED_QUIET_MS } from '../services/trace';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
 import { SHOW_LOGS_BUTTON, SHOW_LOGS_COMMAND } from '../services/showLogs';
 import type { SessionPromptKind } from '../services/activationPrompts';
@@ -1535,11 +1535,17 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     listener: (message: unknown) => Promise<void>,
   ): (message: unknown) => Promise<void> {
     return async (message: unknown) => {
+      const type = isTypedMessage(message) ? message.type : 'unknown';
+      // Every handler, including those with no span of their own (switching to Physical, a sync plan, an
+      // add from dbt): the host-lag monitor names the message that held the host. Under TIMED_QUIET_MS
+      // it is forgotten, so a run of quick messages never hides the work that did.
+      const span = startSpan(canvasLog, `Canvas message "${type}"`, { quietMs: TIMED_QUIET_MS });
       try {
         await listener(message);
+        span.end();
       } catch (err) {
+        span.end('failed');
         const detail = err instanceof Error ? err.message : String(err);
-        const type = isTypedMessage(message) ? message.type : 'unknown';
         recordHandlerFailure(handlerGroupOf(type), err);
         logHandlerFailure(`[SemanticEditorProvider] Message "${type}" failed: ${detail}`, err);
         // The message type is ours to read, not the user's: it goes in the log and the report, never the toast (#319).
