@@ -35,6 +35,7 @@ import {
   SEND_FEEDBACK_BUTTON,
   SHOW_FILES_BUTTON,
   classifyWriteFailure,
+  feedbackPrefill,
   projectRelative,
   showErrorWithActions,
   unsavedAfterUpdateMessage,
@@ -42,7 +43,7 @@ import {
 import { editNotAccepted, editNotAppliedError, knownCauseOrOurs, type CommandFailure } from '../services/diagramCommandErrors';
 import type { FileWrite } from '../services/fileWrites';
 import type { TableLibraryService } from '../services/logicalModelService';
-import { isRefusedWrite } from '../services/newSubjectAreaWriter';
+import { isRefusedWrite, isSampleRowsRefusal } from '../services/newSubjectAreaWriter';
 import { log } from '../services/logger';
 import { telemetry } from '../services/telemetryService';
 import { TABLE_NAME_RULE } from '../types/naming';
@@ -345,10 +346,20 @@ function planOrWarn(deps: ExplorerMoveDeps, moves: readonly MovedDbmlFile[], ren
       return undefined;
     }
     const message = err.message;
+    // The sample-rows safety net is ERD Studio's own bug (#409): its words say so, and Send Feedback is offered.
+    const ours = isSampleRowsRefusal(err) ? [SEND_FEEDBACK_BUTTON] : [];
+    if (ours.length > 0) telemetry.error('commandFailedOurs');
     void vscode.window.showWarningMessage(
       `ERD Studio could not update the files that point at ${subject}: ${message.replace(/\.?$/, '.')} Nothing else was changed.`,
       button,
-    ).then((choice) => (choice === button ? undoRenames(deps, renames) : undefined));
+      ...ours,
+    ).then((choice) => {
+      if (choice === button) return undoRenames(deps, renames);
+      if (choice === SEND_FEEDBACK_BUTTON) {
+        return vscode.commands.executeCommand('erdStudio.reportBug', feedbackPrefill(UPDATE_REFERENCES_TITLE, 'while updating the files that point at it', err));
+      }
+      return undefined;
+    });
     return undefined;
   }
 }

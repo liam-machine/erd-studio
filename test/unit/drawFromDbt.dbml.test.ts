@@ -122,7 +122,7 @@ describe('Import from dbt in a DBML project', () => {
     expect(plain).not.toContain('erd_unlinked_tables');
     // The skip reasons and the relationship it could not store, in one notice.
     const notice = String(info.mock.calls.at(-1)?.[0]);
-    expect(notice).toContain("Skipped dim_yaml: a YAML table can't join a DBML diagram; convert the project first.");
+    expect(notice).toContain("Skipped dim_yaml: a YAML table can't join a DBML diagram. Convert the project to DBML first (ERD Studio: Convert Project to DBML), then run ERD Studio: Import from dbt… again.");
     expect(notice).toContain("Not stored, because a table's file could not be read: ghost.store_key → dim_store.store_key.");
 
     const texts = Object.fromEntries([...snapshot()].filter(([f]) => f.endsWith('.dbml')));

@@ -310,6 +310,15 @@ export interface ErrorMessage {
      * The load-error screens do not read it.
      */
     feedback?: { kind: FeedbackKind; title: string; description: string };
+    /**
+     * Over a live canvas (#409): the file the failure is in, so the toast
+     * offers **Open File** (an `openNotedFile` post: `file` relative to the
+     * workspace folder, with `/`, inside the ERD Studio folder; `line`
+     * 1-based). Sent with `feedback` when the sample-rows safety net stopped
+     * an edit. Absent (any other failure, an older host): no button. The
+     * load-error screens do not read it.
+     */
+    openFile?: { file: string; line?: number };
     /** With `fileProblem: 'syntax'`: the diagram file's format, from its extension ("isn't valid JSON" / "isn't valid DBML"). Absent means JSON. */
     fileType?: 'JSON' | 'DBML';
   };

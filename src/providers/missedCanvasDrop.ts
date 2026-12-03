@@ -27,6 +27,8 @@ import { showCommandFailure } from '../commands/commandFailure';
 import { writeFailure } from '../services/diagramCommandErrors';
 import { log } from '../services/logger';
 import { isRefusedWrite } from '../services/newSubjectAreaWriter';
+import { showErrorWithActions } from '../services/commandErrors';
+import { refusalActions } from '../commands/openModelFile';
 import { samePath } from '../services/projectDiscovery';
 import { missedCanvasDrop, type DroppableTableFile } from '../services/tableDrop';
 import { ADD_TO_DIAGRAM_TITLE } from './DomainTreeProvider';
@@ -130,7 +132,13 @@ export function watchMissedCanvasDrops(deps: MissedCanvasDropDeps): vscode.Dispo
           log.error('[MissedCanvasDrop] Adding the dropped tables to a diagram failed:', err);
           // A refusal written for the user keeps its words.
           if (isRefusedWrite(err)) {
-            void vscode.window.showErrorMessage(`ERD Studio: The tables weren't added to ${diagram}. ${err.message}`);
+            // Send Feedback when the refusal is ERD Studio's own bug (#409).
+            showErrorWithActions(
+              (message, ...items) => vscode.window.showErrorMessage(message, ...items),
+              `ERD Studio: The tables weren't added to ${diagram}. ${err.message}`,
+              refusalActions(ADD_TO_DIAGRAM_TITLE, err, undefined),
+              (choice, failure) => log.error(`[MissedCanvasDrop] "${choice}" failed:`, failure),
+            );
             return;
           }
           // As the Diagrams view's drop says it (DomainTreeProvider.dropTables): a folder ERD Studio

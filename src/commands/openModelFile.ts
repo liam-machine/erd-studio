@@ -9,8 +9,8 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { DBML_TABLE_QUOTE_HINT_CODES } from '@erd-studio/core';
 import type { TableFileError, TableFileErrorKind } from '../services/logicalModelService';
-import { OPEN_FILE_BUTTON, projectRelative, showErrorWithActions } from '../services/commandErrors';
-import { refusalLocation, type RefusedWrite } from '../services/newSubjectAreaWriter';
+import { OPEN_FILE_BUTTON, SEND_FEEDBACK_BUTTON, feedbackPrefill, projectRelative, showErrorWithActions } from '../services/commandErrors';
+import { isSampleRowsRefusal, refusalLocation, type RefusedWrite } from '../services/newSubjectAreaWriter';
 import { log } from '../services/logger';
 import { telemetry } from '../services/telemetryService';
 
@@ -28,10 +28,33 @@ export async function openTableFileAt(filePath: string, line?: number, column?: 
 }
 
 /**
+ * A refusal's buttons on a command's message: Send Feedback first when it is
+ * ERD Studio's own bug (the sample-rows safety net, #409; its words say so),
+ * then Open File when it names a file. `title` names the command in the report.
+ * Called once per refusal shown, so it also counts one of ours in usage
+ * telemetry (`commandFailedOurs`, as any command failure of ours): a refused
+ * write is otherwise not a failure.
+ */
+export function refusalActions(
+  title: string,
+  err: RefusedWrite,
+  location: { filePath: string; line?: number } | undefined,
+): Record<string, () => unknown> {
+  if (isSampleRowsRefusal(err)) telemetry.error('commandFailedOurs');
+  return {
+    ...(isSampleRowsRefusal(err)
+      ? { [SEND_FEEDBACK_BUTTON]: () => vscode.commands.executeCommand('erdStudio.reportBug', feedbackPrefill(title, 'while writing the change', err)) }
+      : {}),
+    ...(location ? { [OPEN_FILE_BUTTON]: () => openTableFileAt(location.filePath, location.line) } : {}),
+  };
+}
+
+/**
  * A command's refused write (§4.7 of docs/plans/native-dbml-storage.md): a
  * modal with the refusal's own sentence and `outcome`, naming the file (and
- * line) it points at, with Open File there. `refusalLocation` is the one
- * answer for where a refusal points, shared with Import from dbt and Import DBML.
+ * line) it points at, with Open File there ({@link refusalActions}, with Send
+ * Feedback for a refusal that is ours). `refusalLocation` is the one answer
+ * for where a refusal points, shared with Import from dbt and Import DBML.
  */
 export function showRefusedWrite(
   title: string,
@@ -45,7 +68,7 @@ export function showRefusedWrite(
   showErrorWithActions(
     (message, ...items) => vscode.window.showErrorMessage(message, { modal: true, ...(file ? { detail: `File: ${file}` } : {}) }, ...items),
     `${title}: ${err.message} ${where.outcome}`,
-    location ? { [OPEN_FILE_BUTTON]: () => openTableFileAt(location.filePath, location.line) } : {},
+    refusalActions(title, err, location),
     (choice, failure) => {
       log.error(`[ERD Studio] ${title}: "${choice}" failed:`, failure);
       telemetry.error('loggedErrorAtFailureAction');

@@ -432,8 +432,8 @@ function indexLinesOf(tableNode: AstNode): { blocks: AstNode[]; lines: IndexLine
   return { blocks, lines };
 }
 
-function refuse(file: string, message: string, line?: number): never {
-  throw new DbmlEditRefused(file, message, line);
+function refuse(file: string, message: string, line?: number, reason?: DbmlEditRefused['reason']): never {
+  throw new DbmlEditRefused(file, message, line, reason);
 }
 
 /** The reader's options for an edit's file: its schema folder, when the caller named it. */
@@ -507,7 +507,7 @@ interface SampleRowsNet {
 function keepsSampleRows(oldText: string, out: string, net: SampleRowsNet, parser: DbmlParserModule): string {
   const at = net.value;
   if (!at || out === oldText) return out;
-  const refuseNet = (): never => refuse(at.file, recordsOutOfStepMessage(at.file, at.plan.line), at.plan.line);
+  const refuseNet = (): never => refuse(at.file, recordsOutOfStepMessage(at.file, at.plan.line), at.plan.line, 'sampleRows');
   const text = stripBom(out);
   let held: string;
   try {

@@ -75,6 +75,7 @@ import { drawnDiagramCopies, usesLibraryRelationships } from '../services/librar
 import {
   environmentWriteProblem,
   isRefusedWrite,
+  isSampleRowsRefusal,
   refusalLocation,
   writeNewSubjectArea,
   writeOutcome,
@@ -1152,9 +1153,15 @@ async function runImportDbml(
   /** The refusal's own sentence, with Open File when it knows the file. */
   function showRefusal(err: RefusedWrite, outcomeSentence: string): void {
     const location = refusalLocation(err, path.join(workspaceRoot, semanticDir));
-    showError(`${title}: ${err.message} ${outcomeSentence}`, location
-      ? { [OPEN_FILE_BUTTON]: () => ui.openFileAt(location.filePath, location.line) }
-      : {});
+    // ERD Studio's own bug (#409): counted as ours, as refusalActions counts it for the other commands.
+    if (isSampleRowsRefusal(err)) telemetry.error('commandFailedOurs');
+    showError(`${title}: ${err.message} ${outcomeSentence}`, {
+      // Send Feedback first when the refusal is ERD Studio's own bug (#409).
+      ...(isSampleRowsRefusal(err)
+        ? { [SEND_FEEDBACK_BUTTON]: () => ui.sendFeedback(feedbackPrefill(title, 'while writing the change', err)) }
+        : {}),
+      ...(location ? { [OPEN_FILE_BUTTON]: () => ui.openFileAt(location.filePath, location.line) } : {}),
+    });
   }
 }
 
