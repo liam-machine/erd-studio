@@ -198,10 +198,11 @@ function formatTouchedParagraphs(oldText: string, out: string): string | undefin
   if (changed === undefined) return out;
   const { touched, cuts } = changed;
   const lines = linesOf(out);
-  // Nothing written (only removals): the whole-file path keeps the splice whatever it finds.
-  if (touched.size === 0) return out;
+  // Only removals: nothing is laid out, but the lines around each cut are checked, so a result that is still
+  // canonical is remembered for the next edit (as the whole-file path does).
   const blank = (line: string): boolean => line.trim() === '';
   const affected = [...new Set([...touched, ...cuts.flatMap((at) => [at - 1, at])])].filter((i) => i >= 0 && i < lines.length).sort((a, b) => a - b);
+  if (affected.length === 0) return undefined;
   // A complete one-line Ref (canonical: the next line is blank or starts a statement) is laid out alone, as the
   // formatter aligns no Ref with another; a lone blank line between two top-level statements is kept as it is;
   // any other line takes its paragraph (the lines around it up to a blank line), where alignment groups end.
