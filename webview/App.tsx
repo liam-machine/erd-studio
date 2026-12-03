@@ -984,7 +984,7 @@ function EditorCanvas() {
       {...dropHandlers}
     >
       {/* The notice tray: the strips above the flow area, stacked as inset
-          glass cards on the canvas wash. In flow (it never covers a node);
+          glass cards on the canvas background. In flow (it never covers a node);
           collapses to nothing when every notice renders nothing (App.css). */}
       <div className="editor-notices">
         {/* "dbt has not been compiled" strip. Renders nothing on the logical

@@ -1,14 +1,14 @@
 /*
  * The draft preview page (webview-draft/), in the glass look of the editor.
  *
- * One continuous backdrop (the editor background and the canvas's ambient
- * wash) with the chrome floating on it as separate glass layers, each inset
+ * One continuous backdrop (the plain editor background, as on the
+ * canvas) with the chrome floating on it as separate glass layers, each inset
  * --shell-inset from the page edge: the banner across the top, the schema
  * panel down the left, the details drawer down the right. They sit in flow,
  * like the editor's notice tray, so they never cover a table: the canvas
  * has no way to fit its view around an overlay it does not own. The canvas
  * itself runs see-through between them, so its dot grid sits on the same
- * wash as the glass.
+ * background as the glass.
  *
  * BEM classes; colours only from the renderer's theme.css tokens (the GLASS
  * LAYER) and the --vscode-* variables they map, so dark, light, high
@@ -38,8 +38,6 @@ body,
   width: 100%;
   height: 100%;
   background-color: var(--editor-bg);
-  background-image: var(--canvas-wash);
-  background-repeat: no-repeat;
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--text-md);
@@ -664,7 +662,7 @@ body,
   flex: 1 1 0;
 }
 
-/* The page carries the wash, so the canvas is see-through: its dot grid sits
+/* The page paints the background, so the canvas is see-through: its dot grid sits
    on the same backdrop as the glass around it. */
 .draft-canvas .draft-canvas__erd.editor-canvas {
   background: transparent;

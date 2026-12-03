@@ -27,6 +27,14 @@ export interface SpanOptions {
   slowMs?: number;
   /** What started the work (`watcher`, `focus`, `user`, …), shown in the line. */
   trigger?: string;
+  /**
+   * A span that took less than this is forgotten when it ends: no line, and
+   * not remembered for the host-lag monitor (as {@link timedSync} below
+   * {@link TIMED_QUIET_MS}). For spans around frequent work (each canvas
+   * message), so short ones cannot push the work that held the host out of
+   * what the monitor remembers. Default 0: every span is remembered.
+   */
+  quietMs?: number;
   now?: () => number;
 }
 
@@ -141,6 +149,7 @@ export function startSpan(logger: Logger, name: string, options: SpanOptions = {
       closeStep(at);
       live.endedAt = at;
       open.delete(live);
+      if (total < (options.quietMs ?? 0)) return total;
       ended.push(live);
       while (ended.length > ENDED_CAPACITY) ended.shift();
       const logAt: SpanLevel = total >= slowMs ? 'info' : level;

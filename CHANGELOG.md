@@ -8,6 +8,13 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **The log's "extension host was blocked" line now names more of what ERD Studio was doing.** Reading your dbt project's schema `.yml` files, `catalog.json` and `manifest.json`, building a diagram's Physical tab, checking whether `selectors.yml` is up to date, building the glass side panel, and every action on the canvas (switching to Physical, comparing with dbt, adding tables from dbt…) are now timed. So when the line says no ERD Studio work was running, the hold came from another extension or the computer, and when it was ERD Studio, it says which work. Any of these that takes a second or more gets its own line, with how many files it read.
+- **A plain, calmer background.** The blue, violet and teal shading behind the canvas, the glass side panel and ERD Studio's other pages is gone: they sit on your theme's own plain background, with the dot grid on the canvas as before.
+
 ## 2.0.15 — 2026-12-02
 
 ### Added

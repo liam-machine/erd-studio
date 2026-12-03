@@ -20,16 +20,14 @@
  *
  * - Put GLASS_PAGE_STYLE FIRST in the page's one `<style>`. Nothing else is
  *   needed: no stylesheet link, no font, no image, so the CSP is unchanged.
- * - Leave `body` without a background of its own: `html` paints the editor
- *   background and a fixed `body::before` paints the ambient wash behind the
- *   content (a body background would cover the wash). Content needs no
- *   z-index.
+ * - Leave `body` without a background of its own: `html` paints the plain
+ *   editor background for the whole page.
  * - Colour only from these tokens (or `--vscode-*`), never a literal. The
  *   tokens already handle light, both high-contrast themes, reduced
  *   transparency and reduced motion, so page CSS never special-cases a theme
  *   for colour.
  * - Theme-dependent tokens (surfaces, borders, shadows, tints, text tiers,
- *   control fills, the wash) are declared on `body`, as in theme.css, so
+ *   control fills) are declared on `body`, as in theme.css, so
  *   `body.vscode-light` / `body.vscode-high-contrast` can redefine them. Use
  *   them on body or anything inside it, not on `html`.
  * - Kit classes are `gp-` prefixed BEM and listed in GLASS_PAGE_BASE below.
@@ -215,15 +213,6 @@ body {
   --focus-halo: 0 0 0 3px color-mix(in srgb, var(--focus-ring-color) 35%, transparent);
 
   --glass-scrollbar: color-mix(in srgb, var(--editor-fg) 22%, transparent);
-
-  --ambient-1: color-mix(in srgb, var(--stage-logical) 22%, transparent);
-  --ambient-2: color-mix(in srgb, var(--vscode-charts-purple, #b48ce8) 15%, transparent);
-  --ambient-3: color-mix(in srgb, var(--model-approved) 12%, transparent);
-  --canvas-wash:
-    radial-gradient(60% 45% at 50% 0%, var(--ambient-1) 0%, transparent 72%),
-    radial-gradient(38% 60% at 100% 40%, var(--ambient-2) 0%, transparent 74%),
-    radial-gradient(45% 50% at 0% 100%, var(--ambient-3) 0%, transparent 72%),
-    radial-gradient(40% 40% at 88% 100%, var(--ambient-1) 0%, transparent 75%);
 }
 
 /* Light themes: whiter, more opaque glass; lighter shadows. */
@@ -255,9 +244,6 @@ body.vscode-light {
   --glass-input-bg: color-mix(in srgb, white 70%, transparent);
   --text-secondary: color-mix(in srgb, var(--editor-fg) 72%, transparent);
   --text-tertiary: color-mix(in srgb, var(--editor-fg) 56%, transparent);
-  --ambient-1: color-mix(in srgb, var(--stage-logical) 14%, transparent);
-  --ambient-2: color-mix(in srgb, var(--vscode-charts-purple, #b48ce8) 11%, transparent);
-  --ambient-3: color-mix(in srgb, var(--model-approved) 9%, transparent);
 }
 
 /* Browsers without backdrop-filter: more opaque surfaces. */
@@ -270,7 +256,7 @@ body.vscode-light {
   }
 }
 
-/* Reduced transparency: opaque surfaces, no blur, no wash. */
+/* Reduced transparency: opaque surfaces, no blur. */
 @media (prefers-reduced-transparency: reduce) {
   body,
   body.vscode-light {
@@ -281,11 +267,10 @@ body.vscode-light {
     --glass-backdrop: none;
     --glass-backdrop-thin: none;
     --glass-border: var(--panel-border);
-    --canvas-wash: none;
   }
 }
 
-/* High contrast (dark and light): opaque, bordered, no shadows, no wash,
+/* High contrast (dark and light): opaque, bordered, no shadows,
    full-strength text. Hover and selection show as borders. */
 body.vscode-high-contrast,
 body.vscode-high-contrast-light {
@@ -331,10 +316,6 @@ body.vscode-high-contrast-light {
   --text-quaternary: var(--editor-fg);
   --focus-halo: 0 0 0 0 transparent;
   --glass-scrollbar: var(--vscode-contrastBorder, var(--editor-fg));
-  --ambient-1: transparent;
-  --ambient-2: transparent;
-  --ambient-3: transparent;
-  --canvas-wash: none;
 }
 
 /* Reduced motion: every duration collapses; springs stop overshooting. */
@@ -354,7 +335,7 @@ body.vscode-high-contrast-light {
  * custom properties declared here are `--gp-*` page-local ones.
  *
  * Page chrome (no class needed): `html` background and the document
- * scrollbar, `body` type and colour, the fixed ambient wash, thin scrollbars
+ * scrollbar, `body` type and colour, thin scrollbars
  * everywhere, one focus-visible ring, link colour.
  *
  * Kit:
@@ -416,20 +397,6 @@ body {
 }
 body.vscode-light,
 body.vscode-high-contrast-light { color-scheme: light; }
-
-/* The ambient wash: soft colour fields fixed to the viewport, behind all
-   content (z-index -1 under the root's background-free stacking context),
-   so it never scrolls or repaints with the page. The tokens turn it off for
-   high contrast and reduced transparency. */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image: var(--canvas-wash);
-  background-repeat: no-repeat;
-}
 
 * {
   scrollbar-width: thin;
