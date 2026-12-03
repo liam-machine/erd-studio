@@ -747,7 +747,8 @@ function recordHandlerFailure(group: HandlerGroup, err: unknown): void {
   // Where the edit had got to (#319); none for a throw outside the edit pipeline.
   const tag = editFailureTag(err);
   const keys = handlerFailureKeys(group, {
-    explained: isExplainedRefusal(err),
+    // The sample-rows safety net is told in its own words, but it is ours: counted as a failure (#409).
+    explained: isExplainedRefusal(err) && !isSampleRowsRefusal(err),
     overlap: isDbmlWriteOverlap(err),
     userFile: isUserFileProblem(err),
     ...(tag ? { stage: tag.stage, ...(tag.storage ? { storage: tag.storage } : {}) } : {}),
@@ -764,7 +765,7 @@ function recordHandlerFailure(group: HandlerGroup, err: unknown): void {
  * including a DBML writer overlap, stays an error.
  */
 function logHandlerFailure(line: string, err: unknown): void {
-  const theirs = !isDbmlWriteOverlap(err) && (isExplainedRefusal(err) || isUserFileProblem(err));
+  const theirs = !isDbmlWriteOverlap(err) && !isSampleRowsRefusal(err) && (isExplainedRefusal(err) || isUserFileProblem(err));
   if (theirs) log.warn(line);
   else log.error(line);
 }
@@ -834,6 +835,8 @@ import { sameName } from '../types/naming';
 import { affectsLineStyle, readLineStyle, writeLineStyle } from './lineStyleSetting';
 import { TABLE_SUBTITLE_WORKSPACE_NOTE, affectsTableSubtitle, readTableSubtitle, writeTableSubtitle } from './tableSubtitleSetting';
 import { dropGridPositions, tableFilesOfDroppedUris, tablesOfDroppedUris } from '../services/tableDrop';
+import { isSampleRowsRefusal, refusalLocation } from '../services/newSubjectAreaWriter';
+import { ADD_EXISTING_TABLES_LABEL } from '../types/canvasLabels';
 
 /** A parsed domain file's `logical.relationships`, as a list the rename helpers can rewrite in place. */
 function stageRelationships(parsed: Record<string, unknown>): Array<Record<string, unknown>> {
@@ -1570,8 +1573,32 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       explained: saysItself(err),
       ...(tag ? { stage: tag.stage, applied: tag.applied } : {}),
       workspaceRoot: this.workspaceRoot,
+      ...(isSampleRowsRefusal(err) ? { ownRefusal: { openFile: this.openableRefusalFile(err) } } : {}),
     });
-    this.post(webview, { type: 'error', payload: { message: toast.message, ...(toast.feedback ? { feedback: toast.feedback } : {}) } });
+    this.post(webview, {
+      type: 'error',
+      payload: {
+        message: toast.message,
+        ...(toast.feedback ? { feedback: toast.feedback } : {}),
+        ...(toast.openFile ? { openFile: toast.openFile } : {}),
+      },
+    });
+  }
+
+  /**
+   * Where the toast's Open File takes a refusal (#409): its file relative to
+   * the workspace folder with `/` (the form `openNotedFile` takes) and its
+   * line. Undefined when it names no file, or one outside the ERD Studio
+   * folder or the workspace, which `openNotedFile` would refuse.
+   */
+  private openableRefusalFile(err: DbmlEditRefused): { file: string; line?: number } | undefined {
+    const semanticRoot = this.semanticRootDir();
+    const at = refusalLocation(err, semanticRoot);
+    if (!at) return undefined;
+    const outside = (rel: string): boolean => rel === '' || rel.startsWith('..') || path.isAbsolute(rel);
+    const rel = path.relative(this.workspaceRoot, at.filePath);
+    if (outside(path.relative(semanticRoot, at.filePath)) || outside(rel)) return undefined;
+    return { file: rel.split(path.sep).join('/'), ...(at.line !== undefined ? { line: at.line } : {}) };
   }
 
   constructor(
@@ -4728,7 +4755,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     // A name two schema folders share names neither table (owner decision H): only its file says which.
     if (this.schemaScoped() && this.tableLibraryService.isAmbiguousName(name)) {
       return `"${name}" cannot be added by its name: the schema folders ${this.foldersNamed(name)} each have a table called ${name}. ` +
-        'Add the one you mean with Add Existing Tables, which lists each by its file.';
+        `Add the one you mean with ${ADD_EXISTING_TABLES_LABEL}, which lists each by its file.`;
     }
     const storage = this.tableLibraryService.tableStorage(name);
     if (storage === 'yaml') return `"${name}" is a YAML table, and a DBML diagram can only show DBML tables. ${DBML_CONVERT_FIRST_MESSAGE}.`;
@@ -6097,6 +6124,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 
   /** A writer's refusal (`DbmlEditRefused`) as the toast the handlers show; anything else as it is. */
   private refusalOf(err: unknown): unknown {
+    // The sample-rows safety net keeps its file, line and reason for the toast's buttons (#409).
+    if (isSampleRowsRefusal(err)) return err;
     if (err instanceof DbmlEditRefused) return new EditRefused(err.message, err.reason === 'overlap');
     return err;
   }
@@ -8616,7 +8645,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             type: 'error',
             payload: {
               message: `The schema ${taking.folder} already has a table called "${taking.name}" (${this.tableLibraryService.libraryRelativePath(taking.filePath)}). ` +
-                'Use "Add Existing Tables" to add it to this diagram, or choose another name.',
+                `Use "${ADD_EXISTING_TABLES_LABEL}" to add it to this diagram, or choose another name.`,
             },
           });
           return;
@@ -8627,7 +8656,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             type: 'error',
             payload: {
               message: `Table "${inLibrary}" already exists in the Table Library (${this.libraryRelativePath(inLibrary)}). ` +
-                'Use "Add Existing Tables" to add it to this diagram, or, for a separate table also called ' +
+                `Use "${ADD_EXISTING_TABLES_LABEL}" to add it to this diagram, or, for a separate table also called ` +
                 `${model.name}, name it ${sameTableName(model.name, document.uri.fsPath)} and set its warehouse name to ${model.name}.`,
             },
           });
@@ -9472,7 +9501,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             type: 'error',
             payload: {
               message: `Table "${inLibrary}" already exists in the Table Library (${this.libraryRelativePath(inLibrary)}). ` +
-                'Choose a different name, or use "Add Existing Tables" to add it to this diagram.',
+                `Choose a different name, or use "${ADD_EXISTING_TABLES_LABEL}" to add it to this diagram.`,
             },
           });
           return;
@@ -10837,7 +10866,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       logHandlerFailure(`[SemanticEditorProvider] Add models from dbt failed: ${message}`, err);
       // A refusal the toast explains (a conflicted diagram, a model file
       // with unsaved edits) is not a breakage.
-      if (!isExplainedRefusal(err)) telemetry.error('addFromDbtFailed');
+      if (!isExplainedRefusal(err) || isSampleRowsRefusal(err)) telemetry.error('addFromDbtFailed');
       // Counted (or a refusal): the boundary does not count it again.
       markRecorded(err);
       this.postHandlerFailure(webview, err, { label: 'Failed to add tables from dbt', title: 'Adding the tables from dbt' });
@@ -11080,7 +11109,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       logHandlerFailure(`[SemanticEditorProvider] Add models${from} failed: ${message}`, err);
       // A refusal the toast explains (a conflicted diagram, a model file
       // with unsaved edits) is not a breakage.
-      if (fromDbt && !isExplainedRefusal(err)) telemetry.error('addFromDbtFailed');
+      if (fromDbt && (!isExplainedRefusal(err) || isSampleRowsRefusal(err))) telemetry.error('addFromDbtFailed');
       if (fromDbt) markRecorded(err);
       else recordHandlerFailure('model', err);
       this.postHandlerFailure(webview, err, { label: `Failed to add tables${from}`, title: `Adding the tables${from}` });

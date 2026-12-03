@@ -63,6 +63,7 @@ import { FIT_MAX_ZOOM, fitViewPadding, measureTopInsetFrom } from '../../lib/fit
 import { isSingleLayerProject, matchesTableSearch } from '@erd-studio/renderer/editor';
 import type { TableFlowNode, FkFlowEdge, AnnotationFlowNode, AnnotationFlowEdge } from '@erd-studio/renderer/editor';
 import type { Stage } from '../../../src/types/semantic';
+import { ADD_EXISTING_TABLES_LABEL, ADD_MENU_LABEL } from '../../../src/types/canvasLabels';
 import type { WebviewMessage } from '../../hooks/useMessageBus';
 import './Toolbar.css';
 
@@ -1204,7 +1205,7 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
                   aria-expanded={modelDropdownOpen}
                 >
                   <IconPlus size={14} />
-                  <span className="toolbar__label">Add</span>
+                  <span className="toolbar__label">{ADD_MENU_LABEL}</span>
                   <span className="toolbar__dropdown-arrow"><IconChevronDown size={11} /></span>
                 </button>
                 {modelDropdownOpen && (
@@ -1221,7 +1222,7 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
                       onClick={handleAddExistingModel}
                       role="menuitem"
                     >
-                      Add Existing Tables
+                      {ADD_EXISTING_TABLES_LABEL}
                     </button>
                     <button
                       className="toolbar__dropdown-item"

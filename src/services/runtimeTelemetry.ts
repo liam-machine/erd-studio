@@ -292,6 +292,9 @@ export function handlerGroupOf(type: string): HandlerGroup {
  * What one canvas handler failure counts:
  * - a DBML writer overlap (`DbmlEditRefused` with reason `overlap`) is ours,
  *   whatever the user was told: `dbmlWriteOverlap`, then counted as a failure;
+ * - the sample-rows safety net (`DbmlEditRefused` with reason `sampleRows`,
+ *   #409) is ours too: the host passes it as not explained, so it is counted
+ *   as a failure under the usual codes (no code of its own);
  * - another refusal the user was told about in plain words: `editRefused`
  *   (nothing for a relationship handler, which counts only its failures);
  * - the diagram file itself is broken, missing or locked (`userFile`, a file

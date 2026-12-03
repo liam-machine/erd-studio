@@ -115,3 +115,31 @@ describe('a handler failure of ours on the canvas (#319)', () => {
     expect(JSON.stringify(useEditorStore.getState().recentErrors)).toContain('Error: boom');
   });
 });
+
+describe('the sample-rows safety net on the canvas (#409): Send Feedback and Open File', () => {
+  const NET = 'Failed to remove column: ERD Studio stopped this edit: it could not change the sample data (records, line 9) of gold/tables/gold/dim_region.dbml safely. Nothing was changed. '
+    + 'This is a bug in ERD Studio, not something in your file. To make the edit now, change the records block in gold/tables/gold/dim_region.dbml by hand, or remove it (its sample rows go with it).';
+  const AT = { file: '.erd-studio/gold/tables/gold/dim_region.dbml', line: 9 };
+
+  it('offers Send Feedback, then Open File, which asks the host to open the file at the line', () => {
+    openApp();
+    host({ type: 'error', payload: { message: NET, feedback: PREFILL, openFile: AT } });
+    expect(screen.getByRole('alert').textContent).toContain('This is a bug in ERD Studio');
+    const labels = screen.getAllByRole('button').map((b) => b.textContent).filter((t) => t === 'Send Feedback' || t === 'Open File');
+    expect(labels).toEqual(['Send Feedback', 'Open File']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+    expect(mockVsCode.postMessage).toHaveBeenCalledWith({ type: 'openNotedFile', payload: AT });
+    // The click dismisses the toast, and its file with it.
+    expect(useEditorStore.getState().error).toBeNull();
+    expect(useEditorStore.getState().errorOpenFile).toBeNull();
+  });
+
+  it('the next error without a file drops Open File', () => {
+    openApp();
+    host({ type: 'error', payload: { message: NET, feedback: PREFILL, openFile: AT } });
+    host({ type: 'error', payload: { message: 'Failed to add column: Column "a" already exists.' } });
+    expect(screen.queryByRole('button', { name: 'Open File' })).toBeNull();
+    expect(useEditorStore.getState().errorOpenFile).toBeNull();
+  });
+});

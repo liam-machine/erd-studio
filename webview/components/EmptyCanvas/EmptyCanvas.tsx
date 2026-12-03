@@ -26,6 +26,7 @@
 
 import React from 'react';
 
+import { ADD_EXISTING_TABLES_LABEL } from '../../../src/types/canvasLabels';
 import { useSend } from '../../hooks/useMessageBus';
 import { useEditorStore } from '../../store/editorStore';
 import './EmptyCanvas.css';
@@ -84,7 +85,7 @@ export const EmptyCanvas: React.FC = () => {
               className={buttonClass('existing')}
               onClick={() => setAddExistingModelDialogOpen(true)}
             >
-              Add Existing Tables
+              {ADD_EXISTING_TABLES_LABEL}
             </button>
           )}
           {!logicalOnly && (
@@ -109,7 +110,7 @@ export const EmptyCanvas: React.FC = () => {
               className={buttonClass('existing')}
               onClick={() => setAddExistingModelDialogOpen(true)}
             >
-              Add Existing Tables
+              {ADD_EXISTING_TABLES_LABEL}
             </button>
           )}
         </div>

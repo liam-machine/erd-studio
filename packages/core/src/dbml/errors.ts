@@ -15,10 +15,13 @@ export class DbmlEditRefused extends Error {
     /**
      * Why, when a host needs to tell: `overlap` when a writer's own edits
      * overlapped (a writer bug, refused by `refuseOverlaps`) rather than
-     * anything in the file. Optional; absent from older cores and from every
-     * other refusal. The message is the same either way.
+     * anything in the file; `sampleRows` when the sample-rows safety net
+     * stopped the edit (a cut that crossed a line break, or an output whose
+     * rows did not read back in step: a writer bug too, whose message says
+     * so). Optional; absent from older cores and from every other refusal.
+     * The message is the same either way.
      */
-    readonly reason?: 'overlap' | 'other',
+    readonly reason?: 'overlap' | 'sampleRows' | 'other',
   ) {
     super(message);
     this.name = 'DbmlEditRefused';
