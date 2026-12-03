@@ -132,6 +132,36 @@ describe('the pool', () => {
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
   const job = () => ({ kind: 'relationships' as const, filePath: file });
 
+  it('an urgent job (an edit waiting on it, #397) starts ahead of the jobs queued before it', async () => {
+    const workers: FakeParseWorker[] = [];
+    const pool = new DbmlParsePool({ workerPath: 'fake', size: 1, createWorker: () => { const w = new FakeParseWorker('held'); workers.push(w); return w; } });
+    const files = ['a', 'b', 'c', 'd'].map((n) => {
+      const f = path.join(root, '.erd-studio', 'gold', 'relationships', `${n}.dbml`);
+      fs.writeFileSync(f, '// ERD Studio relationships: Refs only.\nRef: gold.a.b_id >? gold.b.id\n');
+      return f;
+    });
+    const jobOf = (f: string) => ({ kind: 'relationships' as const, filePath: f });
+    FakeParseWorker.jobs = [];
+    const done = [
+      pool.parse(jobOf(files[0])),
+      pool.parse(jobOf(files[1])),
+      pool.parse(jobOf(files[2])),
+      // Already queued, then asked for urgently: it moves to the front.
+      pool.parse(jobOf(files[2]), undefined, { urgent: true }),
+      pool.parse(jobOf(files[3]), undefined, { urgent: true }),
+    ];
+    let settled = false;
+    const all = Promise.all(done).then(() => { settled = true; });
+    for (let i = 0; i < 100 && !settled; i++) {
+      for (const w of workers) w.release();
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await all;
+    // The first had started; then the urgent ones, the latest first; then the rest in order.
+    expect(FakeParseWorker.jobs.map((j) => path.basename(j.filePath))).toEqual(['a.dbml', 'd.dbml', 'c.dbml', 'b.dbml']);
+    pool.dispose();
+  });
+
   it('is unavailable without its worker file: every job resolves to nothing at once', async () => {
     const pool = new DbmlParsePool({ workerPath: path.join(root, 'missing.js') });
     expect(pool.available()).toBe(false);

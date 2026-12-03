@@ -34,6 +34,9 @@ import type { ManifestService } from '../../src/services/manifestService';
 import type { YmlParserService } from '../../src/services/ymlParserService';
 import type { TemplateService } from '../../src/services/templateService';
 import { writeLargeLibrary, type LargeLibrary } from './helpers/largeLibraryFixture';
+import { DbmlParsePool } from '../../src/services/dbmlParsePool';
+import { _layoutSlicingForTest } from '../../src/services/dbmlWriters';
+import { FakeParseWorker, inFakeWorker } from './parseWorkerFakes';
 
 const TABLES = 600;
 
@@ -42,19 +45,24 @@ const TABLES = 600;
 const parseLayout = (dbmlParse as unknown as { MemoryProjectLayout: { prototype: { setSource(fp: unknown, text: string): unknown } } }).MemoryProjectLayout.prototype;
 const realSetSource = parseLayout.setSource;
 /** Each parse of the relationships file (any version of it), by the functions on the stack; table files compiled. */
-const counted = { relationships: [] as string[], tableCompiles: 0 };
+const counted = { relationships: [] as string[], tableCompiles: 0, inWorker: 0 };
 let counting = false;
 const stackLimit = Error.stackTraceLimit;
 
 function startCounting(): void {
   counted.relationships = [];
   counted.tableCompiles = 0;
+  counted.inWorker = 0;
   counting = true;
   Error.stackTraceLimit = 60;
   parseLayout.setSource = function (fp: unknown, text: string) {
     if (counting) {
       // The one large relationships file (its old text, a spliced or formatted version of it); no table or diagram is this large.
-      if (text.length > 100_000 && text.includes('\nRef: crm.')) counted.relationships.push(new Error().stack ?? '');
+      if (text.length > 100_000 && text.includes('\nRef: crm.')) {
+        // The parse pool's (a fake worker in this thread, here) is not the host's.
+        if (inFakeWorker.active) counted.inWorker++;
+        else counted.relationships.push(new Error().stack ?? '');
+      }
       else if (/^\s*Table\s/.test(text)) counted.tableCompiles++;
     }
     return realSetSource.call(this, fp, text);
@@ -85,7 +93,7 @@ async function mostTableCompilesInOneTurn(work: () => Promise<unknown>): Promise
 
 // ── harness (as largeLibraryScaling.test.ts) ───────────────────────────────
 
-function buildProvider(root: string): SemanticEditorProvider {
+function buildProvider(root: string, pool?: DbmlParsePool): SemanticEditorProvider {
   const layerService = new LayerService(root, '.erd-studio');
   const subjectAreaService = new SubjectAreaService(layerService);
   const tableLibraryService = new TableLibraryService(root, '.erd-studio');
@@ -107,7 +115,18 @@ function buildProvider(root: string): SemanticEditorProvider {
     layerService, root, new SelectorsService(subjectAreaService, root, '.erd-studio'), tableLibraryService, new OwnWriteTracker(),
   );
   provider.setLogicalOnly(true);
+  if (pool) provider.useParsePool(pool);
   return provider;
+}
+
+/** A diagram open on a fresh provider, ready. */
+async function openDiagram(provider: SemanticEditorProvider, file: string) {
+  const doc = createMockTextDocument(file, fs.readFileSync(file, 'utf-8'), { persist: true });
+  (vscode.workspace.textDocuments as unknown[]).push(doc);
+  const panel = createMockWebviewPanel();
+  await provider.resolveCustomTextEditor(doc as never, panel as never, {} as never);
+  await panel._simulateMessage({ type: 'ready' });
+  return panel;
 }
 
 const MEMBERS = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -197,8 +216,9 @@ describe(`#397: a relationship edit on a small diagram in a ${TABLES}-table libr
     expect.soft(counted.tableCompiles, 'no table file is read again').toBeLessThanOrEqual(2);
     expect.soft(parsesFrom('isCanonical'), 'the layout of the text the last edit wrote is not checked again').toBe(0);
     expect.soft(parsesFrom('editRelationships') - parsesFrom('separateRefGroups'), 'parses of the old text by the writer').toBe(1);
+    expect.soft(parsesFrom('formatDbml'), 'whole-file layouts in the second add (only the touched paragraphs are laid out)').toBe(0)
     // Before #397: six parses of the whole file in one add (reading, tree, Ref grouping, two layouts, the prime).
-    expect.soft(counted.relationships.length, 'parses of the relationships file in one add').toBeLessThanOrEqual(4);
+    expect.soft(counted.relationships.length, 'parses of the relationships file in one add').toBeLessThanOrEqual(3);
 
     const text = fs.readFileSync(lib.relationshipsFile, 'utf-8');
     for (const [from, column, to] of [[1, 'col_0', 2], [3, 'col_1', 4]] as const) {
@@ -229,5 +249,66 @@ describe(`#397: a relationship edit on a small diagram in a ${TABLES}-table libr
     const undo = panel._simulateMessage({ type: 'undo' });
     await Promise.all([add, undo]);
     expect(order).toEqual(['applyEdit', 'undo']);
+  });
+  it('with the parse pool, the file an edit saved is read in the pool, not in the host; a failing pool reads it in the host as before', { timeout: 120_000 }, async () => {
+    for (const mode of ['ok', 'crash'] as const) {
+      const pool = new DbmlParsePool({ workerPath: 'fake', size: 2, createWorker: () => new FakeParseWorker(mode) });
+      const provider = buildProvider(lib.root, pool);
+      const panel = await openDiagram(provider, diagram);
+      const library = (provider as unknown as { tableLibraryService: TableLibraryService }).tableLibraryService;
+      const from = mode === 'ok' ? 3 : 5;
+      startCounting();
+      await panel._simulateMessage({
+        type: 'addRelationship',
+        payload: { fromModel: lib.entityName(from), fromColumn: 'col_3', toModel: lib.entityName(from + 1), toColumn: 'id', cardinality: 'many-to-one' },
+      });
+      stopCounting();
+      expect((panel._postedMessages as Array<{ type: string }>).filter((m) => m.type === 'error')).toEqual([]);
+      if (mode === 'ok') {
+        expect.soft(parsesFrom('primeRelationshipsFiles'), 'parses of the saved file in the host').toBe(0);
+        expect.soft(counted.inWorker, 'parses of the saved file in the pool').toBeGreaterThanOrEqual(1);
+      } else {
+        expect.soft(parsesFrom('primeRelationshipsFiles'), 'parses of the saved file in the host, the pool failing').toBe(1);
+      }
+      // Either way the library holds the reading of the file as saved.
+      const reading = library.cachedRelationshipsReading(lib.relationshipsFile);
+      expect(reading?.refs.some((r) => r.relationships.some((x) => x.fromModel.endsWith(lib.entityName(from)) && x.fromColumn === 'col_3'))).toBe(true);
+      pool.dispose();
+    }
+  });
+
+  it('laying out only the touched paragraphs writes the same files as laying out the whole file, edit after edit', { timeout: 120_000 }, async () => {
+    const results: Record<'never' | 'force', string[]> = { never: [], force: [] };
+    for (const mode of ['never', 'force'] as const) {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `erd-397-${mode}-`)));
+      try {
+        const copy = writeLargeLibrary(root, { tables: 200 });
+        const file = writeDiagram(copy);
+        ageDirectories(root);
+        _layoutSlicingForTest(mode);
+        const sliced = _layoutSlicingForTest();
+        const panel = await openDiagram(buildProvider(root), file);
+        const ends = (from: number, column: string, to: number) => ({ fromModel: copy.entityName(from), fromColumn: column, toModel: copy.entityName(to), toColumn: 'id' });
+        const steps = [
+          { type: 'addRelationship', payload: { ...ends(1, 'col_0', 2), cardinality: 'many-to-one' } },
+          { type: 'addRelationship', payload: { ...ends(3, 'col_1', 4), cardinality: 'many-to-one' } },
+          { type: 'addRelationship', payload: { ...ends(5, 'col_2', 6), cardinality: 'many-to-one' } },
+          { type: 'updateRelationship', payload: { ...ends(1, 'col_0', 2), cardinality: 'one-to-one' } },
+          { type: 'removeRelationship', payload: ends(3, 'col_1', 4) },
+          { type: 'renameModel', payload: { oldName: copy.entityName(7), newName: 'entity_renamed_7' } },
+        ];
+        for (const step of steps) {
+          await panel._simulateMessage(step);
+          expect((panel._postedMessages as Array<{ type: string; payload?: unknown }>).filter((m) => m.type === 'error')).toEqual([]);
+          results[mode].push(fs.readFileSync(copy.relationshipsFile, 'utf-8'));
+        }
+        if (mode === 'force') expect(_layoutSlicingForTest() - sliced, 'edits laid out by paragraph').toBeGreaterThanOrEqual(3);
+      } finally {
+        _layoutSlicingForTest('auto');
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+    expect(results.force).toHaveLength(6);
+    results.force.forEach((text, i) => expect({ step: i, text }).toEqual({ step: i, text: results.never[i] }));
   });
 });

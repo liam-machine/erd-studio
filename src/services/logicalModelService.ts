@@ -2598,6 +2598,11 @@ export class TableLibraryService {
       if (this.classifyLibraryFile(path.resolve(filePath)).kind !== 'relationships') continue;
       const signature = fileSignature(filePath);
       if (signature === null) continue;
+      // Already read as it is now (the parse pool read it after the save, #397): nothing to parse again.
+      if (this.relationshipsCache.get(filePath)?.signature === signature) {
+        this.noteChanged(path.resolve(filePath));
+        continue;
+      }
       let text: string;
       try {
         text = fs.readFileSync(filePath, 'utf-8');

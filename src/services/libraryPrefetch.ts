@@ -82,12 +82,12 @@ export async function prefetchReadings(
   library: Pick<PrefetchLibrary, 'acceptReading'>,
   pool: DbmlParsePool,
   jobs: readonly DbmlParseJob[],
-  options: { cancellation?: ParseCancellation; onDone?: (done: number, total: number) => void } = {},
+  options: { cancellation?: ParseCancellation; onDone?: (done: number, total: number) => void; urgent?: boolean } = {},
 ): Promise<number> {
   let done = 0;
   let accepted = 0;
   await Promise.all(jobs.map(async (job) => {
-    const result = await pool.parse(job, options.cancellation);
+    const result = await pool.parse(job, options.cancellation, options.urgent ? { urgent: true } : {});
     if (result && !options.cancellation?.cancelled && library.acceptReading(result)) accepted++;
     done++;
     options.onDone?.(done, jobs.length);

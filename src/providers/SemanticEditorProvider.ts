@@ -284,7 +284,7 @@ import { withRelationshipHomes } from '../services/diagramRelationshipHomes';
 import { normaliseName } from '../services/nameUtils';
 import { yieldToEventLoop } from '../services/libraryWarmUp';
 import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
-import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
+import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, prefetchReadings, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
 import { inSpan, startSpan, TIMED_QUIET_MS } from '../services/trace';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
@@ -1844,6 +1844,35 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   private async warmLibraryForPlan(reason: string): Promise<void> {
     await this.prefetchWholeLibrary(reason);
     await this.warmUnreadTableFiles();
+  }
+
+  /**
+   * Cache the reading of each relationships file an edit just saved, so the
+   * redraw and the next edit parse none of them (§2.4 step 9). A large one
+   * is read in the parse pool, ahead of any background prefetch, and the
+   * redraw waits for it: a 30,000-Ref file is about a third of a second of
+   * parsing that no longer holds the host (#397). The worker reads the file
+   * as saved (a save participant's change included) and the library takes
+   * its reading only if the file has not changed since; anything it did not
+   * read is read in this thread, as before.
+   */
+  private async primeWrittenRelationships(written: readonly string[]): Promise<void> {
+    const library = this.tableLibraryService;
+    const pool = this.parsePoolOrNull();
+    if (pool) {
+      const relationshipsFiles = new Set(library.listRelationshipsFiles().map((p) => path.resolve(p)));
+      const jobs = written
+        .filter((p) => relationshipsFiles.has(path.resolve(p)) && fileSize(p) >= PREFETCH_MIN_BYTES)
+        .map((p) => library.relationshipsParseJob(p));
+      if (jobs.length > 0) {
+        try {
+          await prefetchReadings(library, pool, jobs, { urgent: true });
+        } catch {
+          // Read below, in this thread.
+        }
+      }
+    }
+    library.primeRelationshipsFiles(written);
   }
 
   /**
@@ -6341,7 +6370,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       // are read once more, from disk, so the next edit's snapshot reads none.
       const written = writtenPaths(applied);
       this.tableLibraryService.invalidatePaths(written);
-      this.tableLibraryService.primeRelationshipsFiles(written);
+      await this.primeWrittenRelationships(written);
       if (refreshWebview && webview) {
         await this.sendSubjectAreaData(document, webview);
         this.postDropTrace(document, webview);
@@ -9990,7 +10019,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
     const written = [...writtenPaths(applied), ...(originRewrite ? [originPath!] : [])];
     this.tableLibraryService.invalidatePaths(written);
-    this.tableLibraryService.primeRelationshipsFiles(written);
+    await this.primeWrittenRelationships(written);
     await this.refreshAllOpenSubjectAreas();
     for (const uri of applied.replaced) this._onDidWriteSubjectArea.fire({ uri, modelLibraryChanged: true });
     if (origin) this._onDidWriteSubjectArea.fire({ uri: origin.document.uri, modelLibraryChanged: true });
@@ -11822,6 +11851,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 // ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
+
+/** Bytes of the file at `filePath`, or 0 when it cannot be read. */
+function fileSize(filePath: string): number {
+  try {
+    return fs.statSync(filePath).size;
+  } catch {
+    return 0;
+  }
+}
 
 function isTypedMessage(value: unknown): value is { type: string } {
   return typeof value === 'object' && value !== null && 'type' in value && typeof (value as Record<string, unknown>).type === 'string';
