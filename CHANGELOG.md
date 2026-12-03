@@ -8,7 +8,12 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
-## 2.0.16 — 2026-12-03
+## Unreleased
+
+### Fixed
+
+- **Diagrams no longer freeze VS Code when a DBML language extension is installed and your ERD Studio folder is not called `.erd-studio`.** ERD Studio gives its diagram, table and relationships files their own languages (**DBML Diagram**, **DBML Table**, **DBML Relationships**), so an extension that checks every `.dbml` file you open leaves them alone. That only worked inside a folder called `.erd-studio`: with `erdStudio.semanticDir` set to another folder, such an extension checked each file ERD Studio opened, and on a large diagram VS Code could stop answering for half a minute. The languages now follow the shape of an ERD Studio folder wherever it is, with nothing to set. A `.dbml` file elsewhere that only looks like one (in a folder called `diagrams` or `tables`, say) opens as plain DBML as before.
+
 
 ### Changed
 

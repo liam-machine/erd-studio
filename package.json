@@ -898,7 +898,8 @@
           "DBML Diagram"
         ],
         "filenamePatterns": [
-          "**/.erd-studio/*/diagrams/*.dbml"
+          "**/.erd-studio/*/diagrams/*.dbml",
+          "**/*/diagrams/*.dbml"
         ],
         "configuration": "./syntaxes/dbml.language-configuration.json",
         "icon": {
@@ -912,7 +913,8 @@
           "DBML Table"
         ],
         "filenamePatterns": [
-          "**/.erd-studio/*/tables/*/*.dbml"
+          "**/.erd-studio/*/tables/*/*.dbml",
+          "**/*/tables/*/*.dbml"
         ],
         "configuration": "./syntaxes/dbml.language-configuration.json",
         "icon": {
@@ -926,7 +928,8 @@
           "DBML Relationships"
         ],
         "filenamePatterns": [
-          "**/.erd-studio/*/relationships/*.dbml"
+          "**/.erd-studio/*/relationships/*.dbml",
+          "**/*/relationships/*.dbml"
         ],
         "configuration": "./syntaxes/dbml.language-configuration.json",
         "icon": {

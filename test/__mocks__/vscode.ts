@@ -200,6 +200,8 @@ export const workspace = {
       },
     };
   },
+  /** Accepted and never fired: the DBML language guard registers one (its own tests pass their own events). */
+  onDidOpenTextDocument: () => ({ dispose: () => {} }),
   /** Registers a listener; a mock document's save() and `_fireDidSaveTextDocument` call it. */
   onDidSaveTextDocument: (listener: (document: unknown) => unknown) => _listen(_saveListeners, listener),
   /** Registers a listener; `_fireDidRenameFiles` (and a WorkspaceEdit's renameFile) calls it. */
@@ -909,6 +911,8 @@ export class DocumentDropEdit {
 
 export const languages = {
   getLanguages: async (): Promise<string[]> => ['plaintext', 'json', 'yaml', 'dbml'],
+  /** Sets the mock document's `languageId` (the DBML language guard's tests pass their own). */
+  setTextDocumentLanguage: async (document: { languageId?: string }, languageId: string) => { document.languageId = languageId; return document; },
   registerDocumentDropEditProvider: (selector: unknown, provider: { provideDocumentDropEdits: (...args: unknown[]) => unknown }) => {
     const entry = { selector, provider };
     _dropEditProviders.push(entry);
