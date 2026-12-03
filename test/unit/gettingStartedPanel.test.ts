@@ -1267,12 +1267,31 @@ describe('runSetupAiHelper', () => {
 
   it('a harness failure stops before the launcher', async () => {
     const { deps, launcherInstall } = setupDeps({
-      results: [{ status: 'failed', unmanaged: [], filesWritten: [], targets: ['claude'], error: 'disk full' }],
+      results: [{ status: 'failed', unmanaged: [], filesWritten: [], targets: ['claude'], error: 'ENOSPC: no space left on device, write', errno: 'ENOSPC', failedTarget: 'claude' }],
     });
     const outcome = await runSetupAiHelper(deps);
     expect(outcome.ok).toBe(false);
-    expect(outcome.message).toContain('disk full');
+    // In words, never the raw error (#388).
+    expect(outcome.message).toBe('The disk is full, so the Claude Code helper files were not installed. Free up some space, then try again.');
+    expect(outcome.failure).toEqual({ buttons: ['Try Again'] });
     expect(launcherInstall).not.toHaveBeenCalled();
+  });
+
+  it('a harness failure of ours names the folders already installed and offers Send Feedback (#388)', async () => {
+    const { deps } = setupDeps({
+      assistants: [],
+      results: [{
+        status: 'failed', unmanaged: [], filesWritten: ['.agents/skills/erd-studio/SKILL.md'], targets: ['agents', 'claude'],
+        error: 'boom at /w/.claude/x', failedTarget: 'claude', installedTargets: ['agents'],
+      }],
+    });
+    const outcome = await runSetupAiHelper(deps);
+    expect(outcome.message).toBe(
+      'Set Up My AI Helper hit a problem in ERD Studio while writing the Claude Code helper files, so they were not installed. ' +
+        "This isn't something you did. Please send us a report. The Agent Skills helper files were installed.",
+    );
+    expect(outcome.failure?.buttons).toEqual(['Send Feedback', 'Try Again']);
+    expect(outcome.failure?.feedback?.description).toContain('boom at');
   });
 
   it('never throws', async () => {
@@ -1715,6 +1734,18 @@ describe('GettingStartedPanel', () => {
     expect(deps.runSetup).toHaveBeenCalledTimes(1);
     expect(opened).not.toHaveBeenCalled();
     expect(panel._postedMessages.some((m) => (m as { type: string }).type === 'setupResult')).toBe(true);
+  });
+
+  it('never posts a failed setup\'s toast buttons to the panel: their folder is an absolute path (#388)', async () => {
+    GettingStartedPanel.createOrShow(makeContext(), makeDeps());
+    const panel = vscode.window._webviewPanels.at(-1)!;
+    await GettingStartedPanel.currentPanel!.postSetupResult({
+      ok: false, filesWritten: [], message: 'words', failure: { buttons: ['Show Folder', 'Try Again'], folder: '/abs/project/.claude/skills' },
+    });
+    const posted = panel._postedMessages.find((m) => (m as { type: string }).type === 'setupResult') as { payload: Record<string, unknown> };
+    expect(posted.payload.message).toBe('words');
+    expect(posted.payload).not.toHaveProperty('failure');
+    expect(JSON.stringify(posted.payload)).not.toContain('/abs/project');
   });
 
   it('adds the project summary to status, and leaves it off when it fails or there is no project', async () => {

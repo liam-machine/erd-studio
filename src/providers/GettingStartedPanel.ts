@@ -65,6 +65,8 @@ import { GETTING_STARTED_CUES, GETTING_STARTED_TRANSCRIPT } from '../types/getti
 import { LOGICAL_GETTING_STARTED_CUES, LOGICAL_GETTING_STARTED_TRANSCRIPT } from '../types/gettingStartedLogicalTranscript';
 import type { RecommendedInstallResult } from '../types/harness';
 import { describeSkippedAssistantHook } from '../services/assistantHooks';
+import { HARNESS_TARGETS } from '../services/harnessService';
+import { SET_UP_HELPER_TITLE, harnessFailureNotice, type HarnessAttempt, type HarnessFailureNotice } from '../services/harnessFailureMessages';
 import {
   AI_ASSISTANTS,
   detectAssistants,
@@ -675,6 +677,31 @@ export function displayLauncherPath(absolute: string, homeDir: string): string {
 }
 
 /**
+ * Set Up My AI Helper's words for a failed install (#388), built as Update
+ * All's are: the folders installed in full before the failure are named as
+ * installed, the one that failed as not (or only partly) installed.
+ */
+export function setupFailureNotice(root: string, result: RecommendedInstallResult): HarnessFailureNotice {
+  const targetOf = (id: SkillHarnessTarget) => HARNESS_TARGETS.find((t) => t.id === id);
+  const labelOf = (id: SkillHarnessTarget) => targetOf(id)?.label ?? id;
+  const failed = result.failedTarget ? targetOf(result.failedTarget) : undefined;
+  const attempts: HarnessAttempt[] = [
+    ...(result.installedTargets ?? []).map((id) => ({ label: labelOf(id), ok: true })),
+    {
+      label: result.failedTarget ? labelOf(result.failedTarget) : 'AI',
+      ok: false,
+      ...(result.partial ? { partial: true } : {}),
+      ...(result.failedPath ? { failedPath: result.failedPath } : {}),
+      ...(result.errno ? { errno: result.errno } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(failed ? { filePath: path.join(root, ...failed.relativePath.split('/')) } : {}),
+    },
+  ];
+  // A notice is always built: the last attempt failed.
+  return harnessFailureNotice(attempts, { workspaceRoot: root, verb: 'install', title: SET_UP_HELPER_TITLE })!;
+}
+
+/**
  * The `setupAiHelper` flow (spec C.4), shared by the command and the panel:
  * install the Claude harness target (asking before replacing a hand-written
  * SKILL.md), then the helper launcher in `~/.erd-studio-cli`. A launcher
@@ -705,10 +732,21 @@ export async function runSetupAiHelper(deps: SetupAiHelperDeps): Promise<SetupOu
         for (const code of keys.errors) telemetry.error(code);
         for (const key of keys.features) telemetry.feature(key);
       }
+      if (result.status === 'needs-confirmation') {
+        return { ok: false, filesWritten: result.filesWritten, message: "Couldn't install the setup guide: a hand-written skill is in the way." };
+      }
+      // Said as Update All and Install AI Helper Files… say it (#388): the
+      // folder that refused the write, or that the failure is ours, never the raw error.
+      const notice = setupFailureNotice(deps.root, result);
       return {
         ok: false,
         filesWritten: result.filesWritten,
-        message: `Couldn't install the setup guide: ${result.error ?? 'a hand-written skill is in the way'}.`,
+        message: notice.message,
+        failure: {
+          buttons: notice.buttons,
+          ...(notice.folder ? { folder: notice.folder } : {}),
+          ...(notice.feedback ? { feedback: notice.feedback } : {}),
+        },
       };
     }
     filesWritten.push(...result.filesWritten);
@@ -984,7 +1022,9 @@ export class GettingStartedPanel {
   /** Show a setup outcome (from the panel's button or the palette command) and refresh the cards. */
   async postSetupResult(outcome: SetupOutcome): Promise<void> {
     const groups = describeWrittenFiles(outcome.filesWritten, { logicalOnly: this.deps.logicalOnly === true });
-    this.post({ type: 'setupResult', payload: { ...outcome, groups } });
+    // The toast's buttons stay on the host: their folder is an absolute path.
+    const { failure: _failure, ...shown } = outcome;
+    this.post({ type: 'setupResult', payload: { ...shown, groups } });
     await this.postStatus();
   }
 
