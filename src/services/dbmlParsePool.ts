@@ -188,9 +188,10 @@ export class DbmlParsePool {
    * when it did not run or failed (the caller then reads in its own thread).
    * `cancellation`: the caller stops waiting when it is cancelled (resolves
    * undefined), and the job is dropped if no one else waits and it has not
-   * started.
+   * started. `urgent` (an edit waiting on it, #397): queued ahead of the
+   * jobs not started yet, so it never waits behind a background prefetch.
    */
-  parse(job: DbmlParseJob, cancellation?: ParseCancellation): Promise<DbmlParseResult | undefined> {
+  parse(job: DbmlParseJob, cancellation?: ParseCancellation, options: { urgent?: boolean } = {}): Promise<DbmlParseResult | undefined> {
     if (!this.available()) return Promise.resolve(undefined);
     // One job per file version and planning moment: a job planned after the library was told the file
     // changed (same signature: a same-size rewrite inside one mtime tick) reads it again.
@@ -208,7 +209,11 @@ export class DbmlParsePool {
       };
       entry = created;
       this.jobs.set(key, entry);
-      this.queue.push(entry);
+      if (options.urgent) this.queue.unshift(entry);
+      else this.queue.push(entry);
+    } else if (options.urgent && !entry.started) {
+      const at = this.queue.indexOf(entry);
+      if (at > 0) this.queue.unshift(...this.queue.splice(at, 1));
     }
     const waiter = cancellation ?? null;
     entry.waiters.add(waiter);

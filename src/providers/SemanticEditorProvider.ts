@@ -230,7 +230,7 @@ import {
   sharedRelationshipCount,
   usesLibraryRelationships,
 } from '../services/libraryRelationships';
-import type { RelationshipWriteInput, RelationshipWriteOp } from '../services/libraryRelationships';
+import type { RelationshipWriteInput, RelationshipWriteOp, RelationshipWriteStep } from '../services/libraryRelationships';
 import { SURVEY_FEATURES, auditRelationshipWrite, surveyLibrary } from '../services/relationshipHealth';
 import { namingMigrationIsEmpty } from '../services/namingMigration';
 import type { DbmlConversionCandidates } from '../services/dbmlConversionFiles';
@@ -284,7 +284,7 @@ import { withRelationshipHomes } from '../services/diagramRelationshipHomes';
 import { normaliseName } from '../services/nameUtils';
 import { yieldToEventLoop } from '../services/libraryWarmUp';
 import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
-import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
+import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, prefetchReadings, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
 import { inSpan, startSpan, TIMED_QUIET_MS } from '../services/trace';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
@@ -1821,12 +1821,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  /**
-   * Answer `requestExistingTables`: read the Table Library files a payload
-   * listed by name only (`detailsPending`), a slice at a time so the host
-   * stays responsive, then post the Add Existing Table rows in full.
-   */
-  private async sendExistingTables(document: vscode.TextDocument, webview: vscode.Webview): Promise<void> {
+  /** Read every Table Library file not read yet into the cache, a slice at a time with a yield between slices. */
+  private async warmUnreadTableFiles(): Promise<void> {
     const library = this.tableLibraryService;
     const unread = library.unreadTableFiles();
     while (unread.length > 0) {
@@ -1834,6 +1830,58 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       do library.warmTableFile(unread.shift()!); while (unread.length > 0 && Date.now() - started < 20);
       await yieldToEventLoop();
     }
+  }
+
+  /**
+   * Before an edit planned against every library table (`libraryTables()`):
+   * the files not read yet are read first, in the parse pool for a large
+   * library ({@link prefetchWholeLibrary}) and then a slice at a time, so
+   * the plan's reads come from the caches and the host is never held for
+   * the whole library at once. Opening a small diagram reads only its own
+   * tables, so without this the first relationship edit after it compiled
+   * every other table file in one go (#397). Changes nothing the plan reads.
+   */
+  private async warmLibraryForPlan(reason: string): Promise<void> {
+    await this.prefetchWholeLibrary(reason);
+    await this.warmUnreadTableFiles();
+  }
+
+  /**
+   * Cache the reading of each relationships file an edit just saved, so the
+   * redraw and the next edit parse none of them (§2.4 step 9). A large one
+   * is read in the parse pool, ahead of any background prefetch, and the
+   * redraw waits for it: a 30,000-Ref file is about a third of a second of
+   * parsing that no longer holds the host (#397). The worker reads the file
+   * as saved (a save participant's change included) and the library takes
+   * its reading only if the file has not changed since; anything it did not
+   * read is read in this thread, as before.
+   */
+  private async primeWrittenRelationships(written: readonly string[]): Promise<void> {
+    const library = this.tableLibraryService;
+    const pool = this.parsePoolOrNull();
+    if (pool) {
+      const relationshipsFiles = new Set(library.listRelationshipsFiles().map((p) => path.resolve(p)));
+      const jobs = written
+        .filter((p) => relationshipsFiles.has(path.resolve(p)) && fileSize(p) >= PREFETCH_MIN_BYTES)
+        .map((p) => library.relationshipsParseJob(p));
+      if (jobs.length > 0) {
+        try {
+          await prefetchReadings(library, pool, jobs, { urgent: true });
+        } catch {
+          // Read below, in this thread.
+        }
+      }
+    }
+    library.primeRelationshipsFiles(written);
+  }
+
+  /**
+   * Answer `requestExistingTables`: read the Table Library files a payload
+   * listed by name only (`detailsPending`), a slice at a time so the host
+   * stays responsive, then post the Add Existing Table rows in full.
+   */
+  private async sendExistingTables(document: vscode.TextDocument, webview: vscode.Webview): Promise<void> {
+    await this.warmUnreadTableFiles();
     if (this.disposedWebviews.has(webview)) return;
     const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
     const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
@@ -3958,7 +4006,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           }
           case 'undo':
           case 'redo': {
-            await this.handleUndoRedo(message.type, document, webviewPanel.webview, panelKey);
+            // Behind the edits already asked for: an Undo pressed while an edit is still being planned
+            // (a relationship edit first reads the rest of a large library, #397) rewinds that edit, not
+            // the one before it, which the edit would then leave unredoable.
+            const command = message.type;
+            await this.queueEdit(panelKey, () => this.handleUndoRedo(command, document, webviewPanel.webview, panelKey));
             break;
           }
           case 'updateModelRationale': {
@@ -6318,7 +6370,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       // are read once more, from disk, so the next edit's snapshot reads none.
       const written = writtenPaths(applied);
       this.tableLibraryService.invalidatePaths(written);
-      this.tableLibraryService.primeRelationshipsFiles(written);
+      await this.primeWrittenRelationships(written);
       if (refreshWebview && webview) {
         await this.sendSubjectAreaData(document, webview);
         this.postDropTrace(document, webview);
@@ -9295,6 +9347,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     /** DBML: the relationships file the New Relationship dialog picked for the relationship being added (placement only). */
     newRefFile?: NewRefFileChoice,
   ): Promise<{ home: 'library' | 'domain'; changed: SemanticTable[] } | null> {
+    // Every library table is read below: the ones not read yet are read first, without holding the host
+    // (#397). First, so everything the plan uses is read after it.
+    if (this.isSubjectAreaV5(this.parseSubjectAreaDocument(document))) await this.warmLibraryForPlan('a relationship edit');
     // Several ops (Turn round all, #163) are folded into one plan, so they are one edit and one undo step.
     // Told apart by identity, the planner sees every table under its library reference, and the
     // diagram's names for its members are turned into those on the way in and back on the way out.
@@ -9315,7 +9370,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     // Filled by the mutator, which applySubjectAreaEdit runs before it reads modelFiles.
     const save: TableFileSave[] = [];
     let grouped: { count: number; compositeKey: string } | undefined;
-    let audit: RelationshipAudit | undefined;
+    let audited: { steps: RelationshipWriteStep[]; keyModels: SemanticTable[] | undefined } | undefined;
     const success = await this.applySubjectAreaEdit(
       document,
       (section) => {
@@ -9331,17 +9386,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           if (plan.reason === 'keysWin') telemetry.feature('relSwapRefusedKey');
           throw new EditRefused(plan.missingModel ? this.tableUnavailableMessage(plan.missingModel) : plan.error);
         }
-        // Self-check of each planned step (#133 telemetry): recorded and logged, never blocking or altering the edit.
-        const usage: RelationshipAudit['usage'] = [];
-        for (const step of steps) {
-          const stepAudit = auditRelationshipWrite(step.op, step.input, step.plan, v5 ? step.input.models : (section.models ?? []) as SemanticTable[]);
-          usage.push(...stepAudit.usage);
-          if (stepAudit.broken.length > 0) {
-            telemetry.relationshipInvariants(stepAudit.broken);
-            log.warn(`[SemanticEditorProvider] relationship self-check (${step.op.kind}): ${stepAudit.broken.join(', ')}`);
-          }
-          audit = { ...stepAudit, usage };
-        }
+        // The self-check of each planned step (#133 telemetry) runs once the edit is written: it reads
+        // every library table, so in a large library it would add half a second to the edit (#397).
+        audited = { steps, keyModels: v5 ? undefined : [...((section.models ?? []) as SemanticTable[])] };
         if (plan.inlineMarkKey) {
           // A v4 domain keeps its models inline: the key is marked there.
           const inline = ((section.models ?? []) as SemanticTable[]).findIndex((m) => sameName(m.name, plan.inlineMarkKey!.model));
@@ -9368,6 +9415,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       },
       { webview, stage, errorLabel, modelFiles: { save, ...(newRefFile ? { newRefFile } : {}) }, onUnsaved: () => telemetry.error('relWriteFailed'), onApplied },
     );
+    // Self-check of each planned step (#133 telemetry): recorded and logged, never blocking or altering
+    // the edit. After a yield once written, so the canvas redraw is not held up by it.
+    if (success) await yieldToEventLoop();
+    const audit = this.auditRelationshipSteps(audited);
     if (success) telemetry.relationshipUsage(audit?.usage ?? []);
     else telemetry.error('relWriteFailed');
     if (success && grouped) {
@@ -9377,6 +9428,26 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       );
     }
     return success ? { home, changed: save.map((entry) => entry.model) } : null;
+  }
+
+  /**
+   * The #133 self-check of each step a relationship write planned, against
+   * what it was planned on (each step's own input): invariants it broke are
+   * recorded and logged. Never throws; undefined when nothing was planned.
+   */
+  private auditRelationshipSteps(audited: { steps: readonly RelationshipWriteStep[]; keyModels: readonly SemanticTable[] | undefined } | undefined): RelationshipAudit | undefined {
+    let audit: RelationshipAudit | undefined;
+    const usage: RelationshipAudit['usage'] = [];
+    for (const step of audited?.steps ?? []) {
+      const stepAudit = auditRelationshipWrite(step.op, step.input, step.plan, audited!.keyModels ?? step.input.models);
+      usage.push(...stepAudit.usage);
+      if (stepAudit.broken.length > 0) {
+        telemetry.relationshipInvariants(stepAudit.broken);
+        log.warn(`[SemanticEditorProvider] relationship self-check (${step.op.kind}): ${stepAudit.broken.join(', ')}`);
+      }
+      audit = { ...stepAudit, usage };
+    }
+    return audit;
   }
 
   /**
@@ -9864,6 +9935,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * none: no canvas asked, and the cascade is its own step in each file.
    */
   async deleteTablesWithCascade(tables: ReadonlyArray<string | TableId>, origin?: DeleteOrigin): Promise<{ ok: boolean; unrestored: string[] }> {
+    // The plan reads every library table: the ones not read yet are read first, without holding the host (#397).
+    await this.warmLibraryForPlan('Delete Table');
     // Diagrams lose a table named by name wherever they list that name. One named by its identity
     // whose name another schema folder's table shares is left to the settle, which finds each
     // diagram's member by the file its `use` line reads, so the namesake stays where it is.
@@ -9946,7 +10019,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
     const written = [...writtenPaths(applied), ...(originRewrite ? [originPath!] : [])];
     this.tableLibraryService.invalidatePaths(written);
-    this.tableLibraryService.primeRelationshipsFiles(written);
+    await this.primeWrittenRelationships(written);
     await this.refreshAllOpenSubjectAreas();
     for (const uri of applied.replaced) this._onDidWriteSubjectArea.fire({ uri, modelLibraryChanged: true });
     if (origin) this._onDidWriteSubjectArea.fire({ uri: origin.document.uri, modelLibraryChanged: true });
@@ -11778,6 +11851,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 // ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
+
+/** Bytes of the file at `filePath`, or 0 when it cannot be read. */
+function fileSize(filePath: string): number {
+  try {
+    return fs.statSync(filePath).size;
+  } catch {
+    return 0;
+  }
+}
 
 function isTypedMessage(value: unknown): value is { type: string } {
   return typeof value === 'object' && value !== null && 'type' in value && typeof (value as Record<string, unknown>).type === 'string';

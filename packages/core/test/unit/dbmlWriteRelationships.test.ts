@@ -19,6 +19,8 @@ import {
   relEdit,
 } from '../dbmlWriterCases/relationshipsCases';
 import { libraryOf, relationshipsResolver } from '../dbmlWriterSupport';
+import { PARSER_PINNED } from '../dbmlParsers';
+import type { DbmlParserModule } from '../../src/dbml/parserModule';
 
 describe('editRelationshipsDbml', () => {
   for (const c of RELATIONSHIPS_CASES) it(c.name, () => c.check(c.run()));
@@ -41,6 +43,31 @@ describe('editRelationshipsDbml', () => {
     const units = relationshipUnitsWithMembers('a', [x, z, y]);
     expect(units.map((u) => u.relationships)).toEqual([[x, y], [z]]);
     expect(units.map((u) => u.unit)).toEqual(relationshipUnits('a', [x, z, y]));
+  });
+});
+
+describe('editRelationshipsDbml parses the old text once (#397)', () => {
+  it('reads the file and splices it from one parse, and writes what the pinned parser writes', () => {
+    // The pinned parser, counting the texts handed to it.
+    const seen: string[] = [];
+    const Base = PARSER_PINNED.MemoryProjectLayout as unknown as new () => { setSource(fp: unknown, text: string): unknown };
+    class Counting extends Base {
+      setSource(fp: unknown, text: string): unknown {
+        seen.push(text);
+        return super.setSource(fp, text);
+      }
+    }
+    const parser = { ...PARSER_PINNED, MemoryProjectLayout: Counting } as unknown as DbmlParserModule;
+    const owners = currentOwners(HAND_WRITTEN);
+    owners.set('fct_order', [
+      ...(owners.get('fct_order') ?? []),
+      { fromColumn: 'order_date_key', toModel: 'dim_date', toColumn: 'date_key', cardinality: 'many-to-one' },
+    ]);
+    const edit = { owners: new Map([['fct_order', { name: 'fct_order', relationships: owners.get('fct_order')! }]]) };
+    const out = relEdit(HAND_WRITTEN, { ...edit, parser });
+    expect(seen.filter((text) => text === HAND_WRITTEN)).toHaveLength(1);
+    expect(out).toBe(relEdit(HAND_WRITTEN, edit));
+    expect(out).toContain('Ref: gold.fct_order.order_date_key >? shared.dim_date.date_key');
   });
 });
 
