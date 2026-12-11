@@ -176,6 +176,8 @@ export function NewTableDialog() {
   const setNewModelDialogOpen = useEditorStore((s) => s.setNewModelDialogOpen);
   const setAddExistingModelDialogOpen = useEditorStore((s) => s.setAddExistingModelDialogOpen);
   const domain = useEditorStore((s) => s.domain);
+  // The project's own data types (fields.yml's data_types:), offered instead of the dialog's list.
+  const projectDataTypes = domain?.fields?.dataTypes?.length ? domain.fields.dataTypes : undefined;
   const templates = useEditorStore((s) => s.templates);
   const existingModels = useEditorStore((s) => s.existingModels);
   const send = useSend();
@@ -348,9 +350,9 @@ export function NewTableDialog() {
   const handleAddColumn = useCallback(() => {
     setCustomColumns((prev) => [
       ...prev,
-      { name: '', dataType: 'VARCHAR', description: '' },
+      { name: '', dataType: projectDataTypes?.[0]?.type ?? 'VARCHAR', description: '' },
     ]);
-  }, []);
+  }, [projectDataTypes]);
 
   const handleRemoveColumn = useCallback((index: number) => {
     setCustomColumns((prev) => prev.filter((_, i) => i !== index));
@@ -621,13 +623,29 @@ export function NewTableDialog() {
                       value={col.dataType}
                       onChange={(e) => handleColumnChange(idx, 'dataType', e.target.value)}
                     >
-                      <option value="VARCHAR">VARCHAR</option>
-                      <option value="INTEGER">INTEGER</option>
-                      <option value="BOOLEAN">BOOLEAN</option>
-                      <option value="DATE">DATE</option>
-                      <option value="TIMESTAMP_NTZ">TIMESTAMP_NTZ</option>
-                      <option value="DECIMAL(18,2)">DECIMAL(18,2)</option>
-                      <option value="FLOAT">FLOAT</option>
+                      {projectDataTypes ? (
+                        <>
+                          {/* A template's column may hold a type the project does not list: keep it selectable. */}
+                          {!projectDataTypes.some((t) => t.type === col.dataType) && (
+                            <option value={col.dataType}>{col.dataType}</option>
+                          )}
+                          {projectDataTypes.map((t) => (
+                            <option key={t.name} value={t.type}>
+                              {t.name === t.type ? t.type : `${t.name} (${t.type})`}
+                            </option>
+                          ))}
+                        </>
+                      ) : (
+                        <>
+                          <option value="VARCHAR">VARCHAR</option>
+                          <option value="INTEGER">INTEGER</option>
+                          <option value="BOOLEAN">BOOLEAN</option>
+                          <option value="DATE">DATE</option>
+                          <option value="TIMESTAMP_NTZ">TIMESTAMP_NTZ</option>
+                          <option value="DECIMAL(18,2)">DECIMAL(18,2)</option>
+                          <option value="FLOAT">FLOAT</option>
+                        </>
+                      )}
                     </select>
                     <input
                       type="text"

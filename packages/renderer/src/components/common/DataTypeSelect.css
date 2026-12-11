@@ -89,10 +89,12 @@
   box-sizing: border-box;
   min-width: 120px;
   max-height: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 320px;
   margin: var(--space-1) 0 0 0;
   padding: var(--space-2);
-  overflow-y: auto;
-  list-style: none;
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
   background: var(--glass-surface-3);
@@ -100,8 +102,6 @@
   backdrop-filter: var(--glass-backdrop);
   box-shadow: var(--glass-elevation-3);
   font-family: var(--font-ui);
-  scrollbar-width: thin;
-  scrollbar-color: var(--glass-scrollbar) transparent;
   transform-origin: top left;
   animation: data-type-select-pop var(--duration-base) var(--ease-spring);
 }
@@ -117,8 +117,48 @@
   }
 }
 
-.data-type-select__dropdown:focus {
+.data-type-select__list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--glass-scrollbar) transparent;
+}
+
+.data-type-select__list:focus {
   outline: none;
+}
+
+/* ---------------------------------------------------------------------------
+   The box for a type that is not on the list
+   --------------------------------------------------------------------------- */
+
+.data-type-select__input {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 24px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--glass-input-border);
+  border-radius: var(--radius-sm);
+  background: var(--glass-input-bg);
+  color: var(--input-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.data-type-select__input::placeholder {
+  color: var(--text-quaternary);
+  font-family: var(--font-ui);
+}
+
+.data-type-select__input:focus {
+  outline: none;
+  border-color: var(--glass-input-border-focus);
+  box-shadow: var(--focus-halo);
 }
 
 /* ---------------------------------------------------------------------------
@@ -139,6 +179,26 @@
   font-size: var(--text-xs);
   cursor: pointer;
   transition: background-color var(--duration-instant) var(--ease-standard);
+}
+
+.data-type-select__option-name,
+.data-type-select__option-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Room below the baseline, so the cut never takes an underscore. */
+  line-height: 1.6;
+}
+
+.data-type-select__option-name {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+/* The physical type a named option writes. */
+.data-type-select__option-type {
+  margin-left: auto;
+  color: var(--text-tertiary);
 }
 
 .data-type-select__option:hover,

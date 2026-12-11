@@ -11,7 +11,7 @@ import type * as vscode from 'vscode';
 
 import { STARTING_FIELD_LIST, parseFieldsText } from '@erd-studio/core';
 import {
-  COLUMN_FIELD_EXAMPLES, CUSTOMISE_FIELDS_COMMAND, TABLE_FIELD_EXAMPLES, customiseFields, startingFieldsText, type CustomiseFieldsDeps,
+  COLUMN_FIELD_EXAMPLES, DATA_TYPE_EXAMPLES, CUSTOMISE_FIELDS_COMMAND, TABLE_FIELD_EXAMPLES, customiseFields, startingFieldsText, type CustomiseFieldsDeps,
 } from '../../src/commands/customiseFields';
 import { NO_LEGACY_ALIAS, PRE_REGISTERED_COMMANDS } from '../../src/extension';
 import type { CommandFailure } from '../../src/services/diagramCommandErrors';
@@ -97,7 +97,7 @@ describe('Customise Fields…', () => {
   it('the starting text carries the examples as comments, each list keeping its own', () => {
     const text = startingFieldsText();
     expect(text).toContain(`  - measures\n${TABLE_FIELD_EXAMPLES}\ncolumns:\n`);
-    expect(text.endsWith(`  - additive_type\n${COLUMN_FIELD_EXAMPLES}\n`)).toBe(true);
+    expect(text.endsWith(`  - additive_type\n${COLUMN_FIELD_EXAMPLES}\n${DATA_TYPE_EXAMPLES}\n`)).toBe(true);
     for (const line of `${TABLE_FIELD_EXAMPLES}\n${COLUMN_FIELD_EXAMPLES}`.split('\n')) expect(line).toMatch(/^ {2}# /);
   });
 
@@ -114,6 +114,21 @@ describe('Customise Fields…', () => {
       type: 'choice', filledBy: 'people', values: expect.arrayContaining(['mask', 'pseudonymise', 'anonymise', 'exclude']),
     });
     expect(list.tables.find((d) => d.key === 'sensitivity')).toMatchObject({ type: 'choice', filledBy: 'people' });
+  });
+
+  // #421: the same for the project's own data types, which sit at the top level.
+  it('the data types example is comments only, and with the # taken out it is the project\'s list', () => {
+    expect(parseFieldsText(startingFieldsText()).list.dataTypes).toBeUndefined();
+    for (const line of DATA_TYPE_EXAMPLES.split('\n')) expect(line).toMatch(/^# /);
+    const uncommented = startingFieldsText().replace(/^# (?=data_types:|  [a-z_]+: )/gm, '');
+    const { list, problems } = parseFieldsText(uncommented);
+    expect(problems).toEqual([]);
+    expect(list.dataTypes).toEqual([
+      { name: 'short_string', type: 'varchar(10)' },
+      { name: 'long_string', type: 'varchar(255)' },
+      { name: 'money', type: 'decimal(18,2)' },
+    ]);
+    expect(list.columns.map((d) => d.key)).toEqual(STARTING_FIELD_LIST.columns.map((d) => d.key));
   });
 
   it('run again before saving: the unsaved document is not filled twice', async () => {

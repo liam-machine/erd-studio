@@ -109,6 +109,21 @@ describe('erd.fields: which list doctor reads', () => {
     expect(ids(r)).toEqual(['ready']);
   });
 
+  // #421: the project's own data types, and an entry that does not read.
+  it('with data_types: the list, in order; an unreadable entry is a fix-fields-file error with its line', async () => {
+    const none = await doctor(nativeWith({ 'fields.yml': TEAM_FIELDS }));
+    expect('dataTypes' in none.erd.fields).toBe(false);
+    const r = await doctor(nativeWith({ 'fields.yml': `${TEAM_FIELDS}data_types:\n  short_string: varchar(10)\n  money: decimal(18,2)\n` }));
+    expect(r.erd.fields.dataTypes).toEqual([{ name: 'short_string', type: 'varchar(10)' }, { name: 'money', type: 'decimal(18,2)' }]);
+    expect(ids(r)).toEqual(['ready']);
+    const bad = await doctor(nativeWith({ 'fields.yml': `${TEAM_FIELDS}data_types:\n  short_string: varchar(10)\n  broken: [a, b]\n` }));
+    expect(bad.erd.fields.dataTypes).toEqual([{ name: 'short_string', type: 'varchar(10)' }]);
+    const [problem] = finding(bad, 'fieldsDataTypeInvalid');
+    expect(problem).toMatchObject({ severity: 'error', key: 'broken', file: '.erd-studio/fields.yml' });
+    expect(problem.line).toBe(TEAM_FIELDS.split('\n').length + 2);
+    expect(ids(bad)).toContain('fix-fields-file');
+  });
+
   it('fields.yml is an allowed root file, and the stray-file message names it', async () => {
     expect(ALLOWED_ROOT_FILES.has('fields.yml')).toBe(true);
     const r = await doctor(nativeWith({ 'notes.txt': 'hello\n', 'fields.yml': TEAM_FIELDS }));

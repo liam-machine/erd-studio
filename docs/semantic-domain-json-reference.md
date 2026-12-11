@@ -806,6 +806,10 @@ columns:
     type: yes-no
     filled_by: dbt
 left_out: [dimension, metrics]     # dbt meta: keys that are another tool's settings
+data_types:                        # optional: the data types a column can be given
+  short_string: varchar(10)        # a name the type list shows: the type written to the file
+  long_string: varchar(255)
+  money: decimal(18,2)
 ```
 
 | Key | Meaning |
@@ -821,6 +825,7 @@ left_out: [dimension, metrics]     # dbt meta: keys that are another tool's sett
 | `filled_by` | `anyone` (the default: people or the AI), `people` (an assistant writes only a value the user gives it) or `dbt` (copied from the dbt model's `meta:`, never typed in; with no value in dbt, nothing is written). A hint for people and assistants: the canvas edits every field the same way |
 | `show_for` | `all` (the default), `dimensions` or `facts`, read from the table's role (dimensions: `conformed-dim`, `domain-dim`, `gold-dim`, `reference`; facts: the five fact roles). A table with no role shows both. A field with a value always shows |
 | `left_out` | dbt `meta:` keys that are another tool's settings, never copied or offered. A table that has one still shows it |
+| `data_types` | Optional. The data types a column can be given: `<name>: <type>`, in the order the canvas lists them. With at least one, the column type list (on a table, in the Detail panel, in New Table) offers these **in place of** the built-in types; without the section it offers the built-in ones. Picking `short_string` writes `varchar(10)` to the table file, and the canvas shows `varchar(10)`: the name is only how the list offers it. A list works too, where an entry is a type on its own (`- decimal(18,2)`) or one `name: type` pair. The type list always has a box for any other type, and a column keeps whatever type its file already has. Quote a type that holds a colon and a space (`"struct<a: int>"`) or starts with a symbol, as YAML needs. Still read: a file without it, exactly as before; a release before `data_types` ignores the section |
 
 **The built-in fields** (`role`, `grain` and the column flags are the settings of the same names; the text fields are the YAML `rationale` keys):
 
