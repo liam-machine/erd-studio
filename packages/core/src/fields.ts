@@ -94,12 +94,39 @@ export interface FieldDefinition {
   home: FieldHome;
 }
 
+/**
+ * One data type a project offers for a column (`data_types:` in fields.yml):
+ * `name` is what the type drop-down lists, `type` is what picking it writes
+ * to the column (and what the canvas then shows). The two are equal for a
+ * type listed without a name of its own.
+ */
+export interface FieldDataType {
+  name: string;
+  type: string;
+}
+
+/**
+ * A column type as it may be offered or typed in: trimmed, or undefined when
+ * nothing is left or it holds a line break or another control character.
+ */
+export function cleanDataTypeText(text: string): string | undefined {
+  const trimmed = text.trim();
+  // eslint-disable-next-line no-control-regex
+  return trimmed === '' || /[\u0000-\u001f\u007f\u2028\u2029]/.test(trimmed) ? undefined : trimmed;
+}
+
 /** A project's fields, in display order, plus the dbt `meta:` keys it never copies. */
 export interface FieldList {
   tables: FieldDefinition[];
   columns: FieldDefinition[];
   /** dbt `meta:` keys that are another tool's settings: never copied or offered (they still show when present). */
   leftOut: string[];
+  /**
+   * The data types the project offers for a column, in drop-down order. Set
+   * only when fields.yml lists at least one under `data_types:`; absent (no
+   * section, an empty one, or an older core) means the editor's built-in list.
+   */
+  dataTypes?: FieldDataType[];
 }
 
 /** Why a row is shown: it is on the list, it is a retired built-in with a value, or it has a value the list does not name. */

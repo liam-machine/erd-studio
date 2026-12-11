@@ -98,6 +98,12 @@ describe('readFieldsFile', () => {
     expect(Object.isFrozen(reading.list.tables[0])).toBe(true);
     expect(Object.isFrozen(reading.list.tables[0].values)).toBe(true);
     expect(Object.isFrozen(reading.problems)).toBe(true);
+    // #421: the data types are part of the cached list, so they are frozen with it.
+    write('data_types:\n  short_string: varchar(10)\n', 9_000);
+    const typed = readFieldsFile(root);
+    expect(typed.list.dataTypes).toEqual([{ name: 'short_string', type: 'varchar(10)' }]);
+    expect(Object.isFrozen(typed.list.dataTypes)).toBe(true);
+    expect(Object.isFrozen(typed.list.dataTypes![0])).toBe(true);
   });
 
   it('reads a missing semantic dir as no file', () => {

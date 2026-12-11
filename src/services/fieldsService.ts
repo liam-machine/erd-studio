@@ -50,6 +50,10 @@ function freezeReading(reading: FieldsReading): FieldsReading {
     Object.freeze(defs);
   }
   Object.freeze(reading.list.leftOut);
+  if (reading.list.dataTypes) {
+    for (const entry of reading.list.dataTypes) Object.freeze(entry);
+    Object.freeze(reading.list.dataTypes);
+  }
   Object.freeze(reading.list);
   for (const problem of reading.problems) Object.freeze(problem);
   Object.freeze(reading.problems);

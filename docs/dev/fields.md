@@ -102,10 +102,14 @@ columns:
     type: yes-no
     filled_by: dbt
 left_out: [dimension, metrics]   # dbt meta keys never copied
+data_types:                      # the column types the project offers (#421)
+  short_string: varchar(10)
+  money: decimal(18,2)
 ```
 
 - **Optional**, directly in the semantic dir next to `layers.json` (never in a layer folder). No file = the starting set. ERD Studio **never writes it**: the setup guide writes it after one yes, a person edits it, and **Customise Fields…** (`erdStudio.customiseFields`, also the Detail panel's **Customise fields** link, message `openFieldsFile`) opens it, or, with no file, an untitled YAML document holding `startingFieldsText()` (`src/commands/customiseFields.ts`: `renderFieldsText(STARTING_FIELD_LIST)` plus commented-out examples of team fields at the end of each list, `TABLE_FIELD_EXAMPLES` (owner, sensitivity) and `COLUMN_FIELD_EXAMPLES` (`pii`, `pii_category`, `pii_treatment`, #385), which read back as exactly the starting set and, uncommented, as a list with no problem) that is written only when the user saves it.
 - **Sections.** A missing `tables:` (or `columns:`) uses the starting set's fields for that scope, so a file that only adds team table fields keeps the column flags. `tables: []` (or a bare `tables:`) means none. No `version:` reads as 1. Unknown top-level keys and unknown entry keys are ignored. An empty or comment-only file reads as the starting set.
+- **Data types** (#421). `data_types:` is a map of name to type (or a list whose entries are a type on its own, its own name, or a one-pair map), read in file order into the optional `FieldList.dataTypes` (`FieldDataType { name, type }`), which is set only when at least one entry reads: no section, an empty one, or one with every entry skipped is no list. Names and types are trimmed and must be one line (`cleanDataTypeText`, which the drop-down's text box shares); a number or a boolean is read as written. The renderer's `DataTypeSelect` lists `domain.fields.dataTypes` **in place of** its built-in `DATA_TYPES` (`useDataTypeOptions`, from the canvas store, so it is the built-in list with no store or an older core), sends an option's `type` through the unchanged `updateColumn`, and always has a text box for any other type. The name is never stored and never looked up from a type: the canvas, the CLI and the exports show the physical type. A new column (`ColumnEditor`) and the New Table dialog start from the first listed type. `renderFieldsText` writes the section back when the list has one. The YAML rules are YAML's: an unquoted `struct<a: int>` or a name repeated in the map makes the whole file `fieldsYamlInvalid`, as anywhere else in it.
 - **Entries.** A bare name is a built-in as shipped. `{ key: <built-in>, label?, guidance?, filled_by? }` rewords a built-in: its `type`, `values`, `show_for` and home never change (a warning). Any other `{ key, … }` is a team field, stored in `meta`. A retired name is accepted with a warning and shown as listed.
 - **Problems** (stable codes; `FieldsFileProblem { code, severity, line?, key?, message }`, the message naming no file — the host or the CLI adds the path and line):
 
@@ -126,6 +130,7 @@ left_out: [dimension, metrics]   # dbt meta keys never copied
 | `fieldsVersionNewer` | warning | `version:` above `FIELDS_FILE_VERSION`: what this core understands is read |
 | `fieldsVersionInvalid` | warning | `version:` not a whole number ≥ 1: read as 1 |
 | `fieldsPropertyInvalid` | warning | a `label` or `guidance` that is not text: ignored |
+| `fieldsDataTypeInvalid` | error | an entry under `data_types:` with no name, no type, a type that is not one line of text, or (in the list form) a name listed twice: skipped. A `data_types:` that is neither a map nor a list is `fieldsSectionInvalid` and ignored |
 
 `schemas/fields.schema.json` describes the same rules for the YAML extension (bare names per scope, the key pattern, the reserved names and prefixes, the enums); `test/unit/fileSchemas.test.ts` holds it to `fields.ts` and `parseFieldsText`.
 
@@ -213,7 +218,7 @@ Edits use existing messages, chosen by the field's home (no new edit message typ
 
 ## `doctor`
 
-`erd.fields` (additive JSON): `{ file: string | null, source: 'file' | 'starting-set', tables, columns, leftOut, problems: FieldFinding[] }`, `FieldFinding = { code, severity: 'error' | 'warning' | 'info', message, file?, line?, table?, column?, key?, count? }`. Kept out of `erd.dbmlProblems`, so a clean project stays clean. It works for YAML projects too (the spelling checks are DBML-only).
+`erd.fields` (additive JSON): `{ file: string | null, source: 'file' | 'starting-set', tables, columns, leftOut, dataTypes?, problems: FieldFinding[] }` (`dataTypes`, `[{ name, type }]`, only when fields.yml lists data types), `FieldFinding = { code, severity: 'error' | 'warning' | 'info', message, file?, line?, table?, column?, key?, count? }`. Kept out of `erd.dbmlProblems`, so a clean project stays clean. It works for YAML projects too (the spelling checks are DBML-only).
 
 | Code | Severity | When |
 |---|---|---|

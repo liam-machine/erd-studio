@@ -452,6 +452,26 @@ describe('fields.schema.json: the field list', () => {
     expect(found).toBeGreaterThanOrEqual(2);
   });
 
+  // #421: data_types, in each shape core reads; what the schema refuses, core reports or skips.
+  it('validates data_types as a map, a list or nothing, and refuses what core cannot read', () => {
+    const ok = [
+      'data_types:\n  short_string: varchar(10)\n  money: decimal(18,2)\n  count: 255\n',
+      'data_types:\n  - decimal(18,2)\n  - short_string: varchar(10)\n',
+      'data_types:\n',
+      'data_types: {}\n',
+      'data_types: []\n',
+    ];
+    for (const text of ok) {
+      expect(parseFieldsText(text).problems, text).toEqual([]);
+      expect(validate('fields.schema.json', parseYaml(text)), text).toEqual([]);
+    }
+    const bad = ['data_types: varchar\n', 'data_types:\n  broken: [a, b]\n', 'data_types:\n  - {}\n', 'data_types:\n  nothing:\n'];
+    for (const text of bad) {
+      expect(parseFieldsText(text).problems.map((p) => p.code), text).toEqual([expect.stringMatching(/^fields(Section|DataType)Invalid$/)]);
+      expect(validate('fields.schema.json', parseYaml(text)), text).not.toEqual([]);
+    }
+  });
+
   it('validates the starting set as Customise Fields… writes it', () => {
     const text = renderFieldsText(STARTING_FIELD_LIST);
     expect(parseFieldsText(text).problems).toEqual([]);

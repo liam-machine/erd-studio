@@ -85,14 +85,29 @@ export const COLUMN_FIELD_EXAMPLES = [
 ].join('\n');
 
 /**
+ * An example of a project's own data types, as comments after both lists
+ * (#421). Comments only: the text still reads back as exactly the starting set.
+ */
+export const DATA_TYPE_EXAMPLES = [
+  '# The data types a column can be given, in place of the built-in list: a name the',
+  '# type list shows, then the type written to the table file. To use them, take out',
+  '# the # at the start of the lines below, and change them to suit.',
+  '# data_types:',
+  '#   short_string: varchar(10)',
+  '#   long_string: varchar(255)',
+  '#   money: decimal(18,2)',
+].join('\n');
+
+/**
  * The starting set as a fields.yml, the text an unsaved fields.yml opens
- * with: core's rendering, plus the examples above at the end of each list.
+ * with: core's rendering, plus the examples above at the end of each list and the
+ * data types example last.
  */
 export function startingFieldsText(): string {
   const text = renderFieldsText(STARTING_FIELD_LIST).replace(/\n*$/, '\n');
   const columnsAt = text.indexOf('\ncolumns:\n');
-  if (columnsAt < 0) return `${text}${TABLE_FIELD_EXAMPLES}\n${COLUMN_FIELD_EXAMPLES}\n`;
-  return `${text.slice(0, columnsAt + 1)}${TABLE_FIELD_EXAMPLES}\n${text.slice(columnsAt + 1)}${COLUMN_FIELD_EXAMPLES}\n`;
+  if (columnsAt < 0) return `${text}${TABLE_FIELD_EXAMPLES}\n${COLUMN_FIELD_EXAMPLES}\n${DATA_TYPE_EXAMPLES}\n`;
+  return `${text.slice(0, columnsAt + 1)}${TABLE_FIELD_EXAMPLES}\n${text.slice(columnsAt + 1)}${COLUMN_FIELD_EXAMPLES}\n${DATA_TYPE_EXAMPLES}\n`;
 }
 
 /**

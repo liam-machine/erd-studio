@@ -102,6 +102,8 @@ export interface FieldsSummary {
   columns: string[];
   /** The dbt meta keys the list never copies. */
   leftOut: string[];
+  /** The data types the list offers for a column (fields.yml's `data_types:`); absent when it lists none. */
+  dataTypes?: Array<{ name: string; type: string }>;
   problems: FieldFinding[];
 }
 
@@ -377,6 +379,7 @@ export function summariseFields(reading: FieldsReading, fieldsFile: string, tabl
     tables: list.tables.map((d) => d.key),
     columns: list.columns.map((d) => d.key),
     leftOut: [...list.leftOut],
+    ...(list.dataTypes ? { dataTypes: list.dataTypes.map((entry) => ({ ...entry })) } : {}),
     problems,
   };
 }

@@ -10,6 +10,10 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ## Unreleased
 
+### Added
+- **Your own data types in the column type list** (#421). List them in `.erd-studio/fields.yml` under `data_types:` as a name and the type it stands for, such as `short_string: varchar(10)` or `money: decimal(18,2)`, and the type list on a table, in the Detail panel and in New Table offers those in place of the built-in ones. Picking `short_string` gives the column `varchar(10)`, which is what the table file holds and the canvas shows. **Customise Fields…** has an example to start from, and `doctor` reports an entry it cannot read.
+- **Type any data type.** The column type list now opens on a box holding the column's type: type any other, such as `decimal(18,2)` or `double precision`, and press Enter.
+
 ### Fixed
 
 - **When ERD Studio can't write your AI helper files, it now says why and what to do, instead of showing the system's error.** If a folder or file is read-only (a read-only checkout, files owned by another account), **Update All**, **Update AI Helper Files**, **Install AI Helper Files…** and **Set Up My AI Helper** name the folder, say that only some of an assistant's files were updated when that is so, and offer **Show Folder** and **Try Again**; a full disk says so, and anything else says it is a problem in ERD Studio and offers **Send Feedback**. Assistants are named as the picker names them (Claude Code, not `claude`), and with several assistants the message says which were updated. **Try Again** finishes only the ones that failed. (#388)

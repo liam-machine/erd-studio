@@ -38,7 +38,7 @@ export type { FileState, HarnessStatus, RecommendedInstallResult } from '../type
 // ---------------------------------------------------------------------------
 
 /** Version of the harness content. Bump when SCHEMA_CONTENT or generators change. */
-export const HARNESS_VERSION = '51';
+export const HARNESS_VERSION = '52';
 
 const VERSION_MARKER_PREFIX = '<!-- erd-studio-harness:';
 const VERSION_MARKER_SUFFIX = ' -->';
@@ -566,6 +566,9 @@ columns:
     filled_by: dbt
 left_out: [dimension, metrics]     # dbt meta keys that are another tool's settings
 <!-- /dbt-only -->
+data_types:                        # optional: the column types this project uses
+  short_string: varchar(10)        # a name the canvas lists: the type written to the file
+  money: decimal(18,2)
 \`\`\`
 
 - **key**: the setting's name in a table file: lower case letters, digits and \`_\` (DBML lower-cases setting names), never a reserved name ("Setting names" below), listed once. A bare name is a built-in as shipped; an entry with \`key\` is a built-in in the team's words (only \`label\`, \`guidance\` and \`filled_by\` change; its type, values and show_for are fixed) or a field of the team's own.
@@ -573,7 +576,8 @@ left_out: [dimension, metrics]     # dbt meta keys that are another tool's setti
 - **type**: \`text\` (the default: a sentence or two), \`value\` (one short value), \`choice\` (one of its \`values\`, at least two, in dropdown order) or \`yes-no\` (\`'true'\` or \`'false'\`).
 - **filled_by**: \`anyone\` (the default: people or you)<!-- no-dbt --> or<!-- /no-dbt --><!-- dbt-only -->,<!-- /dbt-only --> \`people\` (you write only a value the user gives you)<!-- dbt-only --> or \`dbt\` (copied from the dbt model's \`meta:\`, never typed in)<!-- /dbt-only -->. **show_for**: \`dimensions\`, \`facts\` or \`all\` (the default), read from the table's role; a table with no role shows both, and a field with a value always shows.
 <!-- dbt-only -->- **left_out**: dbt \`meta:\` keys that are another tool's settings (Lightdash's \`dimension\`, \`metrics\`): never copied or offered.
-<!-- /dbt-only -->- A missing \`tables:\` or \`columns:\` means the starting set's; \`tables: []\` means none. No \`version:\` means 1. Unknown keys are ignored. doctor reports a problem in the file under \`erd.fields\` (an error is the \`fix-fields-file\` step).
+<!-- /dbt-only -->- **data_types** (optional): the column types the project uses, as \`<name>: <type>\` (or a list, where an entry may be a type on its own). The canvas offers these in place of its built-in list. A table file holds the type, never the name: for \`short_string: varchar(10)\` write the column as \`"varchar(10)"\`. When the project lists data types, give a new column one of them unless the user names another; never change a column's existing type to fit the list. Quote a type in fields.yml when it holds \`: \` or starts with a symbol.
+- A missing \`tables:\` or \`columns:\` means the starting set's; \`tables: []\` means none. No \`version:\` means 1. Unknown keys are ignored. doctor reports a problem in the file under \`erd.fields\` (an error is the \`fix-fields-file\` step).
 
 The built-in fields (starting = on without a fields.yml; optional = only when listed):
 
