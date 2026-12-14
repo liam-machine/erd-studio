@@ -19,7 +19,7 @@
  *                         openFeedbackLink),
  *                         viewFile, requestReload,
  *                         dismissManifestHint, openGettingStarted, showLogs,
- *                         exportDiagram, closeEditor, openAnotherDomain,
+ *                         exportDiagram, closeEditor, openAnotherDomain, newDiagram,
  *                         requestExistingTables
  *   Extension → Webview:  loading (first answer to ready), domainLoaded,
  *                         existingTables, stageData (echoes switchStage
@@ -193,7 +193,7 @@ import { saveDocument, saveDocumentByUri, saveWithoutFormatting } from './docume
 import { dirtyFiles } from './dirtyDocuments';
 import { subjectAreaLoadErrorCode, subjectAreaLoadStepCode, layoutFeature, saveFailureCodes, slowestLoadStep, utcDay, type SaveFailure, type SubjectAreaLoadFailure, type SubjectAreaLoadStep, type TelemetryFeature } from '../services/telemetryPayload';
 import { openTableFileAt } from '../commands/openModelFile';
-import { redactPaths } from '../types/feedback';
+import { ANALYSIS_FAILED_MESSAGE, redactPaths } from '../types/feedback';
 import {
   buildDbtDraft,
   dbtTestsOf,
@@ -246,7 +246,7 @@ import {
 } from '../services/relationshipSuggestionReview';
 import { tableHomesOf } from '../services/tableHomes';
 import { buildCanvasContext } from '../services/canvasContext';
-import { collectFilesNotShown } from '../services/filesNotShown';
+import { collectFilesNotShown, type FieldsFileInput } from '../services/filesNotShown';
 import type { FileNote } from '../types/filesNotShown';
 import type { RefreshKind } from '../services/runtimeTelemetry';
 import type { CodeOwnersReader } from '../services/codeOwners';
@@ -853,6 +853,7 @@ import { affectsLineStyle, readLineStyle, writeLineStyle } from './lineStyleSett
 import { TABLE_SUBTITLE_WORKSPACE_NOTE, affectsTableSubtitle, readTableSubtitle, writeTableSubtitle } from './tableSubtitleSetting';
 import { dropGridPositions, tableFilesOfDroppedUris, tablesOfDroppedUris } from '../services/tableDrop';
 import { isSampleRowsRefusal, refusalLocation } from '../services/newSubjectAreaWriter';
+import { isNoTableError } from '../services/tableFileNoTable';
 import { ADD_EXISTING_TABLES_LABEL } from '../types/canvasLabels';
 
 /** A parsed domain file's `logical.relationships`, as a list the rename helpers can rewrite in place. */
@@ -928,6 +929,25 @@ export function afterDragLands(
   if (now < pending.at || now - pending.at > PENDING_LIBRARY_DRAG_MS) return false;
   return pending.onScreen?.has(panelKey) === true;
 }
+
+/**
+ * Compare with dbt → Apply Changes when the chosen sides change nothing
+ * (#419): keeping a table only the design has, say, or a choice whose
+ * difference has gone since. Nobody's mistake, so it says what would change
+ * something.
+ */
+export const SYNC_NOTHING_TO_CHANGE_MESSAGE =
+  'Nothing to change: each side you chose keeps things as they are. To change a difference, choose the other side for it, or close the dialog.';
+
+/**
+ * Apply Changes when the host no longer holds the comparison the dialog
+ * shows (#419): the stage changed, or Compare was stopped or re-run, while
+ * the dialog was open. Stop comparing clears the choices (editorStore's
+ * `setDiscrepancyVisible`), so it says they must be made again.
+ */
+export const SYNC_COMPARISON_GONE_MESSAGE =
+  'The comparison behind this dialog is no longer loaded, so nothing was applied. ' +
+  'Close the dialog, click Stop comparing, then compare again; you will need to choose each side again.';
 
 /** The answer to a drop on the canvas that names no table. */
 export const DROP_TABLES_NOTHING_MESSAGE =
@@ -2007,7 +2027,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         });
       });
       if (!current()) return;
-      this.post(webview, { type: 'canvasContext', payload: context });
+      this.post(webview, { type: 'canvasContext', payload: this.fieldsFileHasMistake() ? { ...context, fieldsFileHasMistake: true } : context });
     } catch (err) {
       // The canvas works without it: no File line, no "Not on this diagram" list.
       log.warn(`[SemanticEditorProvider] Canvas context failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -2061,13 +2081,21 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  /** The notes of one diagram, from its files as they are on disk now. A YAML/JSON diagram of a YAML project has none. */
+  /**
+   * The notes of one diagram, from its files as they are on disk now. A
+   * YAML/JSON diagram of a YAML project has only fields.yml's (#423): the
+   * DBML readings are not looked at there.
+   */
   private collectFileNotes(document: vscode.TextDocument, members: readonly string[]): FileNote[] {
     const fsPath = document.uri.fsPath;
     const library = this.tableLibraryService;
     const semanticRoot = this.semanticRootDir();
     const dbmlDiagram = subjectAreaStorageOf(fsPath) === 'dbml';
-    if (!dbmlDiagram && !this.libraryHoldsDbml()) return [];
+    const shown = (rel: string): string => projectRelative(this.workspaceRoot, path.join(semanticRoot, ...rel.split('/')));
+    const fieldsFile = this.fieldsFileForNotes();
+    if (!dbmlDiagram && !this.libraryHoldsDbml()) {
+      return collectFilesNotShown({ importDrift: [], canAddImports: false, memberTables: [], relationshipsFiles: [], unreadFiles: [], fieldsFile, shown });
+    }
     const semanticRelative = (filePath: string): string => path.relative(semanticRoot, filePath).split(path.sep).join('/');
     return library.withIndexSnapshot(() => {
       let canAddImports = false;
@@ -2101,9 +2129,30 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         memberTables,
         relationshipsFiles,
         unreadFiles: this.currentUnreadFiles(),
-        shown: (rel) => projectRelative(this.workspaceRoot, path.join(semanticRoot, ...rel.split('/'))),
+        fieldsFile,
+        shown,
       });
     });
+  }
+
+  /**
+   * fields.yml as the notes read it: undefined without the file (or when it
+   * cannot even be looked at). From the reader's cache, so a redraw costs a
+   * stat. Reads only.
+   */
+  private fieldsFileForNotes(): FieldsFileInput | undefined {
+    try {
+      const reading = this.fieldsService().read();
+      if (!reading.exists) return undefined;
+      return { file: FIELDS_FILE_NAME, problems: reading.problems, ...(reading.text !== undefined ? { text: reading.text } : {}) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Whether fields.yml has a mistake that leaves out part of the list (an `error` problem): the Detail panel then says so (#423). */
+  private fieldsFileHasMistake(): boolean {
+    return this.fieldsFileForNotes()?.problems.some((p) => p.severity === 'error') ?? false;
   }
 
   /** {@link unreadFiles} that are still there and still unread; the others are forgotten. */
@@ -3115,7 +3164,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           'refreshManifest',
           'viewFile', 'generateSyncPlan', 'runDbtCompile', 'runDbtParse', 'launchClaudeSync',
           'addAnnotation', 'updateAnnotation', 'removeAnnotation', 'removeAnnotations',
-          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain',
+          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain', 'newDiagram',
           'requestFeedbackContext', 'analyzeFeedback', 'setFeedbackProvider',
           'submitFeedback', 'copyFeedbackReport', 'openFeedbackLink',
           'openModelFile', 'layoutFinished', 'exportDiagram', 'requestExistingTables', 'requestNewRelationshipFiles',
@@ -3261,6 +3310,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           case 'openAnotherDomain':
             await vscode.commands.executeCommand('erdStudio.openDomain');
             break;
+          case 'newDiagram': {
+            // The empty-diagram screen (#416): New Diagram… writes the file a hand-made one lacks,
+            // in this file's layer when it is one (else the command picks or asks, as it always does).
+            const layer = tableFolderForSubjectArea(document.uri.fsPath);
+            await vscode.commands.executeCommand('erdStudio.createDomain', ...(this.layerService.isCreatable(layer) ? [layer] : []));
+            break;
+          }
           case 'importEmbeddedTables': {
             // The banner over a DBML diagram that holds its own tables (§2.5):
             // Import DBML on this very file. The command asks before writing.
@@ -3832,7 +3888,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
                 payload: {
                   requestId: payload.requestId,
                   analysis: null,
-                  error: 'The analysis could not be completed.',
+                  error: ANALYSIS_FAILED_MESSAGE,
                 },
               });
             }
@@ -4745,6 +4801,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     if (error) {
       const where = error.line !== undefined ? ` on line ${error.line}` : '';
       if (error.kind === 'read') return `Can't edit "${modelName}": its file could not be read.`;
+      // A file started by hand (#416): nothing in it to edit yet.
+      if (isNoTableError(error)) return `Can't edit "${modelName}": its file has no Table in it yet.`;
       return error.mergeConflict
         ? `Can't edit "${modelName}": its file has an unresolved git merge conflict${where}.`
         : `Can't edit "${modelName}": its file has a ${error.kind.startsWith('dbml') ? 'DBML' : 'YAML'} error${where}.`;
@@ -11663,7 +11721,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       if (!panel?.lastDiscrepancyReport) {
         webview.postMessage({
           type: 'error',
-          payload: { message: 'No discrepancy report available. Run a comparison first.' },
+          payload: { message: SYNC_COMPARISON_GONE_MESSAGE },
         });
         return;
       }
@@ -11705,7 +11763,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           payload: {
             message: unreadable.length > 0
               ? `Nothing to sync yet: ${unreadable.join(', ')} could not be read. Fix the file, then compare again.`
-              : 'No actionable resolutions selected.',
+              : SYNC_NOTHING_TO_CHANGE_MESSAGE,
           },
         });
         return;

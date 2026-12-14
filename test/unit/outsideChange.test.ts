@@ -221,6 +221,8 @@ describe('classifyOutsideChange: the rule', () => {
       'hostBusyErd1to5s', 'hostBusyErd5to30s', 'hostBusyErd30to120s', 'hostBusyErdOver120s',
       'hostBusyOther1to5s', 'hostBusyOther5to30s', 'hostBusyOther30to120s', 'hostBusyOtherOver120s',
       'hostStarved',
+      // #416: a .dbml table file with no Table in it yet.
+      'tableFileNoTable',
       // #420: how a finished day's final fared.
       'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
     ]);

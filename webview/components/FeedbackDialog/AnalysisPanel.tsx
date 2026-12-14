@@ -24,6 +24,7 @@ import type {
   ReadinessTarget,
 } from '../../../src/types/feedback';
 import {
+  ANALYSIS_FAILED_MESSAGE,
   FEEDBACK_COPY,
   READINESS_GOOD_PCT,
   kindSplit,
@@ -205,7 +206,7 @@ export function AnalysisPanel({
 
           {available && state === 'error' && (
             <div className="feedback__error">
-              {errorMessage ?? 'The analysis could not be completed.'}
+              {errorMessage ?? ANALYSIS_FAILED_MESSAGE}
             </div>
           )}
 

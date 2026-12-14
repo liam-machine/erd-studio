@@ -2211,6 +2211,31 @@ npx wrangler d1 execute erd-studio-telemetry --remote --command \
   "SELECT h.os, j.key, COUNT(DISTINCT h.install_id) AS installs, SUM(j.value) AS gaps FROM heartbeats h, json_each(h.features) j WHERE h.day >= date('now','-28 days') AND h.day < date('now') AND COALESCE(h.dev, 0) = 0 AND j.key LIKE 'host%' GROUP BY 1, 2 ORDER BY 1, 2"
 ```
 
+**A table file with no Table in it yet** (added after 2.0.17, #416). The
+error `modelFileDbmlNotOneTable` covers a `.dbml` table file that declares no
+Table and one that declares two or more, and the fix differs (write one; move
+one out). Core now marks the first with `noTable`, and the extension counts a
+feature beside the error for it (`tableFileNoTableFeature` in
+`telemetryCanvas.ts`). A feature, not an error: the file is the user's, most
+likely started by hand (the Explorer's New File, or an assistant that creates
+the file before it fills it). Counted each time the error is (once per file
+per session), off the onboarding trail; never a name or a path.
+
+- `tableFileNoTable` — a .dbml table file declares no Table yet (it is empty, or holds only comments or an Enum), counted beside `modelFileDbmlNotOneTable`.
+
+How to read it:
+
+- **Several Tables** is `modelFileDbmlNotOneTable` minus `tableFileNoTable` on the same install-day.
+- **An empty `.dbml` table file moved keys in this release.** Before it, an empty (white-space only) file was a read failure (`modelFileParse` + `modelFileRead`); from it, it is `modelFileParse` + `modelFileDbmlStructure` + `modelFileDbmlNotOneTable` + `tableFileNoTable`, like a file holding only comments. An empty YAML table file is still `modelFileRead`. Compare `modelFileRead` across the two releases with that in mind.
+- **A save or a git checkout can leave a file empty for a moment**: a `tableFileNoTable` on one day only, on an install that otherwise edits that table, is more likely that than a file started by hand.
+- An older client sends none: read it only from the first release that carries it (`ext_version`).
+
+```bash
+# Files with no Table yet against several Tables, per install (last 28 days)
+npx wrangler d1 execute erd-studio-telemetry --remote --command \
+  "SELECT COUNT(DISTINCT CASE WHEN json_extract(h.features,'$.tableFileNoTable') IS NOT NULL THEN h.install_id END) AS no_table_installs, COUNT(DISTINCT CASE WHEN json_extract(h.errors,'$.modelFileDbmlNotOneTable') > COALESCE(json_extract(h.features,'$.tableFileNoTable'), 0) THEN h.install_id END) AS several_tables_installs FROM heartbeats h WHERE COALESCE(h.dev, 0) = 0 AND h.day >= date('now','-28 day')"
+```
+
 **Whether a day's final got through** (#420). A finished day's final went
 out once and was lost if that one request failed: about one first-week
 install-day in six whose install came back still held its interim copy

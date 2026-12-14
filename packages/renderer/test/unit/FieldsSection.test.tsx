@@ -21,6 +21,7 @@ import type { CanvasEditMessage, DisplayColumn, FieldDefinition, FieldList, Meta
 import { FieldsSection, type FieldsTable } from '../../src/components/DetailPanel/FieldsSection';
 import { formatMetaValue } from '../../src/lib/metaFormat';
 import { CanvasEnvironmentProvider } from '../../src/host/canvasEnvironment';
+import { CanvasStoreProvider, createCanvasStore } from '../../src/store/editorStore';
 
 afterEach(cleanup);
 
@@ -249,6 +250,49 @@ describe('FieldsSection — retired and unlisted fields', () => {
     expect(screen.queryByLabelText('Edit Score')).toBeNull();
     expect(screen.queryByLabelText('Remove Score')).toBeNull();
     expect(screen.queryByLabelText('Edit Tier')).toBeNull();
+  });
+});
+
+// #423: fields.yml has a mistake (the host's canvasContext says so): a field it lists may land under
+// "Not in your list", so neither hint sends the user to add it there again.
+describe('FieldsSection — fields.yml has a mistake', () => {
+  function setupWithMistake(table: FieldsTable) {
+    const store = createCanvasStore({ canvasContext: { tableFiles: {}, offDiagram: {}, fieldsFileHasMistake: true } });
+    return render(
+      <CanvasStoreProvider store={store}>
+        <CanvasEnvironmentProvider host={{ postMessage: () => {} }} viewer={false}>
+          <FieldsSection modelName="fct_order" table={table} />
+        </CanvasEnvironmentProvider>
+      </CanvasStoreProvider>,
+    );
+  }
+
+  it('says the file has a mistake instead of "Add it to fields.yml"', () => {
+    const { container } = setupWithMistake({ meta: { owner: 'crm-team' } });
+    const group = container.querySelector('.fields-section__group')!;
+    expect(group.textContent).toContain('fields.yml has a mistake, so a field it lists may be shown here without its label');
+    expect(group.textContent).not.toContain('Add it to fields.yml');
+  });
+
+  it('+ Add field on a built-in says to fix the file, not to add the field', () => {
+    const { container } = setupWithMistake({ meta: META });
+    fireEvent.click(screen.getByText('+ Add field'));
+    fireEvent.change(screen.getByLabelText('Field key'), { target: { value: 'freshness' } });
+    fireEvent.click(screen.getByText('Add'));
+    expect(container.querySelector('.fields-section__error')?.textContent)
+      .toBe('"freshness" is the built-in field Freshness. fields.yml has a mistake, so its list is not in use: fix it to use this field.');
+  });
+
+  it('without the flag (no mistake, or an older host) the usual hint stays', () => {
+    const store = createCanvasStore({ canvasContext: { tableFiles: {}, offDiagram: {} } });
+    const { container } = render(
+      <CanvasStoreProvider store={store}>
+        <CanvasEnvironmentProvider host={{ postMessage: () => {} }} viewer={false}>
+          <FieldsSection modelName="fct_order" table={{ meta: { owner: 'crm-team' } }} />
+        </CanvasEnvironmentProvider>
+      </CanvasStoreProvider>,
+    );
+    expect(container.textContent).toContain('Kept as it is. Add it to fields.yml to give it a label and a type.');
   });
 });
 

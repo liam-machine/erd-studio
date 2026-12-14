@@ -911,6 +911,9 @@ export const FEATURES = [
   'hostBusyOther30to120s',
   'hostBusyOtherOver120s',
   'hostStarved',
+  // #416: a .dbml table file with no Table in it yet (empty, or only comments), counted beside the
+  // error modelFileDbmlNotOneTable, which covers two or more Tables too. The user's file, so a feature.
+  'tableFileNoTable',
   // #420: how a finished day's final heartbeat fared. The final is kept on the
   // device until the Worker answers 2xx and tried again later; each count goes
   // into the day it happened on, so it travels with the next heartbeat that

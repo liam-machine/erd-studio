@@ -991,6 +991,7 @@ const FEATURES = [
   'hostBusyOther30to120s',
   'hostBusyOtherOver120s',
   'hostStarved',
+  'tableFileNoTable',
   // #420: how a finished day's final fared (it is kept and tried again until a 2xx).
   'heartbeatPostThrew',
   'heartbeatPostRefused',

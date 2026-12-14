@@ -21,7 +21,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { activate, _resetFirstRunGuardForTests } from '../../src/extension';
-import type { SemanticEditorProvider } from '../../src/providers/SemanticEditorProvider';
+import { SYNC_COMPARISON_GONE_MESSAGE, SYNC_NOTHING_TO_CHANGE_MESSAGE, type SemanticEditorProvider } from '../../src/providers/SemanticEditorProvider';
 import { allSelections } from '../../src/services/syncPlanBuilder';
 import type { DiscrepancyReport } from '../../src/types/discrepancy';
 import type { SyncPlan } from '../../src/types/syncPlan';
@@ -330,8 +330,21 @@ describe.each([
     panel._postedMessages.length = 0;
     await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: { 'model:fct_task_event': 'physical' } } });
     await waitFor(panel, 'error');
-    expect(errorsOf(panel)).toEqual(['No discrepancy report available. Run a comparison first.']);
+    expect(errorsOf(panel)).toEqual([SYNC_COMPARISON_GONE_MESSAGE]);
   }
+
+  it('Apply Changes with choices that change nothing says so, and what would change something (#419)', { timeout: 30_000 }, async () => {
+    const panel = await openShowcase();
+    await panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
+    await waitFor(panel, 'discrepancyReport', (m) => !!m.payload);
+    panel._postedMessages.length = 0;
+    // A choice whose difference has gone since: nothing to plan.
+    await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: { 'model:no_longer_different': 'physical' } } });
+    await waitFor(panel, 'error');
+    expect(errorsOf(panel)).toEqual([SYNC_NOTHING_TO_CHANGE_MESSAGE]);
+    expect(SYNC_NOTHING_TO_CHANGE_MESSAGE).not.toMatch(/resolution|discrepanc/i);
+    expect(SYNC_COMPARISON_GONE_MESSAGE).not.toMatch(/resolution|discrepanc/i);
+  });
 
   it('a Compare closed while the refresh redraws stays closed, on the host too', { timeout: 30_000 }, async () => {
     const panel = await openShowcase();
