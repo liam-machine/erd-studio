@@ -8,6 +8,12 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **The Marketplace listing's homepage link now opens ERD Studio's page on [w2solutions.ai](https://w2solutions.ai/erd-studio)**, which says what the extension does and how to start. The README and the source stay on GitHub.
+
 ## 2.0.17 — 2026-12-03
 
 ### Fixed
