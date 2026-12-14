@@ -147,8 +147,8 @@ describe('the pool', () => {
       pool.parse(jobOf(files[1])),
       pool.parse(jobOf(files[2])),
       // Already queued, then asked for urgently: it moves to the front.
-      pool.parse(jobOf(files[2]), undefined, { urgent: true }),
-      pool.parse(jobOf(files[3]), undefined, { urgent: true }),
+      pool.parse(jobOf(files[2]), undefined, 'urgent'),
+      pool.parse(jobOf(files[3]), undefined, 'urgent'),
     ];
     let settled = false;
     const all = Promise.all(done).then(() => { settled = true; });
@@ -157,8 +157,8 @@ describe('the pool', () => {
       await new Promise((r) => setTimeout(r, 5));
     }
     await all;
-    // The first had started; then the urgent ones, the latest first; then the rest in order.
-    expect(FakeParseWorker.jobs.map((j) => path.basename(j.filePath))).toEqual(['a.dbml', 'd.dbml', 'c.dbml', 'b.dbml']);
+    // The first had started; then the urgent ones, in the order they were asked for urgently; then the rest.
+    expect(FakeParseWorker.jobs.map((j) => path.basename(j.filePath))).toEqual(['a.dbml', 'c.dbml', 'd.dbml', 'b.dbml']);
     pool.dispose();
   });
 

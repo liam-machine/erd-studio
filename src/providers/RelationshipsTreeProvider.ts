@@ -94,7 +94,7 @@ import { FILTER_COMMANDS, noMatchItem } from './sidebarFilter';
 import { DEFAULT_ROW_DETAILS, type RowDetails } from './rowDetails';
 import { ParseCancellation, type DbmlParsePool } from '../services/dbmlParsePool';
 import type { DbmlParseJob } from '../services/dbmlParseJob';
-import { PREFETCH_MIN_BYTES, prefetchReadings } from '../services/libraryPrefetch';
+import { PREFETCH_MIN_BYTES, prefetchReadings, waitForOpens } from '../services/libraryPrefetch';
 
 const treeLog = createLogger('Relationships');
 
@@ -1140,6 +1140,8 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     }
     if (!pool || !pool.available() || typeof service.acceptReading !== 'function' || typeof service.hasCurrentReading !== 'function'
       || typeof service.tableParseJob !== 'function' || typeof service.relationshipsParseJob !== 'function' || !service.dirExists?.()) return;
+    // After any diagram open's own jobs (bounded): listed then, so it skips what the open just read.
+    if (typeof pool.whenOpensDone === 'function') await waitForOpens(pool);
     const jobs: DbmlParseJob[] = [];
     let bytes = 0;
     const size = (filePath: string): number => { try { return fs.statSync(filePath).size; } catch { return 0; } };
@@ -1166,7 +1168,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     this.prefetchCancellation = cancellation;
     const start = Date.now();
     try {
-      const taken = await prefetchReadings(service as TableLibraryService, pool, jobs, { cancellation });
+      const taken = await prefetchReadings(service as TableLibraryService, pool, jobs, { cancellation, priority: 'background' });
       this.prefetches++;
       took(treeLog, start, () => `Parsed ${plural(taken, 'file')} of ${jobs.length} off the host thread`);
     } catch {
