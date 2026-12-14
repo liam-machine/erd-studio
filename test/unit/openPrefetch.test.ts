@@ -338,3 +338,49 @@ describe('when the pool cannot help, the open reads in the host thread as before
     parses.dispose();
   });
 });
+
+describe('a library that still holds YAML tables (#396)', () => {
+  /** A copy of the large library with one YAML table in `logical-models/`: the open then attaches the whole library. */
+  function mixedCopy(): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'erd-large-mixed-'));
+    fs.cpSync(lib.root, root, { recursive: true });
+    const dir = path.join(root, '.erd-studio', 'logical-models');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'legacy_note.yml'), 'name: legacy_note\ncolumns:\n  - name: id\n    type: int\n    pk: true\n');
+    return root;
+  }
+
+  it('reads its DBML files in the pool: no relationships or DBML table file in the host thread, the same drawing', async () => {
+    const root = mixedCopy();
+    try {
+      const inline = buildLargeLibraryProvider(root);
+      const without = await openCanvas(inline.provider, path.join(root, '.erd-studio', BIG, 'diagrams', 'core.dbml'));
+      const { provider, library } = buildLargeLibraryProvider(root);
+      const parses = pool();
+      provider.useParsePool(parses);
+      const { result: canvas, texts } = await hostParses(() => openCanvas(provider, path.join(root, '.erd-studio', BIG, 'diagrams', 'core.dbml')));
+      expect(FakeParseWorker.jobs.length).toBeGreaterThan(0);
+      expect(texts.filter((t) => t.startsWith('// ERD Studio relationships'))).toEqual([]);
+      expect(texts.filter((t) => /^\s*Table\s/m.test(t))).toEqual([]);
+      // The whole library is what this open reads (every DBML table file), in the worker; the YAML stays in the host.
+      expect(tableFilesRead(library, path.join(root, '.erd-studio'))).toEqual(tableFilesRead(inline.library, path.join(root, '.erd-studio')));
+      expect(drawn(canvas.posted)).toEqual(drawn(without.posted));
+      parses.dispose();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  it('an all-YAML library plans nothing for the pool: no worker, its open as before', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'erd-all-yaml-'));
+    try {
+      const dir = path.join(root, '.erd-studio', 'logical-models');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const name of ['customer', 'order']) fs.writeFileSync(path.join(dir, `${name}.yml`), `name: ${name}\ncolumns:\n  - name: id\n    type: int\n    pk: true\n`);
+      const { library } = buildLargeLibraryProvider(root);
+      expect(library.openReadPlan([{ name: 'customer' }, { name: 'order' }])).toEqual({ tables: [], relationships: [] });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

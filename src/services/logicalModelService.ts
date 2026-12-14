@@ -1489,14 +1489,21 @@ export class TableLibraryService {
    * yet, listed with no parse: the members' table files (and every DBML
    * table file of a member's name, which the scoped attach reads for its
    * DBML aliases), and the relationships files that may name a member
-   * (`relationshipsFilesNaming`). Each with its size. Empty for a library
-   * holding YAML tables (the open attaches the whole library there).
+   * (`relationshipsFilesNaming`). Each with its size. For a library holding
+   * a YAML table with a relationships file, the open attaches the whole
+   * library ({@link scopedAttachment} → {@link libraryAttachment}): then it
+   * is what that reads, every relationships file and every DBML table file
+   * ({@link libraryReadPlan}); the YAML files are read in the host as before.
+   * An all-YAML library has nothing to plan.
    */
   openReadPlan(members: ReadonlyArray<{ readonly name: string; readonly filePath?: string }>): { tables: Array<{ job: DbmlParseJob; size: number }>; relationships: Array<{ job: DbmlParseJob; size: number }> } {
     return this.index.withSnapshot(() => {
-      const empty = { tables: [], relationships: [] };
       const index = this.index.get();
-      if (index.entries.some((e) => !e.shadowedBy && e.storage !== 'dbml')) return empty;
+      if (index.entries.some((e) => !e.shadowedBy && e.storage !== 'dbml')) {
+        if (this.listRelationshipsFiles().length === 0) return { tables: [], relationships: [] };
+        const plan = this.libraryReadPlan();
+        return { tables: plan.filter((p) => p.job.kind === 'table'), relationships: plan.filter((p) => p.job.kind === 'relationships') };
+      }
       const tableFiles = new Set<string>();
       for (const member of members) {
         if (member.filePath !== undefined && isDbmlFile(member.filePath) && this.index.listsTableFile(member.filePath)) tableFiles.add(path.resolve(member.filePath));
