@@ -77,7 +77,7 @@ type Failure = Extract<DbmlTableReading, { ok: false }>;
 
 function failure(
   message: string,
-  error: { dbmlCode?: number; rule?: DbmlTableStructureRule; line?: number; column?: number; mergeConflict?: boolean; target?: DbmlMetadataTarget },
+  error: { dbmlCode?: number; rule?: DbmlTableStructureRule; line?: number; column?: number; mergeConflict?: boolean; target?: DbmlMetadataTarget; noTable?: boolean },
 ): Failure {
   const classified: TableLoadError & { column?: number } = classifyDbmlTableError(error);
   return { ok: false, error: { ...classified, message } };
@@ -260,7 +260,9 @@ export function readTableFile(
   const reading = (r: DbmlTableReading): { reading: DbmlTableReading } => ({ reading: r });
   const text = stripBom(rawText);
   if (text.trim() === '') {
-    return reading({ ok: false, error: { kind: 'read', message: `${fileStem}.dbml is empty` } });
+    // A file just started (Explorer's New File, an assistant that writes it later) declares no
+    // Table yet: the same as one holding only comments, so the message says to write one (#416).
+    return reading(failure(`${fileStem}.dbml is empty: it declares no Table`, { rule: 'notOneTable', noTable: true }));
   }
   let first;
   try {
@@ -407,7 +409,7 @@ function readCompiled(
     const line = at ? lineAt(text, at.start) : undefined;
     return reading(failure(
       tables.length === 0 ? `${fileStem}.dbml declares no Table` : `${fileStem}.dbml declares ${tables.length} Tables; a table file holds exactly one`,
-      { rule: 'notOneTable', ...(line !== undefined ? { line } : {}) },
+      { rule: 'notOneTable', ...(line !== undefined ? { line } : {}), ...(tables.length === 0 ? { noTable: true } : {}) },
     ));
   }
   const tableNode = tables[0];
@@ -503,6 +505,7 @@ function readCompiled(
   const db = compiled.rawDb();
   const rawTable = Array.isArray(db?.tables) ? (db!.tables[0] as AstNode | undefined) : undefined;
   if (!rawTable) {
+    // The file's text declares one Table (above), so this is not a file with no Table (#416).
     return reading(failure(`${fileStem}.dbml declares no Table`, { rule: 'notOneTable' }));
   }
   // The setters come from the file as compiled (its blanked lines gone), named as DBML names them.

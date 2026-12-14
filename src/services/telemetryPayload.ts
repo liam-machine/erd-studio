@@ -911,6 +911,9 @@ export const FEATURES = [
   'hostBusyOther30to120s',
   'hostBusyOtherOver120s',
   'hostStarved',
+  // #416: a .dbml table file with no Table in it yet (empty, or only comments), counted beside the
+  // error modelFileDbmlNotOneTable, which covers two or more Tables too. The user's file, so a feature.
+  'tableFileNoTable',
 ] as const;
 export type TelemetryFeature = (typeof FEATURES)[number];
 

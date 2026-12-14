@@ -541,6 +541,10 @@ function EditorCanvas() {
   const handleOpenAnotherDomain = useCallback(() => {
     vscode.postMessage({ type: 'openAnotherDomain' });
   }, [vscode]);
+  // The empty-diagram screen (#416): a diagram file started by hand is better made by New Diagram….
+  const handleNewDiagram = useCallback(() => {
+    vscode.postMessage({ type: 'newDiagram' });
+  }, [vscode]);
 
   // Host error toast dismissal (canvas stays mounted; see render below)
   const dismissError = useCallback(() => setError(null), [setError]);
@@ -808,6 +812,10 @@ function EditorCanvas() {
               <code>git checkout -- &lt;file&gt;</code>), or delete the file if you no longer need the diagram.
               Once it has content again, the diagram reloads by itself.
             </p>
+            <p className="editor-message__detail">
+              If you have just created this file, delete it and run <strong>ERD Studio: New Diagram…</strong>, which
+              writes the file for you.
+            </p>
           </>
         )}
         {problem === 'syntax' && line !== undefined ? (
@@ -819,6 +827,11 @@ function EditorCanvas() {
             Open as Text
           </button>
         )}
+        {problem !== 'syntax' ? (
+          <button type="button" className="editor-message__button" onClick={handleNewDiagram}>
+            New Diagram…
+          </button>
+        ) : null}
         <button type="button" className="editor-message__button" onClick={handleRetryLoad}>
           Retry
         </button>

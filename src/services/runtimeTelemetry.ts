@@ -228,6 +228,7 @@ export const HANDLER_GROUP: Record<WebviewMessageType, HandlerGroup> = {
   closeEditor: 'other',
   importEmbeddedTables: 'model',
   openAnotherDomain: 'other',
+  newDiagram: 'other',
   openGettingStarted: 'other',
   showLogs: 'other',
   dropShown: 'other',

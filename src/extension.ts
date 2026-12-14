@@ -112,7 +112,7 @@ import {
   type RefreshKind,
 } from './services/runtimeTelemetry';
 import { setErrorHook } from './services/logger';
-import { tableFileDetailCode } from './services/telemetryCanvas';
+import { tableFileDetailCode, tableFileNoTableFeature } from './services/telemetryCanvas';
 import { notifyTableFileError, shouldWarnAboutTableFile, showRefusedWrite } from './commands/openModelFile';
 import { isRefusedWrite } from './services/newSubjectAreaWriter';
 import { nearestExisting, showCommandFailure } from './commands/commandFailure';
@@ -2297,6 +2297,9 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     // 2.0 B14: a `.dbml` table file's own rule or DBML class, from its fixed code.
     const detail = tableFileDetailCode(error.kind, error.code);
     if (detail) telemetry.error(detail);
+    // #416: a file with no Table yet (started by hand), told apart from one with two or more.
+    const noTable = tableFileNoTableFeature(error);
+    if (noTable) telemetry.featureQuiet(noTable);
     // Once per broken file per session (the service never re-reports a path, #113),
     // and not again in a later session while the file is unchanged (#164).
     if (shouldWarnAboutTableFile(context.workspaceState, error.filePath)) {

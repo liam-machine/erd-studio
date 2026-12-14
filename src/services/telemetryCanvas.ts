@@ -17,6 +17,7 @@ import {
 } from '@erd-studio/core';
 
 import type { CanvasLoadFeature, CanvasPaintFeature, TelemetryErrorCode, TelemetryFeature } from './telemetryPayload';
+import { isNoTableError, type NoTableFacts } from './tableFileNoTable';
 import {
   layoutFailureDuration,
   layoutFailureSummary,
@@ -299,6 +300,16 @@ export function tableFileDetailCode(kind: TableLoadErrorKind, code: string | und
   if (n >= 4000 && n < 5000) return 'modelFileDbmlBinding';
   if (n >= 5000) return 'modelFileDbmlInterpreter';
   return undefined;
+}
+
+/**
+ * The feature counted beside `modelFileDbmlNotOneTable` when the `.dbml`
+ * table file declares no Table at all (#416: empty, or only comments), so a
+ * file started by hand is told apart from one holding two or more Tables.
+ * Undefined for every other failure.
+ */
+export function tableFileNoTableFeature(error: NoTableFacts): TelemetryFeature | undefined {
+  return isNoTableError(error) ? 'tableFileNoTable' : undefined;
 }
 
 /** The parts of a DBML diagram's reading the degraded-render flags come from. */

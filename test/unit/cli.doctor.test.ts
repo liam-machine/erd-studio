@@ -868,7 +868,8 @@ describe('doctor on native DBML storage (§7.1, S8): dbmlProblems, next steps an
     const cases: Array<[string, (t: string) => string | null, string]> = [
       ['two Tables in one file', (t) => `${t}\nTable gold.other {\n  id int\n}\n`, 'structure:notOneTable'],
       ['a Table not named as its file', (t) => t.replace('Table gold.bridge_empty', 'Table gold.something_else'), 'structure:nameMismatch'],
-      ['an empty file', () => '', 'read'],
+      // #416: an empty file declares no Table yet (it was a read failure before).
+      ['an empty file', () => '', 'structure:notOneTable'],
     ];
     for (const [label, edit, code] of cases) {
       it(label, async () => {
@@ -879,6 +880,25 @@ describe('doctor on native DBML storage (§7.1, S8): dbmlProblems, next steps an
         expect(r.nextSteps[0].why).toContain(`(${code})`);
       });
     }
+
+    // #416: a file started by hand is told which Table to write; two Tables keep "move any other Table".
+    it.each([
+      ['an empty file', () => ''],
+      ['a file of comments', () => '// bridge_empty: to be written\n'],
+    ] as Array<[string, (t: string) => string]>)('%s is told to write the Table its path asks for (#416)', async (_label, edit) => {
+      const r = await doctor(nativeWith({ [BRIDGE]: edit }));
+      expect(problem(r, 'structure:notOneTable')).toEqual([expect.objectContaining({
+        message: 'bridge_empty.dbml has no Table in it yet: write one as Table gold.bridge_empty { … }, named after its schema folder and file name, or delete the file.',
+      })]);
+      expect(JSON.stringify(r)).not.toContain('move any other Table');
+    });
+
+    it('two Tables keep their advice (#416)', async () => {
+      const r = await doctor(nativeWith({ [BRIDGE]: (t) => `${t}\nTable gold.other {\n  id int\n}\n` }));
+      const [p] = problem(r, 'structure:notOneTable');
+      expect(p.message).toContain('a table file holds exactly one Table — move any other Table to its own file');
+      expect(p.message).not.toContain('has no Table in it yet');
+    });
   });
 
   it('a Metadata block naming an unknown column is a warning with its precise text, once, and raises no next step (D25)', async () => {

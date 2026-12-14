@@ -619,6 +619,8 @@ export class SubjectAreaService {
               // A DBML table's error carries its code (and a Metadata block's target), as core's loader does.
               ...(error.kind.startsWith('dbml') && error.code !== undefined && !error.mergeConflict ? { code: error.code } : {}),
               ...(error.kind.startsWith('dbml') && error.target !== undefined ? { target: error.target } : {}),
+              // A table file with no Table yet (#416), so core's warning says to write one.
+              ...(error.noTable ? { noTable: true as const } : {}),
             }
             : null;
         }

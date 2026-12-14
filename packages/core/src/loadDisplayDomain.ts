@@ -1049,7 +1049,7 @@ function parseDbmlTable(
   const reading = dbml.parseTable(text, name, options);
   if (!reading.ok) {
     warn(`Failed to read model "${name}": ${reading.error.message}`, 'modelUnreadable');
-    const { kind, line, mergeConflict, code, target } = reading.error;
+    const { kind, line, mergeConflict, code, target, noTable } = reading.error;
     return {
       ...NO_TABLE,
       loadError: {
@@ -1058,6 +1058,7 @@ function parseDbmlTable(
         ...(mergeConflict ? { mergeConflict } : {}),
         ...(code !== undefined ? { code } : {}),
         ...(target !== undefined ? { target } : {}),
+        ...(noTable ? { noTable } : {}),
       },
     };
   }
