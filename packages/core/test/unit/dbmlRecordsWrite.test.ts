@@ -2,7 +2,7 @@
  * Sample rows (D37) through the table writer, byte for byte: the splices
  * that keep a nested `records` block in step with a column edit, the
  * refusals (a drop that would start a later row with a sign, a cut that
- * would cross a line break), the safety net that reads every output back,
+ * would reach outside its row), the safety net that reads every output back,
  * the spans a message sanitiser uses, and the rule that the writers never
  * read a table's `sampleData` sidecar. No message here may hold a cell value.
  * The §3.3 matrix and the hand-written shapes are writer cases
@@ -15,8 +15,8 @@ import * as DbmlParse from '@dbml/parse';
 import { editTableDbml, renderNewTableDbml } from '../../src/dbml/writeTable';
 import { DbmlEditRefused } from '../../src/dbml/errors';
 import { parseTableDbml } from '../../src/dbml/readTable';
-import { compileOne, lineAt } from '../../src/dbml/parser';
-import { recordsSpansOf } from '../../src/dbml/records';
+import { compileOne, lineAt, parseSyntax } from '../../src/dbml/parser';
+import { planRecordsSplices, recordsBlocksOf, recordsSpansOf } from '../../src/dbml/records';
 import type { DbmlParserModule } from '../../src/dbml/parserModule';
 import { SAMPLE_ROWS_LIMIT, tableSampleDataOf, type SampleData, type SemanticTable, type TableWithSampleData } from '../../src/types/semantic';
 import { STORAGE_PARSERS } from '../dbmlParsers';
@@ -125,10 +125,14 @@ describe('refusals', () => {
     expect(write(text, keep('id', 'amount'))).toBe('Table gold.t {\n  id int\n  amount decimal\n\n  records (amount, id) {\n    1.5, 1\n    -2.5, 2\n  }\n}\n');
   });
 
-  it('a cut that would cross a line break is refused as a writer bug (sampleRows), with the fixed message (file and line only), and nothing is written', () => {
-    // A row the parser reads on, over a line break, from a comma that leads the next line.
-    const text = `${HEAD}  records (id, name) {\n    1\n    , '${SENTINEL}'\n  }\n}\n`;
-    const err = thrown(() => write(text, keep('name')));
+  it('a cut that would reach outside its row is refused as a writer bug (sampleRows), with the fixed message (file and line only)', () => {
+    // Made up: the second row's comma placed in the first row, as a writer bug would compute it.
+    const text = `${HEAD}  records (id, name) {\n    1, 'a'\n    2, '${SENTINEL}'\n  }\n}\n`;
+    const [block] = recordsBlocksOf(parseSyntax(text).ast);
+    block.rows[1].commas[0] = { ...block.rows[1].commas[0], start: block.rows[0].commas[0].start };
+    const err = thrown(() => planRecordsSplices({
+      text, block, current: ['id', 'name', 'amount'], desired: ['id', 'amount'], matchOf: new Map([[0, 0], [1, 2]]), file: 'gold/tables/gold/t.dbml',
+    }));
     // A refusal the host can tell is ERD Studio's own (#409): it offers Send Feedback and Open File.
     expect(err).toBeInstanceOf(DbmlEditRefused);
     expect((err as DbmlEditRefused).reason).toBe('sampleRows');
@@ -138,6 +142,7 @@ describe('refusals', () => {
       'ERD Studio stopped this edit: it could not change the sample data (records, line 7) of gold/tables/gold/t.dbml safely. Nothing was changed. '
         + 'This is a bug in ERD Studio, not something in your file. To make the edit now, change the records block in gold/tables/gold/t.dbml by hand, or remove it (its sample rows go with it).',
     );
+    expect(err.message).not.toContain(SENTINEL);
   });
 
   it('a block comment over two lines in a cut slot is one row, not a line break the cut crosses', () => {
@@ -149,9 +154,57 @@ describe('refusals', () => {
   it('every refusal message is free of the cell values', () => {
     const messages = [
       thrown(() => write(NEGATIVE, keep('amount', 'name'))).message,
-      thrown(() => write(`${HEAD}  records (id, name) {\n    1\n    , '${SENTINEL}'\n  }\n}\n`, keep('name'))).message,
     ];
     for (const m of messages) expect(m).not.toContain(SENTINEL);
+  });
+});
+
+describe('a row whose comma leads the next line (#414)', () => {
+  it('any one column goes, and the row is left on one line', () => {
+    // One row to the parser: a value, then its comma leading the next line.
+    const text = `${HEAD}  records (id, name) {\n    1\n    , '${SENTINEL}'\n  }\n}\n`;
+    expect(write(text, keep('name'))).toBe(`Table gold.t {\n  name varchar\n\n  records (name) {\n    '${SENTINEL}'\n  }\n}\n`);
+    expect(write(text, keep('id'))).toBe('Table gold.t {\n  id int\n\n  records (id) {\n    1\n  }\n}\n');
+  });
+
+  it('…with three columns: the first, middle or last column, or two of them, with every row in that style', () => {
+    const text = `${HEAD}  records (id, name, amount) {\n    1\n    , 'a', 1.5\n    2\n    , 'b', 2.5\n  }\n}\n`;
+    const rows = (header: string, ...r: string[]) => `  records (${header}) {\n${r.map((x) => `    ${x}\n`).join('')}  }\n}\n`;
+    expect(write(text, keep('name', 'amount'))).toBe(`Table gold.t {\n  name varchar\n  amount decimal\n\n${rows('name, amount', "'a', 1.5", "'b', 2.5")}`);
+    expect(write(text, keep('id', 'amount'))).toBe(`Table gold.t {\n  id int\n  amount decimal\n\n${rows('id, amount', '1', '    , 1.5', '2', '    , 2.5')}`.replace(/ {4}( {4},)/g, '$1'));
+    expect(write(text, keep('id', 'name'))).toBe(`Table gold.t {\n  id int\n  name varchar\n\n${rows('id, name', '1', "    , 'a'", '2', "    , 'b'")}`.replace(/ {4}( {4},)/g, '$1'));
+    expect(write(text, keep('amount'))).toBe(`Table gold.t {\n  amount decimal\n\n${rows('amount', '1.5', '2.5')}`);
+    expect(write(text, keep('name'))).toBe(`Table gold.t {\n  name varchar\n\n${rows('name', "'a'", "'b'")}`);
+    expect(write(text, keep('id'))).toBe(`Table gold.t {\n  id int\n\n${rows('id', '1', '2')}`);
+  });
+
+  it('…mixed with one-line rows, a row that starts with an empty field and a CRLF file', () => {
+    const text = `${HEAD}  records (id, name, amount) {\n    1\n    , 'a', 1.5\n    2, 'b', 2.5\n    , 'c', 3.5\n  }\n}\n`;
+    expect(write(text, keep('name', 'amount'))).toBe("Table gold.t {\n  name varchar\n  amount decimal\n\n  records (name, amount) {\n    'a', 1.5\n    'b', 2.5\n    'c', 3.5\n  }\n}\n");
+    expect(write(text, keep('id'))).toBe('Table gold.t {\n  id int\n\n  records (id) {\n    1\n    2\n    null\n  }\n}\n');
+    expect(write(text, keep('id', 'name'))).toBe("Table gold.t {\n  id int\n  name varchar\n\n  records (id, name) {\n    1\n    , 'a'\n    2, 'b'\n    , 'c'\n  }\n}\n");
+    const crlf = text.replace(/\n/g, '\r\n');
+    expect(write(crlf, keep('name', 'amount'))).toBe(write(text, keep('name', 'amount')).replace(/\n/g, '\r\n'));
+    expect(write(crlf, keep('id'))).toBe(write(text, keep('id')).replace(/\n/g, '\r\n'));
+  });
+
+  it('…with a comment in the cut slot: it goes with the value; one after the kept value stays, on its own line', () => {
+    const line = `${HEAD}  records (id, name) {\n    1 // the first\n    , '${SENTINEL}' // the second\n  }\n}\n`;
+    expect(write(line, keep('name'))).toBe(`Table gold.t {\n  name varchar\n\n  records (name) {\n    '${SENTINEL}' // the second\n  }\n}\n`);
+    expect(write(line, keep('id'))).toBe('Table gold.t {\n  id int\n\n  records (id) {\n    1 // the first\n     // the second\n  }\n}\n');
+    const block = `${HEAD}  records (id, name) {\n    1 /* a\n    note */\n    , 'a'\n  }\n}\n`;
+    expect(write(block, keep('name'))).toBe("Table gold.t {\n  name varchar\n\n  records (name) {\n    'a'\n  }\n}\n");
+  });
+
+  it('…and a column list in that style loses its last name without a blank line', () => {
+    const text = `${HEAD}  records (\n    id\n    , name\n  ) {\n    1, 'a'\n  }\n}\n`;
+    expect(write(text, keep('id'))).toBe('Table gold.t {\n  id int\n\n  records (\n    id\n  ) {\n    1\n  }\n}\n');
+    expect(write(text, keep('name'))).toBe("Table gold.t {\n  name varchar\n\n  records (\n    name\n  ) {\n    'a'\n  }\n}\n");
+  });
+
+  it('…a row left with one empty field still reads null', () => {
+    const text = `${HEAD}  records (id, name) {\n    1\n    ,\n  }\n}\n`;
+    expect(write(text, keep('name'))).toBe('Table gold.t {\n  name varchar\n\n  records (name) {\n    null\n  }\n}\n');
   });
 });
 

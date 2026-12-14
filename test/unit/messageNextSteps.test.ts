@@ -34,6 +34,7 @@ import { validateOpenNotedFilePayload } from '../../src/providers/payloadValidat
 import { telemetry } from '../../src/services/telemetryService';
 import { ADD_EXISTING_TABLES_LABEL, ADD_EXISTING_TABLES_PATH } from '../../src/types/canvasLabels';
 import { clone, readTable } from '../../packages/core/test/dbmlWriterSupport';
+import { recordsCutCrossedLineMessage } from '../../packages/core/src/dbml/records';
 
 import { _appliedEdits, _resetMockWorkspace, createMockTextDocument, createMockWebviewPanel } from '../__mocks__/vscode';
 import { SemanticEditorProvider } from '../../src/providers/SemanticEditorProvider';
@@ -49,18 +50,23 @@ import type { TemplateService } from '../../src/services/templateService';
 /** A cell value that must never appear in a message. */
 const SENTINEL = 'zqSENTX7';
 
-// Item 4 at provider level: no real file trips the read-back net (it is a net for writer bugs), so a hook does.
-const hook = vi.hoisted(() => ({ outOfStep: false }));
+// Items 4 and 5 at provider level: no real file trips the read-back net or the cut guard (both are nets for
+// writer bugs; the leading-comma row that used to trip the guard is cut since #414), so a hook does.
+const hook = vi.hoisted(() => ({ outOfStep: false, cutGuard: false }));
 vi.mock('../../src/services/dbmlWriters', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/services/dbmlWriters')>();
   const { DbmlEditRefused: Refused } = await import('@erd-studio/core/dbml');
-  const { recordsOutOfStepMessage } = await import('../../packages/core/src/dbml/records');
+  const { recordsCutCrossedLineMessage, recordsOutOfStepMessage } = await import('../../packages/core/src/dbml/records');
   return {
     ...real,
     editTableDbml: (...args: Parameters<typeof real.editTableDbml>) => {
       if (hook.outOfStep && args[0].includes('records')) {
         const file = args[2]?.file ?? 'table.dbml';
         throw new Refused(file, recordsOutOfStepMessage(file, 9), 9, 'sampleRows');
+      }
+      if (hook.cutGuard && args[0].includes('records')) {
+        const file = args[2]?.file ?? 'table.dbml';
+        throw new Refused(file, recordsCutCrossedLineMessage(file, 9), 9, 'sampleRows');
       }
       return real.editTableDbml(...args);
     },
@@ -177,11 +183,9 @@ function thrown(fn: () => unknown): Error {
 const WAY_OUT = `This is a bug in ERD Studio, not something in your file. To make the edit now, change the records block in ${FILE} by hand, or remove it (its sample rows go with it).`;
 
 describe('#409 items 4/5: the toast for a refusal that is ours', () => {
-  // A row the parser reads over a line break, from a comma leading the next line: valid DBML.
-  const CROSSING = `${HEAD}  records (id, name, amount) {\n    1\n    , '${SENTINEL}', 3\n  }\n}\n`;
-
   it('item 5 is a sampleRows refusal, and its toast keeps its words with Send Feedback and Open File', () => {
-    const err = thrown(() => write(CROSSING, ['name', 'amount']));
+    // The cut guard's refusal, as core throws it (no real row reaches it since #414).
+    const err: Error = new DbmlEditRefused(FILE, recordsCutCrossedLineMessage(FILE, 7), 7, 'sampleRows');
     expect(isSampleRowsRefusal(err)).toBe(true);
     const toast = handlerFailureMessage(err, { label: 'Failed to remove column', title: 'Removing the column' }, {
       explained: true, stage: 'storageWrite', applied: false, ownRefusal: { openFile: { file: `.erd-studio/${FILE}`, line: 7 } },
@@ -279,6 +283,7 @@ describe('#409 items 4/5 through the real provider (canvas Remove Column on a ta
   beforeEach(() => {
     _resetMockWorkspace();
     hook.outOfStep = false;
+    hook.cutGuard = false;
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'erd-409-'));
     fs.cpSync(NATIVE, root, { recursive: true });
     fs.writeFileSync(at(REL), REGION);
@@ -288,7 +293,15 @@ describe('#409 items 4/5 through the real provider (canvas Remove Column on a ta
   });
   afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }); });
 
-  it('item 5 (a real file, no hook): its own words, Send Feedback, an Open File the host accepts, counted as ours', async () => {
+  it('#414: a row whose comma leads the next line loses its first value, on one line, with no error', async () => {
+    const panel = await openCanvas();
+    await panel._simulateMessage({ type: 'removeColumn', payload: { modelName: 'dim_region', columnName: 'region_name' } });
+    expect(errorsOf(panel)).toEqual([]);
+    expect(fs.readFileSync(at(REL), 'utf-8')).toContain("  records (region_code, country_code) {\n    'NSW', 'AU'\n  }\n");
+  });
+
+  it('item 5 (the cut guard, hooked): its own words, Send Feedback, an Open File the host accepts, counted as ours', async () => {
+    hook.cutGuard = true;
     const error = vi.spyOn(telemetry, 'error');
     const panel = await openCanvas();
     await panel._simulateMessage({ type: 'removeColumn', payload: { modelName: 'dim_region', columnName: 'region_name' } });

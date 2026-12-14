@@ -360,6 +360,13 @@ export interface CanvasContext {
   offDiagram: Record<string, OffDiagramRelationship[]>;
   /** Who reviews a change to each table's file (CODEOWNERS), as one line; a table with none is left out. */
   owners?: Record<string, string>;
+  /**
+   * The project's fields.yml has a mistake that leaves part of it out (the
+   * host shows where, above the diagram): a field it lists may be shown under
+   * "Not in your list", so the Detail panel does not tell the user to add it
+   * there. Absent (no mistake, or an older host) keeps the usual hint.
+   */
+  fieldsFileHasMistake?: boolean;
 }
 
 /** Union of every edit message the canvas components can post to their host. */

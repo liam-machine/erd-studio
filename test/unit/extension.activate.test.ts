@@ -991,6 +991,31 @@ describe('activate() in a folder without dbt_project.yml (logical-only)', () => 
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('Set Up My AI Helper: a checking tool that fails is said in words, and Try Again installs only it (#415)', async () => {
+    // No dist/cli.js: the launcher cannot read its own source, which is ERD Studio's problem.
+    const extensionRoot = path.join(root, 'extension-without-cli');
+    fs.mkdirSync(extensionRoot, { recursive: true });
+    (context as { extensionUri: unknown }).extensionUri = vscode.Uri.file(extensionRoot);
+    let errors = 0;
+    const error = vi.spyOn(vscode.window, 'showErrorMessage').mockImplementation((async () => {
+      errors += 1;
+      return errors === 1 ? 'Try Again' : undefined;
+    }) as never);
+    const real = vscode.commands.executeCommand;
+    const exec = vi.spyOn(vscode.commands, 'executeCommand').mockImplementation((async (command: string, ...args: unknown[]) =>
+      real(command, ...args)) as never);
+    await activate(context);
+    await vscode.commands.executeCommand('erdStudio.setupAiHelper');
+    await vi.waitFor(() => expect(errors).toBe(2));
+    const first = error.mock.calls[0] as unknown[];
+    expect(first[0]).toMatch(/^Set Up My AI Helper hit a problem in ERD Studio while installing the checking tool/);
+    expect(first[0]).not.toMatch(/ENOENT|no such file|cli\.js/);
+    expect(first.slice(1)).toEqual(['Send Feedback', 'Try Again']);
+    // Try Again ran the command for the checking tool alone: the setup guide was not asked about or written again.
+    expect(exec).toHaveBeenCalledWith('erdStudio.setupAiHelper', { launcherOnly: true });
+    expect(fs.existsSync(path.join(ws, '.claude', 'skills', 'erd-studio-setup', 'SKILL.md'))).toBe(true);
+  });
+
   it('Open an Example… (and the hidden Open Example Diagram): the coffee-shop draft, nothing asked; Keep This Example writes it into the plain folder', async () => {
     const feature = vi.spyOn(telemetry, 'feature');
     await activate(context);

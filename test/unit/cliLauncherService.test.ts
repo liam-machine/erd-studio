@@ -224,6 +224,9 @@ describe('install', () => {
     const result = await svc.install(options({ cliSourcePath: path.join(home, 'nope.js') }));
     expect(result.ok).toBe(false);
     expect(result.error).toBeTruthy();
+    // The errno and the path it names, so Set Up can say it in words (#415).
+    expect(result.errno).toBe('ENOENT');
+    expect(result.failedPath).toBe(path.join(home, 'nope.js'));
     expect(fs.existsSync(launcherPaths(home).record)).toBe(false);
   });
 

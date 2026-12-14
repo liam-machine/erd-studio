@@ -38,6 +38,12 @@ export interface FieldsReading {
   readonly list: FieldList;
   /** Every problem with the file (none when it does not exist). Messages name no file. */
   readonly problems: readonly FieldsFileProblem[];
+  /**
+   * The file's text as read (BOM and all), when it could be read: what a
+   * problem's line points into, for the canvas's note (#423). Absent without
+   * a file, or when the file is a folder, too large or unreadable.
+   */
+  readonly text?: string;
 }
 
 function freezeReading(reading: FieldsReading): FieldsReading {
@@ -107,7 +113,7 @@ export function readFieldsFile(semanticRoot: string): FieldsReading {
     });
   }
   const { list, problems } = parseFieldsText(text.replace(/^﻿/, ''), FIELDS_FILE_PARSE_BUDGET);
-  return freezeReading({ exists: true, filePath, list, problems });
+  return freezeReading({ exists: true, filePath, list, problems, text });
 }
 
 /** A cached reader of one project's fields.yml. */

@@ -3,12 +3,14 @@
  *
  * Counters for "today" accumulate in globalState through the reducers in
  * `telemetryPayload.ts`. When the day rolls over — checked on activation and
- * hourly — the finished day is sent once and the counters start again. The
+ * hourly — the finished day's final is sent and the counters start again. The
  * send goes through `vscode.env.createTelemetryLogger`, so it honours
  * `telemetry.telemetryLevel` and shows in Output → Telemetry; on top of that,
  * nothing is recorded or sent while `vscode.env.isTelemetryEnabled` is false or
- * `erdStudio.telemetry.enabled` is off. Every failure is dropped silently: no
- * retry, no toast, no log line.
+ * `erdStudio.telemetry.enabled` is off. No failure is ever shown or logged:
+ * no toast, no log line. A finished day's final is kept until the Worker
+ * answers 2xx and tried again later while the Worker still takes its day
+ * (#420, `finalHeartbeats.ts`); an interim copy is sent once.
  *
  * During an install's first week, and on any day a new error code is counted,
  * an interim copy of today's summary may also go out the same day (at most
@@ -91,6 +93,18 @@ import {
   MAX_PROVISIONAL_SENDS,
 } from './telemetryPayload';
 import { canvasLoadFeature, canvasPaintFeature } from './telemetryCanvas';
+import {
+  FINAL_RETRY_GAP_MS,
+  FINAL_UNCONFIRMED_AFTER_MS,
+  finalDue,
+  finalRetryGap,
+  outcomeOfStatus,
+  pruneFinals,
+  queueFinal,
+  readPendingFinals,
+  type PendingFinal,
+  type PostOutcome,
+} from './finalHeartbeats';
 import { invariantErrorCodes, surveyFeatures } from './relationshipHealth';
 import type { RelationshipInvariant, RelationshipSurvey } from './relationshipHealth';
 
@@ -134,6 +148,12 @@ const MAJOR_SEEN_KEY = 'erdStudio.telemetry.majorSeenDay';
 const FIRST_RUN_AT_KEY = 'erdStudio.telemetry.firstRunAt';
 const FIRST_DRAFT_DONE_KEY = 'erdStudio.telemetry.firstDraftDone';
 const FIRST_DIAGRAM_DONE_KEY = 'erdStudio.telemetry.firstDiagramDone';
+/**
+ * #420: finished days' finals not yet acknowledged by the Worker
+ * (`PendingFinal[]`, at most one per day). Never sent as such: each body is
+ * resent exactly as it was first handed to the logger.
+ */
+export const PENDING_FINALS_KEY = 'erdStudio.telemetry.pendingFinals';
 
 const HEARTBEAT_EVENT = 'heartbeat';
 const ROLLOVER_INTERVAL_MS = 60 * 60 * 1000;
@@ -143,7 +163,13 @@ export const PROVISIONAL_DEBOUNCE_MS = 30_000;
 /** B2: on a first-week day, an interim copy is considered this long after start. */
 export const PROVISIONAL_SETTLE_MS = 2 * 60_000;
 /** Bodies waiting for the logger's sender; more than this and the oldest is dropped. */
-const MAX_OUTGOING = 4;
+const MAX_OUTGOING = 12;
+
+/** A body waiting for the logger's sender; `final` when it is a finished day's final (#420): its day and body hash. */
+interface Outgoing {
+  body: HeartbeatBody;
+  final?: { day: string; hash: string };
+}
 
 interface StoredProvisional {
   day: string;
@@ -181,7 +207,7 @@ export class TelemetryService implements vscode.Disposable {
    * is handed and prefixes the event name, so the sender posts the body
    * {@link buildHeartbeat} produced rather than whatever arrives through it.
    */
-  private outgoing: HeartbeatBody[] = [];
+  private outgoing: Outgoing[] = [];
   /** The running environment, stamped onto the day's counters on every update. */
   private readonly env: CounterEnv;
   /** This window's number in today's onboarding trail, once it has added to it. */
@@ -194,6 +220,10 @@ export class TelemetryService implements vscode.Disposable {
   private provisionalTimer: ReturnType<typeof setTimeout> | undefined;
   private provisionalReason: ProvisionalReason | undefined;
   private settleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** #420: the next look at the finals still waiting for the Worker's 2xx. */
+  private finalRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** #420: a POST that settles after dispose sets no timer. */
+  private disposed = false;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.env = {
@@ -209,8 +239,11 @@ export class TelemetryService implements vscode.Disposable {
       {
         sendEventData: (eventName) => {
           if (!eventName.endsWith(HEARTBEAT_EVENT)) return;
-          const body = this.outgoing.shift();
-          if (body) void postHeartbeat(body);
+          const item = this.outgoing.shift();
+          if (!item) return;
+          const posted = postHeartbeat(item.body);
+          const final = item.final;
+          if (final !== undefined) void posted.then((outcome) => this.finalSettled(final, outcome));
         },
         // Never send stack traces or error details.
         sendErrorData: () => {},
@@ -227,19 +260,28 @@ export class TelemetryService implements vscode.Disposable {
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration(`erdStudio.${TELEMETRY_ENABLED_SETTING}`) && !this.enabled()) this.discard();
       }),
+      // #420: a telemetry level below usage sends nothing, so no final waits to be sent later either.
+      this.logger.onDidChangeEnableStates((logger) => {
+        if (!logger.isUsageEnabled) this.forgetFinals();
+      }),
     );
     // The trail's window markers: away while another app or VS Code window has the focus.
     if (typeof vscode.window.onDidChangeWindowState === 'function') {
       this.disposables.push(vscode.window.onDidChangeWindowState((e) => this.away('window', !e.focused, 'windowAway', 'windowBack')));
     }
-    this.timer = setInterval(() => this.rollover(), ROLLOVER_INTERVAL_MS);
+    this.timer = setInterval(() => {
+      this.rollover();
+      this.flushFinals();
+    }, ROLLOVER_INTERVAL_MS);
     this.timer.unref?.();
     active = this;
   }
 
   dispose(): void {
+    this.disposed = true;
     clearInterval(this.timer);
     this.cancelProvisional();
+    this.cancelFinalRetry();
     for (const d of this.disposables) d.dispose();
     if (active === this) active = undefined;
   }
@@ -251,14 +293,17 @@ export class TelemetryService implements vscode.Disposable {
 
   /**
    * Send the finished day, if the day has changed since the counters were
-   * started. Called on activation and hourly.
+   * started. Called on activation, hourly and before every update. #420: the
+   * final is stored before the counters move on, and stays stored until the
+   * Worker answers 2xx ({@link flushFinals}).
    */
   rollover(): void {
     const today = utcDay(new Date());
     const state = this.context.globalState.get<DailyCounters>(COUNTERS_KEY);
     if (state?.day === today) return;
+    const queued = state !== undefined && this.enabled() && heartbeatDue(state, today) && this.queueFinal(state, today);
     void this.context.globalState.update(COUNTERS_KEY, state ? nextDay(state, today) : emptyCounters(today));
-    if (state && this.enabled() && heartbeatDue(state, today)) this.send(state, today);
+    if (queued) this.flushFinals();
   }
 
   /**
@@ -362,9 +407,141 @@ export class TelemetryService implements vscode.Disposable {
     return ids.id;
   }
 
-  private send(state: DailyCounters, today: string): void {
-    if (!telemetryEndpoint()) return;
-    this.post(buildHeartbeat(state, this.heartbeatEnv(state, today)));
+  /**
+   * #420: store the finished day's final, built and trimmed (B3) as it will
+   * be sent, among the finals waiting for the Worker's 2xx. Only while it
+   * could be sent (an endpoint, and the logger at usage level), so nothing
+   * waits to be posted on its own later. Returns whether it was stored.
+   */
+  private queueFinal(state: DailyCounters, today: string): boolean {
+    try {
+      if (!telemetryEndpoint() || !this.logger.isUsageEnabled) return false;
+      const body = trimHeartbeat(buildHeartbeat(state, this.heartbeatEnv(state, today)));
+      void this.context.globalState.update(PENDING_FINALS_KEY, queueFinal(this.pendingFinals(), body));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** #420: the stored finals waiting for the Worker's 2xx, read defensively. */
+  private pendingFinals(): PendingFinal[] {
+    const install = this.context.globalState.get<StoredInstall>(INSTALL_KEY);
+    return readPendingFinals(this.context.globalState.get<unknown>(PENDING_FINALS_KEY), install?.id);
+  }
+
+  private storeFinals(list: readonly PendingFinal[]): void {
+    void this.context.globalState.update(PENDING_FINALS_KEY, list.length > 0 ? list : undefined);
+  }
+
+  /**
+   * #420: hand every waiting final that is due to the logger: a new one at
+   * once, an earlier one {@link finalRetryGap} after its last try. One
+   * the Worker would no longer take, or that has had all its tries, is given
+   * up (`heartbeatFinalDropped`); one handed off long ago with no outcome
+   * (the host ended mid-send, or the logger never called the sender) is
+   * counted as `heartbeatFinalUnconfirmed` and tried again. Called after a
+   * rollover, on activation, hourly and by the retry timer. Never throws.
+   */
+  flushFinals(): void {
+    try {
+      if (this.context.globalState.get<unknown>(PENDING_FINALS_KEY) === undefined) return;
+      // Switched off (perhaps while ERD Studio was not running, so no event reached discard()): forgotten, never sent later.
+      if (!this.enabled() || !this.logger.isUsageEnabled) {
+        this.forgetFinals();
+        return;
+      }
+      if (!telemetryEndpoint()) return;
+      const now = Date.now();
+      const today = utcDay(new Date(now));
+      const { keep, dropped } = pruneFinals(this.pendingFinals(), today);
+      let unconfirmed = 0;
+      const due: PendingFinal[] = [];
+      const next = keep.map((e) => {
+        let entry = e;
+        if (entry.handedAt !== undefined && now - entry.handedAt >= FINAL_UNCONFIRMED_AFTER_MS) {
+          unconfirmed++;
+          const { handedAt: _stale, ...rest } = entry;
+          entry = rest;
+        }
+        if (!finalDue(entry, now, today)) return entry;
+        const handed = { ...entry, tries: entry.tries + 1, lastTry: now, handedAt: now };
+        due.push(handed);
+        return handed;
+      });
+      this.storeFinals(next);
+      this.countQuiet('heartbeatFinalDropped', dropped);
+      this.countQuiet('heartbeatFinalUnconfirmed', unconfirmed);
+      for (const e of due) this.post(e.body, { day: e.body.day, hash: heartbeatHash(e.body) });
+      // The rest wait for their gap (or for their day to end, on a clock set back): look again when the first is due.
+      const waits = next.filter((e) => !due.includes(e)).map((e) => (e.lastTry ?? now) + finalRetryGap(e.tries) - now);
+      if (waits.length > 0) this.scheduleFinalRetry(Math.min(...waits));
+    } catch {
+      // Telemetry never breaks the caller.
+    }
+  }
+
+  /**
+   * #420: what one final's POST came to. A 2xx, or a refusal that trying
+   * again cannot change (a 4xx other than 408 / 429), takes it off the list;
+   * anything else leaves it for a later try. Counted into today's counters,
+   * so the counts travel with the next heartbeat that gets through:
+   * `heartbeatPostThrew` (the request threw), `heartbeatPostRefused` (the
+   * Worker answered, not 2xx), `heartbeatFinalRetried` (a 2xx on a later
+   * try). Never throws.
+   */
+  private finalSettled(final: { day: string; hash: string }, outcome: PostOutcome): void {
+    try {
+      if (outcome.kind === 'skipped') return;
+      const list = this.pendingFinals();
+      // The same body only: a newer final for the day (a second window's) stays until its own answer.
+      const at = list.findIndex((e) => e.body.day === final.day && heartbeatHash(e.body) === final.hash);
+      const entry = at >= 0 ? list[at] : undefined;
+      const done = outcome.kind === 'ok' || (outcome.kind === 'refused' && !outcome.retry);
+      if (entry) {
+        const { handedAt: _settled, ...rest } = entry;
+        this.storeFinals(done ? list.filter((_, i) => i !== at) : list.map((e, i) => (i === at ? rest : e)));
+      }
+      if (outcome.kind === 'failed') this.countQuiet('heartbeatPostThrew', 1);
+      if (outcome.kind === 'refused') this.countQuiet('heartbeatPostRefused', 1);
+      if (outcome.kind === 'refused' && !outcome.retry && entry) this.countQuiet('heartbeatFinalDropped', 1);
+      if (outcome.kind === 'ok' && entry && entry.tries > 1) this.countQuiet('heartbeatFinalRetried', 1);
+      if (!done && entry) this.scheduleFinalRetry(finalRetryGap(entry.tries));
+    } catch {
+      // Telemetry never breaks the caller.
+    }
+  }
+
+  /** `n` counts of `feature` in today's counters, off the onboarding trail. */
+  private countQuiet(feature: TelemetryFeature, n: number): void {
+    for (let i = 0; i < n; i++) this.update((s) => recordFeature(s, feature));
+  }
+
+  /**
+   * #420: one look at the waiting finals `delay` ms from now (at least
+   * {@link FINAL_RETRY_GAP_MS}), unless one is already set. Unref'd: it never
+   * keeps the host alive.
+   */
+  private scheduleFinalRetry(delay: number): void {
+    if (this.finalRetryTimer || this.disposed) return;
+    this.finalRetryTimer = setTimeout(() => {
+      this.finalRetryTimer = undefined;
+      this.flushFinals();
+    }, Math.max(FINAL_RETRY_GAP_MS, Number.isFinite(delay) ? delay : FINAL_RETRY_GAP_MS));
+    this.finalRetryTimer.unref?.();
+  }
+
+  private cancelFinalRetry(): void {
+    if (this.finalRetryTimer) clearTimeout(this.finalRetryTimer);
+    this.finalRetryTimer = undefined;
+  }
+
+  /** #420: nothing waits to be sent once telemetry is off or below usage level. */
+  private forgetFinals(): void {
+    this.cancelFinalRetry();
+    if (this.context.globalState.get<unknown>(PENDING_FINALS_KEY) !== undefined) {
+      void this.context.globalState.update(PENDING_FINALS_KEY, undefined);
+    }
   }
 
   /**
@@ -372,12 +549,13 @@ export class TelemetryService implements vscode.Disposable {
    * takes bodies in the order they were queued, so an interim copy never
    * replaces a final one that is waiting. A body is queued only while the
    * logger would pass it on (telemetry level at usage), so nothing waits to be
-   * posted on its own later.
+   * posted on its own later. `final` marks a finished day's final, whose
+   * outcome is kept (#420).
    */
-  private post(body: HeartbeatBody): void {
+  private post(body: HeartbeatBody, final?: { day: string; hash: string }): void {
     if (!this.logger.isUsageEnabled) return;
     const sent = trimHeartbeat(body);
-    this.outgoing.push(sent);
+    this.outgoing.push(final === undefined ? { body: sent } : { body: sent, final });
     if (this.outgoing.length > MAX_OUTGOING) this.outgoing.shift();
     this.logger.logUsage(HEARTBEAT_EVENT, { ...sent });
   }
@@ -500,6 +678,8 @@ export class TelemetryService implements vscode.Disposable {
       if (pending) void this.context.globalState.update(UPGRADED_INSTALL_KEY, true);
     }
     this.rollover();
+    // #420: finals an earlier session could not get through (sent once a new final is queued above).
+    this.flushFinals();
     // B5: telemetry turned off while ERD Studio was not running (no event
     // reached discard()) still forgets an open major-update window, so turning
     // it back on later never reopens the trail.
@@ -548,6 +728,7 @@ export class TelemetryService implements vscode.Disposable {
 
   private discard(): void {
     this.cancelProvisional();
+    this.forgetFinals();
     void this.context.globalState.update(COUNTERS_KEY, emptyCounters(utcDay(new Date())));
     void this.context.globalState.update(ACTIVE_DAYS_KEY, undefined);
     void this.context.globalState.update(CANVAS_DAYS_KEY, undefined);
@@ -604,21 +785,32 @@ export function planDiagramIds(
   return { id, map, changed: true };
 }
 
-/** POST the body; every failure — offline, timeout, 4xx, 5xx — is dropped. */
-async function postHeartbeat(body: HeartbeatBody): Promise<void> {
+/**
+ * POST the body and say how it ended: a status only, never the response's
+ * body. Never rejects, never logs: offline, a timeout, a 4xx or a 5xx are
+ * outcomes, which only a final acts on (#420).
+ */
+async function postHeartbeat(body: HeartbeatBody): Promise<PostOutcome> {
   const url = telemetryEndpoint();
-  if (!url) return;
+  if (!url) return { kind: 'skipped' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
   try {
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    try {
+      await res.body?.cancel();
+    } catch {
+      // Nothing in it is read.
+    }
+    return outcomeOfStatus(res.status);
   } catch {
-    // Dropped on purpose: telemetry never retries and never complains.
+    // Never complains: a final is tried again later, an interim copy is not.
+    return { kind: 'failed' };
   } finally {
     clearTimeout(timer);
   }
