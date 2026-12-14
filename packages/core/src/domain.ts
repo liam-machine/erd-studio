@@ -810,16 +810,19 @@ export class TableDbmlError extends Error {
   readonly mergeConflict: boolean;
   /** For the `metadataTarget` rule: the missing table or column. */
   readonly target?: DbmlMetadataTarget;
+  /** For the `notOneTable` rule: the file declares no Table at all, not several (#416). */
+  readonly noTable?: true;
 
   constructor(
     message: string,
-    options: { dbmlCode?: number; rule?: DbmlTableStructureRule; line?: number; column?: number; mergeConflict?: boolean; target?: DbmlMetadataTarget } = {},
+    options: { dbmlCode?: number; rule?: DbmlTableStructureRule; line?: number; column?: number; mergeConflict?: boolean; target?: DbmlMetadataTarget; noTable?: boolean } = {},
   ) {
     super(message);
     this.name = 'TableDbmlError';
     if (options.dbmlCode !== undefined) this.dbmlCode = options.dbmlCode;
     if (options.rule !== undefined) this.rule = options.rule;
     if (options.target !== undefined) this.target = options.target;
+    if (options.noTable === true && options.rule === 'notOneTable') this.noTable = true;
     if (options.line !== undefined) this.line = options.line;
     if (options.column !== undefined) this.column = options.column;
     this.mergeConflict = options.mergeConflict === true;
@@ -831,10 +834,11 @@ export class TableDbmlError extends Error {
  * `dbmlSyntax` with `mergeConflict`; an ERD Studio rule is a `dbmlStructure`
  * with code `structure:<rule>`; a parser code maps by {@link dbmlErrorClassOf}
  * (`syntax` → `dbmlSyntax`, `binding` → `dbmlStructure`, anything else →
- * `dbmlInvalid`) with the code as text.
+ * `dbmlInvalid`) with the code as text. A `notOneTable` file that declares
+ * no Table at all carries `noTable` (#416).
  */
 export function classifyDbmlTableError(error: {
-  dbmlCode?: number; rule?: DbmlTableStructureRule; line?: number; column?: number; mergeConflict?: boolean; target?: DbmlMetadataTarget;
+  dbmlCode?: number; rule?: DbmlTableStructureRule; line?: number; column?: number; mergeConflict?: boolean; target?: DbmlMetadataTarget; noTable?: boolean;
 }): TableLoadError & { column?: number } {
   const at = {
     ...(error.line !== undefined ? { line: error.line } : {}),
@@ -847,6 +851,7 @@ export function classifyDbmlTableError(error: {
     return {
       kind: 'dbmlStructure', ...at, code: `structure:${error.rule}`,
       ...(error.rule === 'metadataTarget' && error.target !== undefined ? { target: { ...error.target } } : {}),
+      ...(error.rule === 'notOneTable' && error.noTable === true ? { noTable: true as const } : {}),
     };
   }
   if (typeof error.dbmlCode === 'number' && Number.isFinite(error.dbmlCode)) {
@@ -927,6 +932,9 @@ function describeDbmlTableLoadError(error: TableLoadError): string {
       if (error.code === 'structure:metadataTarget') {
         const named = error.target ? `${error.target.element} '${error.target.name}'` : 'a table or column';
         return `table file has a Metadata block${onLine} that targets ${named}, which this table does not have; rename or remove the block`;
+      }
+      if (error.code === 'structure:notOneTable' && error.noTable) {
+        return 'table file has no Table in it yet; write one, named as the file';
       }
       return `table file must hold exactly one Table that needs no other file${error.line !== undefined ? ` (line ${error.line})` : ''}`;
     default:

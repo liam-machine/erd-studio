@@ -152,6 +152,8 @@ describe('a section listed only while shown', () => {
     await flush();
     expect(t.listedUnder).toEqual([]);
     expect(section('relationships').welcome[0].paragraphs[0].parts[0]).toMatchObject({ text: 'Loading relationships…' });
+    // Said in words too, with a spinner, from the state the page has before it is unfolded (#396).
+    expect(section('relationships').status).toMatchObject({ title: 'Loading relationships…', working: true });
     // A change while folded lists nothing.
     t.fire();
     await new Promise((r) => setTimeout(r, 200));
@@ -159,6 +161,33 @@ describe('a section listed only while shown', () => {
     send({ type: 'sectionsShown', open: ['diagrams', 'tables', 'relationships'] });
     await flush();
     expect(t.listedUnder).toEqual(['<root>']);
+    expect(section('relationships').nodes.map((n) => n.label)).toEqual(['rel0000', 'rel0001', 'rel0002']);
+    // Listed: the words go with the loading rows.
+    expect(section('relationships').status).toBeUndefined();
+  });
+
+  it('says Loading, never its empty state, when the page was ready before the tree was set (#396)', async () => {
+    // The glass view resolves while activation carries on: its page can be ready before setSource runs.
+    const t = tree(many('rel', 3));
+    let answer: () => void = () => {};
+    const gate = new Promise<void>((r) => { answer = r; });
+    const slow: BridgedTree<Node> = { ...t, getChildren: async (n?: Node) => { if (!n) await gate; return t.getChildren(n); } };
+    const { provider, send, section } = setUp();
+    send({ type: 'ready', folded: { relationships: true } });
+    await flush();
+    provider.setSource('relationships', slow, undefined, { onlyWhileShown: true });
+    await new Promise((r) => setTimeout(r, 100));
+    // Folded: the page's copy, drawn the moment the card opens, already says Loading.
+    expect(section('relationships').welcome[0].paragraphs[0].parts[0]).toMatchObject({ text: 'Loading relationships…' });
+    send({ type: 'sectionsShown', open: ['diagrams', 'tables', 'relationships'] });
+    await flush();
+    // Opened, while its first listing runs: Loading, with the words and the header's bar.
+    expect(section('relationships').welcome[0].paragraphs[0].parts[0]).toMatchObject({ text: 'Loading relationships…' });
+    expect(section('relationships').status).toMatchObject({ title: 'Loading relationships…', working: true });
+    expect(section('relationships').busy).toBe(true);
+    answer();
+    await new Promise((r) => setTimeout(r, 100));
+    await flush();
     expect(section('relationships').nodes.map((n) => n.label)).toEqual(['rel0000', 'rel0001', 'rel0002']);
   });
 

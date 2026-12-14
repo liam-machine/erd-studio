@@ -60,7 +60,18 @@ async function doctorWith(root: string, wholeProject: boolean): Promise<DoctorRe
     vi.doMock('../../src/services/dbmlFileCompile', async (importOriginal) => {
       const real = await importOriginal<typeof import('../../src/services/dbmlFileCompile')>();
       const { compileDbmlProject } = await import('@erd-studio/core/dbml');
-      return { ...real, compileDbmlFilesSeparately: (files: Record<string, string>, entries: readonly string[]) => compileDbmlProject(files, entries) };
+      // The file-by-file compile lists each file's diagnostics by position (#396: never by where its chunks fall):
+      // the whole-project compile's, put in that order, are the ones to match.
+      const byPosition = (a: { line: number; column: number; code: number; message: string }, b: typeof a) =>
+        a.line - b.line || a.column - b.column || a.code - b.code || (a.message < b.message ? -1 : a.message > b.message ? 1 : 0);
+      return {
+        ...real,
+        compileDbmlFilesSeparately: (files: Record<string, string>, entries: readonly string[]) => {
+          const out = compileDbmlProject(files, entries);
+          for (const list of Object.values(out)) list.sort(byPosition);
+          return out;
+        },
+      };
     });
   }
   const { runDoctor } = await import('../../src/cli/doctor');

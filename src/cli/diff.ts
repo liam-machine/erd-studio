@@ -25,6 +25,7 @@ import { usesLibraryRelationships } from '../services/libraryRelationships';
 import { DBML_TABLE_QUOTE_HINT_CODES, canonicalRelationship, linkKey, mergeLibraryRelationships, reverseRelationship, subjectAreaStorageOf, tableNameOf } from '@erd-studio/core';
 import type { ColumnPair } from '@erd-studio/core';
 import { usePathBetween } from '@erd-studio/core/dbml';
+import { dbmlFileStem, isNoTableError, noTableAdvice } from '../services/tableFileNoTable';
 import { computeSubjectAreaDiff } from '../services/stageDiff';
 import { detectLegacyDbmlTree, legacyDbmlTreeMessage } from '../services/legacyDbmlTree';
 import { allSelections, buildSyncPlan, syncPlanLibraryLookups } from '../services/syncPlanBuilder';
@@ -106,6 +107,10 @@ export interface UnreadableTableFile {
   readable?: true;
   /** For `readable`: the key written twice. */
   key?: string;
+  /** A `.dbml` table file that declares no Table yet (`structure:notOneTable`, #416): empty, or only comments. */
+  noTable?: true;
+  /** For `noTable`: the file's schema folder, so the hint names the Table to write. */
+  schema?: string;
   /** The parser's own message (may quote the file; never an absolute path). */
   message: string;
 }
@@ -161,7 +166,13 @@ function kindHint(kind: TableFileErrorKind, line: number | undefined, code?: str
  * of a conflict to keep is the user's call — it is usually a teammate's work —
  * so the conflict advice asks the assistant to show it, not to resolve it.
  */
-export function unreadableHint(u: Pick<UnreadableTableFile, 'kind' | 'mergeConflict' | 'readable' | 'key' | 'line' | 'code'>): string {
+export function unreadableHint(
+  u: Pick<UnreadableTableFile, 'kind' | 'mergeConflict' | 'readable' | 'key' | 'line' | 'code' | 'noTable' | 'schema'> & { file?: string },
+): string {
+  if (u.file !== undefined && isNoTableError(u)) {
+    // A file started by hand (#416): the Table to write, never "move any other Table".
+    return `the file has no Table in it yet — ${noTableAdvice(dbmlFileStem(u.file), u.schema)}`;
+  }
   if (u.readable) {
     return `${u.key ? `\`${u.key}\`` : 'a key'} is written twice in one block — the last copy is what loads; `
       + 'delete the other copy (ERD Studio will not change this file until you do)';
@@ -190,6 +201,8 @@ export function toUnreadableTableFile(root: string, err: TableFileError): Unread
     ...(err.mergeConflict ? { mergeConflict: true as const } : {}),
     ...(err.readable ? { readable: true as const } : {}),
     ...(err.key !== undefined ? { key: err.key } : {}),
+    ...(err.noTable ? { noTable: true as const } : {}),
+    ...(err.schema !== undefined ? { schema: err.schema } : {}),
     message: redactPaths(err.message.split(err.filePath).join(file)),
   };
 }
@@ -201,7 +214,7 @@ export function toUnreadableTableFile(root: string, err: TableFileError): Unread
 export function describeUnreadable(u: UnreadableTableFile, rerun: 'doctor' | 'diff'): string {
   const where = `${path.posix.basename(u.file)}${u.line !== undefined ? ` line ${u.line}` : ''}`;
   if (u.mergeConflict) { return `${where}: ${mergeConflictHumanHint(rerun)}`; }
-  if (u.readable) { return `${where}: ${unreadableHint(u)}`; }
+  if (u.readable || isNoTableError(u)) { return `${where}: ${unreadableHint(u)}`; }
   const format = u.kind.startsWith('dbml') ? 'DBML' : 'YAML';
   const what = u.kind === 'read' ? 'could not be read' : `${format} error${u.code ? ` (${u.code})` : ''}`;
   return u.kind === 'read' ? `${where}: ${TABLE_FILE_HINTS.read}` : `${where}: ${what} — ${kindHint(u.kind, u.line, u.code)}`;

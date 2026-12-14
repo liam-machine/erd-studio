@@ -713,9 +713,9 @@ describe('validation — acceptance and normalisation', () => {
     );
     assert.equal(params[17], '{}');
     assert.deepEqual(JSON.parse(params[18]), errors);
-    // The newest codes close the list, after #319's: #354's, then what a projectPath that is not a folder was like (#370).
+    // After #319's: #354's, then what a projectPath that is not a folder was like (#370).
     assert.deepEqual(
-      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('handlerFailedJson') + 1),
+      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('handlerFailedJson') + 1, WORKER_ERROR_CODES.indexOf('projectPathInvalidAbsolute') + 1),
       [
         'loggedErrorAtWatcher', 'loggedErrorAtLegacyRename', 'loggedErrorAtRedraw', 'loggedErrorAtExplorerMove',
         'loggedErrorAtFeedbackSend', 'loggedErrorAtFailureAction', 'loggedErrorAtTrackingSession', 'loggedErrorAtTrackingRefresh',
@@ -774,13 +774,79 @@ describe('validation — acceptance and normalisation', () => {
     );
     assert.deepEqual(JSON.parse(params[17]), features);
     assert.equal(params[18], '{}');
-    // The newest keys close the list.
     assert.deepEqual(
-      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('dbtLookLongerFound') + 1),
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('dbtLookLongerFound') + 1, WORKER_FEATURES.indexOf('tableFileNoTable') + 1),
       [
         'hostBusyErd1to5s', 'hostBusyErd5to30s', 'hostBusyErd30to120s', 'hostBusyErdOver120s',
         'hostBusyOther1to5s', 'hostBusyOther5to30s', 'hostBusyOther30to120s', 'hostBusyOtherOver120s',
         'hostStarved',
+        // #416: a .dbml table file with no Table in it yet.
+        'tableFileNoTable',
+      ],
+    );
+  });
+
+  it('keeps tableFileNoTable as a feature, and drops it sent as an error (#416)', async () => {
+    const params = await storedParams(heartbeat({
+      features: { tableFileNoTable: 2 },
+      errors: { modelFileDbmlNotOneTable: 3, tableFileNoTable: 1 },
+    }));
+    assert.deepEqual(JSON.parse(params[17]), { tableFileNoTable: 2 });
+    assert.deepEqual(JSON.parse(params[18]), { modelFileDbmlNotOneTable: 3 });
+  });
+
+  it('keeps how a final fared (#420), after #416\'s tableFileNoTable, and drops a status, a time, a look-alike or an error-side copy', async () => {
+    const features = { heartbeatPostThrew: 2, heartbeatPostRefused: 1, heartbeatFinalUnconfirmed: 1, heartbeatFinalRetried: 1, heartbeatFinalDropped: 1 };
+    const params = await storedParams(
+      heartbeat({
+        features: { ...features, heartbeatPostRefused503: 1, heartbeatPostMs: 5000, heartbeatFinal: 1, heartbeatPostFailed: 1 },
+        errors: { heartbeatPostThrew: 1, heartbeatFinalDropped: 1 },
+      }),
+    );
+    assert.deepEqual(JSON.parse(params[17]), features);
+    assert.equal(params[18], '{}');
+    // The newest keys close the list.
+    assert.deepEqual(
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('tableFileNoTable') + 1),
+      ['heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped'],
+    );
+  });
+
+  it('stores a final sent again (#420) exactly as the first time, over the same (install, day) row', async () => {
+    const final = heartbeat({ features: { compare: 1 } });
+    const interim = heartbeat({ features: { compare: 1, heartbeatProvisional: 1 } });
+    const first = await post(interim);
+    const again = await post(final);
+    const retry = await post(final);
+    for (const r of [first, again, retry]) assert.equal(r.status, 204);
+    const [i, f, r] = [first, again, retry].map((x) => x.env.DB.statements[0]);
+    // One row per install and day, the later write replacing every column: the final replaces the interim copy.
+    assert.match(f.sql, /ON CONFLICT\(install_id, day\) DO UPDATE SET[\s\S]*features = excluded\.features/);
+    assert.deepEqual([i.params[0], i.params[1]], [f.params[0], f.params[1]]);
+    assert.notEqual(i.params[17], f.params[17]);
+    assert.deepEqual(r.params, f.params);
+  });
+
+  it('keeps which model handler threw (#417), after #370\'s codes, and drops a look-alike or a feature-side copy', async () => {
+    const errors = {
+      handlerFailed: 7, handlerFailedModel: 7,
+      handlerFailedModelAdd: 1, handlerFailedModelRename: 1, handlerFailedModelRemove: 1, handlerFailedModelDrop: 1,
+      handlerFailedModelAddExisting: 1, handlerFailedModelFromDbt: 1, handlerFailedModelMove: 1,
+    };
+    const params = await storedParams(
+      heartbeat({
+        features: { handlerFailedModelAdd: 1 },
+        errors: { ...errors, handlerFailedModelAddColumn: 1, 'handlerFailedModel[addModel]': 1, handlerFailedModelImport: 1 },
+      }),
+    );
+    assert.equal(params[17], '{}');
+    assert.deepEqual(JSON.parse(params[18]), errors);
+    // The newest codes close the list.
+    assert.deepEqual(
+      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('projectPathInvalidAbsolute') + 1),
+      [
+        'handlerFailedModelAdd', 'handlerFailedModelRename', 'handlerFailedModelRemove', 'handlerFailedModelDrop',
+        'handlerFailedModelAddExisting', 'handlerFailedModelFromDbt', 'handlerFailedModelMove',
       ],
     );
   });

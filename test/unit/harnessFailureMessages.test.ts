@@ -13,6 +13,8 @@ import {
   UPDATE_HELPERS_TITLE,
   harnessFailureNotice,
   harnessLabel,
+  launcherFailureNotice,
+  setupCrashNotice,
   type HarnessAttempt,
 } from '../../src/services/harnessFailureMessages';
 import { HARNESS_TARGETS } from '../../src/services/harnessService';
@@ -169,5 +171,72 @@ describe('harnessFailureNotice', () => {
       'The disk is full, so only some of the Claude Code helper files were updated and the Google Gemini helper files were not updated. ' +
         'Free up some space, then click Try Again to update the rest.',
     );
+  });
+});
+
+describe('launcherFailureNotice (#415): the checking tool could not be installed', () => {
+  const home = path.join(path.sep, 'home', 'sam');
+  const launcherRoot = path.join(home, '.erd-studio-cli');
+  const ctx = { launcherRoot, shownRoot: '~/.erd-studio-cli' };
+  const guide = 'The setup guide was installed, and your assistant can still check your data model through the canvas, just less exactly.';
+
+  it('a folder the user may not write is named as ~/.erd-studio-cli, with Show Folder and Try Again', () => {
+    const failedPath = path.join(launcherRoot, 'lib', 'cli.js.tmp-1');
+    const notice = launcherFailureNotice({ errno: 'EACCES', failedPath, error: `EACCES: permission denied, open '${failedPath}'` }, ctx);
+    expect(notice.message).toBe(
+      "ERD Studio isn't allowed to write to ~/.erd-studio-cli, so the checking tool was not installed. " +
+        `Make sure you can write to that folder and the files in it, then try again. ${guide}`,
+    );
+    expect(notice.buttons).toEqual(['Show Folder', 'Try Again']);
+    expect(notice.folder).toBe(launcherRoot);
+    expect(notice.feedback).toBeUndefined();
+    expectNoRawText(notice.message);
+    expect(notice.message).not.toContain(home);
+  });
+
+  it('the home folder refusing to hold ~/.erd-studio-cli, or an errno only in the text, is the same refusal', () => {
+    expect(launcherFailureNotice({ errno: 'EACCES', failedPath: home }, ctx).buttons).toEqual(['Show Folder', 'Try Again']);
+    expect(launcherFailureNotice({ error: "EPERM: operation not permitted, rename 'x'" }, ctx).buttons).toEqual(['Show Folder', 'Try Again']);
+  });
+
+  it("a refusal to read the extension's own files is ours, not the user's folder", () => {
+    const notice = launcherFailureNotice(
+      { errno: 'EACCES', failedPath: path.join(path.sep, 'ext', 'dist', 'cli.js'), error: "EACCES: permission denied, open '/ext/dist/cli.js'" },
+      ctx,
+    );
+    expect(notice.buttons).toEqual(['Send Feedback', 'Try Again']);
+    expect(notice.folder).toBeUndefined();
+  });
+
+  it('a full disk says so, with Try Again', () => {
+    const notice = launcherFailureNotice({ errno: 'ENOSPC', error: 'ENOSPC: no space left on device, write' }, ctx);
+    expect(notice.message).toBe(`The disk is full, so the checking tool was not installed. Free up some space, then try again. ${guide}`);
+    expect(notice.buttons).toEqual(['Try Again']);
+  });
+
+  it("anything else is ERD Studio's: Send Feedback with the raw error in the report, redacted, and never in the message", () => {
+    const notice = launcherFailureNotice({ error: `Cannot read properties of undefined (reading 'x') at ${launcherRoot}` }, ctx);
+    expect(notice.message).toBe(
+      'Set Up My AI Helper hit a problem in ERD Studio while installing the checking tool, so it was not installed. ' +
+        `This isn't something you did. Please send us a report. ${guide}`,
+    );
+    expect(notice.buttons).toEqual(['Send Feedback', 'Try Again']);
+    expect(notice.feedback?.description).toContain("Cannot read properties of undefined (reading 'x')");
+    expect(notice.feedback?.description).not.toContain(home);
+    expectNoRawText(notice.message);
+  });
+});
+
+describe('setupCrashNotice (#415): Set Up failed in ERD Studio', () => {
+  it('says whose problem it is, never the error, with Send Feedback and Try Again', () => {
+    const notice = setupCrashNotice(new Error(`Cannot read properties of undefined (reading 'status') in ${root}`));
+    expect(notice.message).toBe(
+      'Set Up My AI Helper hit a problem in ERD Studio while setting up your AI helper, so the setup may not have finished. ' +
+        "This isn't something you did. Please send us a report.",
+    );
+    expect(notice.buttons).toEqual(['Send Feedback', 'Try Again']);
+    expect(notice.feedback?.description).toContain("Cannot read properties of undefined (reading 'status')");
+    expect(notice.feedback?.description).not.toContain(root);
+    expectNoRawText(notice.message);
   });
 });

@@ -679,8 +679,9 @@ describe('4. one walk serves the look, the dbt search and Import…', () => {
     write(root, 'notes.dbml', DBML);
     write(root, 'proj/dbt_project.yml', "name: 'proj'\n");
     write(root, 'proj/models/a.sql', 'select 1 as id\n');
-    write(root, `${deep[5]}/six.sql`, CREATE_TABLE);
-    write(root, `${deep[7]}/eight.sql`, CREATE_TABLE);
+    // Three tables (the count is of distinct tables, #418), one of them eight folders down.
+    write(root, `${deep[5]}/six.sql`, CREATE_TABLE.replace('customer', 'orders'));
+    write(root, `${deep[7]}/eight.sql`, CREATE_TABLE.replace('customer', 'invoice'));
     write(root, 'wide/w1/readme.txt');
     write(root, 'wide/w2/readme.txt');
     write(root, 'node_modules/pkg/x.sql', CREATE_TABLE);

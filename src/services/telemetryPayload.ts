@@ -911,8 +911,34 @@ export const FEATURES = [
   'hostBusyOther30to120s',
   'hostBusyOtherOver120s',
   'hostStarved',
+  // #416: a .dbml table file with no Table in it yet (empty, or only comments), counted beside the
+  // error modelFileDbmlNotOneTable, which covers two or more Tables too. The user's file, so a feature.
+  'tableFileNoTable',
+  // #420: how a finished day's final heartbeat fared. The final is kept on the
+  // device until the Worker answers 2xx and tried again later; each count goes
+  // into the day it happened on, so it travels with the next heartbeat that
+  // gets through. Finals only (an interim copy is sent once). Never a status
+  // code, an error's text or a time. Off the onboarding trail.
+  'heartbeatPostThrew',
+  'heartbeatPostRefused',
+  'heartbeatFinalUnconfirmed',
+  'heartbeatFinalRetried',
+  'heartbeatFinalDropped',
 ] as const;
 export type TelemetryFeature = (typeof FEATURES)[number];
+
+/**
+ * #420: how finished days' finals fared. Not use: kept by the size guard
+ * like the other delivery flags, and never what makes a day due.
+ */
+export const FINAL_DELIVERY_FEATURES = [
+  'heartbeatPostThrew',
+  'heartbeatPostRefused',
+  'heartbeatFinalUnconfirmed',
+  'heartbeatFinalRetried',
+  'heartbeatFinalDropped',
+] as const satisfies readonly TelemetryFeature[];
+const FINAL_DELIVERY_SET: ReadonlySet<string> = new Set(FINAL_DELIVERY_FEATURES);
 
 /** Failure classes that are counted. Anything else is `other`. */
 export const ERROR_CODES = [
@@ -1252,6 +1278,17 @@ export const ERROR_CODES = [
   'projectPathInvalidWorkspace',
   'projectPathInvalidRelative',
   'projectPathInvalidAbsolute',
+  // #417: which model handler threw, beside handlerFailedModel (never summed
+  // with it): Add Table, Rename, Remove (one or several), dropping tables,
+  // Add Existing Tables (one or several), Add from dbt, and Move Table or
+  // importing a diagram's own tables. A message type only, never a name.
+  'handlerFailedModelAdd',
+  'handlerFailedModelRename',
+  'handlerFailedModelRemove',
+  'handlerFailedModelDrop',
+  'handlerFailedModelAddExisting',
+  'handlerFailedModelFromDbt',
+  'handlerFailedModelMove',
 ] as const;
 export type TelemetryErrorCode = (typeof ERROR_CODES)[number];
 
@@ -2271,7 +2308,8 @@ export function heartbeatDue(state: DailyCounters, today: string): boolean {
   return (
     state.activations > 0 ||
     state.canvasOpens > 0 ||
-    Object.keys(state.features).length > 0 ||
+    // #420: how earlier finals fared is not use: a day with only those counts sends nothing.
+    Object.keys(state.features).some((f) => !FINAL_DELIVERY_SET.has(f)) ||
     Object.keys(state.errors).length > 0
   );
 }
@@ -2537,6 +2575,7 @@ export const HOST_WAIT_MIN_MS = 1000;
 /** An idle gap longer than this is sleep or hibernation, never counted; also the edge of the longest busy range. */
 export const HOST_WAIT_SLEEP_MS = 120_000;
 
+
 /**
  * The key one gap counts under, or `undefined` for none: under 1 s, an idle
  * gap over 2 min (the machine slept), or a value that is not a finite number.
@@ -2558,6 +2597,7 @@ export function hostWaitFeature(wait: HostWait): HostWaitFeature | undefined {
 const UNTRIMMED_FEATURES: ReadonlySet<string> = new Set<string>([
   'heartbeatProvisional',
   'heartbeatTrimmed',
+  ...FINAL_DELIVERY_FEATURES,
   ...NO_READY_FEATURES,
   ...HOST_WAIT_FEATURES,
   ...LIBRARY_TABLE_FEATURES,

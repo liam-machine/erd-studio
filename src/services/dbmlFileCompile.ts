@@ -60,8 +60,12 @@ export type DbmlProjectCompile = (files: Readonly<Record<string, string>>, entri
 export const SAME_ENDPOINTS_CODE = 5001;
 export const SAME_ENDPOINTS_MESSAGE = 'References with same endpoints exist';
 
-/** Most Refs a chunk of a file holds. */
-const CHUNK_REFS = 24;
+/**
+ * Most Refs a chunk of a file holds. 120, not 24 (#396): on a 31,000-Ref
+ * file about a quarter less parser time, and the diagnostics are sorted by
+ * position, so their order never depends on where the chunks fall.
+ */
+const CHUNK_REFS = 120;
 /** Most `use` lines no Ref needs that a chunk of a file holds. */
 const CHUNK_USES = 48;
 
@@ -497,7 +501,15 @@ function* compileSteps(
       }
     }
   }
+  // Each file's diagnostics by position (then code and message): the same order whatever the chunk size,
+  // and whichever part (a chunk, a harvest, the same-endpoints pass) found each.
+  for (const list of Object.values(result)) list.sort(byPosition);
   return result;
+}
+
+/** Diagnostics in file order: line, column, then code and message. */
+function byPosition(a: DbmlDiagnostic, b: DbmlDiagnostic): number {
+  return a.line - b.line || a.column - b.column || a.code - b.code || (a.message < b.message ? -1 : a.message > b.message ? 1 : 0);
 }
 
 /** A `use` line that is whole on its line and names only tables, so a chunk may blank it. */

@@ -292,6 +292,16 @@ describe('loadDisplaySubjectArea: DBML diagrams', () => {
     expect(domain.models.find((m) => m.name === 'dim_date')).toMatchObject({ columns: [], loadError: { kind: 'dbmlSyntax', line: 3 } });
   });
 
+  it('a table file with no Table yet is a placeholder whose load error says so (#416)', async () => {
+    for (const text of ['', '// dim_date: to be written\n']) {
+      const { promise, warnings } = load(project({ '.erd-studio/silver/tables/crm/dim_date.dbml': text }));
+      expect((await promise).models.find((m) => m.name === 'dim_date')).toMatchObject({
+        columns: [], loadError: { kind: 'dbmlStructure', code: 'structure:notOneTable', noTable: true },
+      });
+      expect(warnings.join('\n')).not.toContain('could not be read');
+    }
+  });
+
   describe('limits', () => {
     it('maxModels counts the use lines', async () => {
       await expect(load(project(), { maxModels: 2 }).promise).rejects.toThrow(TooManyTablesError);

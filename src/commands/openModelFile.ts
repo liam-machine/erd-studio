@@ -13,6 +13,7 @@ import { OPEN_FILE_BUTTON, SEND_FEEDBACK_BUTTON, feedbackPrefill, projectRelativ
 import { isSampleRowsRefusal, refusalLocation, type RefusedWrite } from '../services/newSubjectAreaWriter';
 import { log } from '../services/logger';
 import { telemetry } from '../services/telemetryService';
+import { dbmlFileStem, isNoTableError, noTableAdvice } from '../services/tableFileNoTable';
 
 /** Open `filePath`, placing the cursor at the 1-based `line` / `column` when given (in `viewColumn`, else the active one). */
 export async function openTableFileAt(filePath: string, line?: number, column?: number, viewColumn?: vscode.ViewColumn): Promise<void> {
@@ -121,11 +122,26 @@ export function tableFileErrorTip(kind: TableFileErrorKind, mergeConflict?: bool
   }
 }
 
+/**
+ * The tip for a `.dbml` table file with no Table in it yet (#416): write the
+ * Table its path asks for, or delete the file. Never "move any other Table",
+ * which is for a file with two or more.
+ */
+export function noTableTip(filePath: string, schema?: string): string {
+  const advice = noTableAdvice(dbmlFileStem(filePath), schema);
+  return `Tip: ${advice.charAt(0).toUpperCase()}${advice.slice(1)}.`;
+}
+
 /** The notification text for a model file that exists but cannot be read. */
 export function tableFileErrorNotice(
-  error: Pick<TableFileError, 'filePath' | 'kind' | 'line' | 'mergeConflict' | 'readable' | 'key' | 'code'>,
+  error: Pick<TableFileError, 'filePath' | 'kind' | 'line' | 'mergeConflict' | 'readable' | 'key' | 'code' | 'noTable' | 'schema'>,
 ): string {
   const base = path.basename(error.filePath);
+  if (isNoTableError(error)) {
+    // A file started by hand, not a broken one (#416): say what is missing and how it is named.
+    const advice = noTableAdvice(dbmlFileStem(error.filePath), error.schema);
+    return `${base} has no Table in it yet, so it isn't shown on the diagram. ${advice.charAt(0).toUpperCase()}${advice.slice(1)}.`;
+  }
   if (error.readable) {
     // The model IS on the diagram (#164); only writing to it is held back.
     const what = error.key ? `"${error.key}" is written twice` : 'A key is written twice';

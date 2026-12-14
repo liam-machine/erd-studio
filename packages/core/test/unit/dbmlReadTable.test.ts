@@ -308,8 +308,26 @@ describe('parseTableDbml: typed (unquoted) values, DBML 11 only', () => {
 });
 
 describe('parseTableDbml: failures', () => {
-  it('empty text is a read failure', () => {
-    expect(failed(parseTableDbml('  \n', 't')).kind).toBe('read');
+  // #416: a file started by hand (empty, or only comments or an Enum) declares no Table yet, and says so
+  // with noTable, so the message can say to write one; two Tables keep the same rule without it.
+  it.each([
+    ['empty text', ''],
+    ['white space', '  \n'],
+    ['a byte-order mark', '\uFEFF\n'],
+    ['a line comment', '// fct_order: to be written\n'],
+    ['a block comment', '/* later */\n'],
+    ['only an Enum', 'Enum e {\n  a\n}\n'],
+  ])('%s declares no Table: notOneTable with noTable (#416)', (_label, text) => {
+    const error = failed(parseTableDbml(text, 't', { schemaFolder: 'gold' }));
+    expect(error).toMatchObject({ kind: 'dbmlStructure', code: 'structure:notOneTable', noTable: true });
+    expect(describeTableLoadError(error)).toBe('table file has no Table in it yet; write one, named as the file');
+  });
+
+  it('two Tables are notOneTable without noTable, and keep their wording (#416)', () => {
+    const error = failed(parseTableDbml('Table t {\n  id int\n}\nTable u {\n  id int\n}\n', 't'));
+    expect(error.code).toBe('structure:notOneTable');
+    expect('noTable' in error).toBe(false);
+    expect(describeTableLoadError(error)).toBe('table file must hold exactly one Table that needs no other file (line 4)');
   });
 
   it.each(STORAGE_PARSERS)('a syntax error is dbmlSyntax at its line (%s)', (_label, parser) => {

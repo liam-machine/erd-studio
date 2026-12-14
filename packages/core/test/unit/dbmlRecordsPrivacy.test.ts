@@ -30,7 +30,8 @@ import { compileDbmlProject } from '../../src/dbml/compileProject';
 import { formatDbml } from '../../src/dbml/format';
 import { dbmlMessageSanitiser, parserStoppedMessage } from '../../src/dbml/diagnosticText';
 import { dbmlStorageReader, parserStoppedMessage as exportedParserStoppedMessage } from '../../src/dbml/index';
-import { compileOne } from '../../src/dbml/parser';
+import { compileOne, parseSyntax } from '../../src/dbml/parser';
+import { planRecordsSplices, recordsBlocksOf } from '../../src/dbml/records';
 import { DbmlEditRefused } from '../../src/dbml/errors';
 import { loadDisplaySubjectArea } from '../../src/loadDisplayDomain';
 import type { DbmlParserModule } from '../../src/dbml/parserModule';
@@ -348,11 +349,20 @@ describe("the writer's own refusals hold no value", () => {
     expect(err!.message).not.toMatch(LEAK);
   });
 
-  it('the cut guard (a cut that would cross a line break)', () => {
-    const text = `${HEAD}  records (id, name) {\n    1\n    , '${SENTINEL}'\n  }\n}\n`;
-    const err = thrown(() => editTableDbml(text, keep('name', 'amount'), { fileStem: 't', file: 't.dbml' }));
-    expect(err).toBeDefined();
+  it('the cut guard (a row cut that would reach outside its row, made up as a writer bug would compute it)', () => {
+    const text = `${HEAD}  records (id, name) {\n    1, 'a'\n    2, '${SENTINEL}'\n  }\n}\n`;
+    const [block] = recordsBlocksOf(parseSyntax(text).ast);
+    block.rows[1].commas[0] = { ...block.rows[1].commas[0], start: block.rows[0].commas[0].start };
+    const err = thrown(() => planRecordsSplices({
+      text, block, current: ['id', 'name', 'amount'], desired: ['id', 'amount'], matchOf: new Map([[0, 0], [1, 2]]), file: 't.dbml',
+    }));
+    expect(err).toBeInstanceOf(DbmlEditRefused);
     expect(err!.message).not.toMatch(LEAK);
+  });
+
+  it('a row whose comma leads the next line is cut, not refused (#414)', () => {
+    const text = `${HEAD}  records (id, name) {\n    1\n    , '${SENTINEL}'\n  }\n}\n`;
+    expect(editTableDbml(text, keep('name', 'amount'), { fileStem: 't', file: 't.dbml' })).toContain(`records (name) {\n    '${SENTINEL}'\n  }`);
   });
 
   it('the sign refusal (R2)', () => {

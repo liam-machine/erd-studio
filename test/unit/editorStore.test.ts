@@ -404,9 +404,9 @@ describe('editorStore bug report support', () => {
     expect(state().feedbackAnalysis).not.toBeNull();
     expect(state().feedbackAnalysisState).toBe('ready');
 
-    state().setFeedbackAnalysis(null, 'The analysis could not be completed.');
+    state().setFeedbackAnalysis(null, 'The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.');
     expect(state().feedbackAnalysisState).toBe('error');
-    expect(state().feedbackError).toBe('The analysis could not be completed.');
+    expect(state().feedbackError).toBe('The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.');
 
     state().setFeedbackDialogOpen(false);
     expect(state().feedbackAnalysis).toBeNull();

@@ -280,7 +280,7 @@ export interface ImportDbmlDeps {
   sqlDialect?: SqlDialect;
   /**
    * With `'sql'`: what each table defined twice was (the conversion's `duplicateTable`
-   * problems, #358), counted with the import's outcome and nothing else.
+   * problems, #358, and its copies of a statement, #418), counted with the import's outcome and nothing else.
    */
   sqlDuplicates?: readonly SqlDuplicateClass[];
   /**

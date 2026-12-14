@@ -117,6 +117,20 @@ function validateForm(
   return errors;
 }
 
+/**
+ * What is wrong with a custom column's name, in the words shown under the
+ * list and as its hover text (#419); undefined when nothing is (a blank name
+ * is fine while editing: it is dropped on submit). The same test decides the
+ * red border and whether Create Table is offered.
+ */
+export function customColumnNameProblem(name: string, duplicates: ReadonlySet<string>): string | undefined {
+  const trimmed = name.trim();
+  if (trimmed === '') return undefined;
+  if (!COLUMN_NAME_PATTERN.test(name)) return `Column "${trimmed}": ${COLUMN_NAME_RULE.charAt(0).toLowerCase()}${COLUMN_NAME_RULE.slice(1)}`;
+  if (duplicates.has(trimmed)) return `Duplicate column name "${trimmed}"`;
+  return undefined;
+}
+
 /** The template picker's label: a template only fills in columns to start from. */
 export const STARTER_COLUMNS_LABEL = 'Starter columns (optional)';
 
@@ -255,15 +269,12 @@ export function NewTableDialog() {
 
   // Only flag columns that have been touched (non-empty name) but are invalid.
   // Empty columns are allowed while editing — they are filtered out on submit.
-  const hasInvalidColumns = useMemo(
-    () =>
-      customColumns.some(
-        (col) =>
-          col.name.trim() !== '' &&
-          (!COLUMN_NAME_PATTERN.test(col.name) || duplicateColumnNames.has(col.name.trim())),
-      ),
+  const columnNameProblems = useMemo(
+    () => customColumns.map((col) => customColumnNameProblem(col.name, duplicateColumnNames)),
     [customColumns, duplicateColumnNames]
   );
+  const firstColumnNameProblem = columnNameProblems.find((p) => p !== undefined);
+  const hasInvalidColumns = firstColumnNameProblem !== undefined;
 
   const isValid = Object.keys(errors).length === 0 && modelName.trim() !== '' && !hasInvalidColumns && !schemaField?.error;
 
@@ -605,15 +616,10 @@ export function NewTableDialog() {
                     <input
                       type="text"
                       className={`new-model-dialog__col-input new-model-dialog__col-input--name ${
-                        col.name && (!COLUMN_NAME_PATTERN.test(col.name) || duplicateColumnNames.has(col.name.trim()))
-                          ? 'new-model-dialog__col-input--error'
-                          : ''
+                        columnNameProblems[idx] ? 'new-model-dialog__col-input--error' : ''
                       }`}
-                      title={
-                        col.name && duplicateColumnNames.has(col.name.trim())
-                          ? `Duplicate column name "${col.name.trim()}"`
-                          : undefined
-                      }
+                      title={columnNameProblems[idx]}
+                      aria-invalid={columnNameProblems[idx] ? true : undefined}
                       value={col.name}
                       onChange={(e) => handleColumnChange(idx, 'name', e.target.value)}
                       placeholder="column_name"
@@ -673,6 +679,10 @@ export function NewTableDialog() {
                   <span className="new-model-dialog__add-row-text">+ add column</span>
                 </div>
               </div>
+              {/* Said under the list, as the table name's mistake is under its field: the border alone says nothing (#419). */}
+              {firstColumnNameProblem && (
+                <span className="new-model-dialog__error new-model-dialog__error--columns">{firstColumnNameProblem}</span>
+              )}
             </div>
           )}
 

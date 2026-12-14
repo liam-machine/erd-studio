@@ -68,6 +68,8 @@ export interface SqlDdlProblem {
   table?: string;
   /** A `duplicateTable` problem: what the second definition was beside the kept one (telemetry only, never shown). */
   duplicate?: SqlDuplicateClass;
+  /** A `duplicateTable` problem: where the definition kept is (the banner counts each table once, however many definitions it has). */
+  keptAt?: { file: string; line: number };
 }
 
 /**
@@ -443,7 +445,8 @@ export function columnsOf(table: ModelTable): TableColumns {
 
 /**
  * Whether two definitions of a table have the same columns (a table defined
- * twice, telemetry only): as many, each matched by name in any case and in
+ * twice: the telemetry's `same`, and what the import report says with
+ * {@link columnDifferences}): as many, each matched by name in any case and in
  * any order, with the same type text and NOT NULL (a primary key column is
  * NOT NULL whether or not it says so), and the same primary key (inline or as
  * a table constraint, its columns in any order). Notes, defaults and the rest
@@ -463,6 +466,51 @@ export function sameColumns(a: TableColumns, b: TableColumns): boolean {
   });
   if (!columnsMatch) return false;
   return keyA.length === keyB.length && keyA.every((ca) => keyB.some((cb) => sameIdent(ca, cb)));
+}
+
+/** How many names a difference lists before `and N more`. */
+const DIFFERENCE_NAMES = 3;
+
+/**
+ * What a second definition of a table (`other`) has that the kept one
+ * (`kept`) does not, by the rules of {@link sameColumns}, as short phrases
+ * for the import report (#418): `adds customer_id`, `lacks fax`,
+ * `id is bigint, not int`, `name allows NULL`, `primary key (a, b), not (a)`.
+ * Empty exactly when `sameColumns(kept, other)`; `['different columns']`
+ * when they differ in a way no phrase names (a name twice in one of them).
+ */
+export function columnDifferences(kept: TableColumns, other: TableColumns): string[] {
+  if (sameColumns(kept, other)) return [];
+  const names = (list: readonly string[]): string => {
+    const shown = list.slice(0, DIFFERENCE_NAMES).map((n) => (n.length > 32 ? `${n.slice(0, 31)}…` : n)).join(', ');
+    return list.length > DIFFERENCE_NAMES ? `${shown} and ${list.length - DIFFERENCE_NAMES} more` : shown;
+  };
+  const keyOf = (t: TableColumns): readonly string[] => t.primaryKey ?? t.fields.filter((f) => f.pk).map((f) => f.name);
+  const keyK = keyOf(kept);
+  const keyO = keyOf(other);
+  const notNull = (f: TableColumns['fields'][number], key: readonly string[]): boolean => f.notNull || key.some((k) => sameIdent(k, f.name));
+  const out: string[] = [];
+  const added = other.fields.filter((fo) => !kept.fields.some((fk) => sameIdent(fk.name, fo.name))).map((f) => f.name);
+  const lacking = kept.fields.filter((fk) => !other.fields.some((fo) => sameIdent(fk.name, fo.name))).map((f) => f.name);
+  if (added.length) out.push(`adds ${names(added)}`);
+  if (lacking.length) out.push(`lacks ${names(lacking)}`);
+  const retyped: string[] = [];
+  const nullable: string[] = [];
+  const required: string[] = [];
+  for (const fo of other.fields) {
+    const fk = kept.fields.find((f) => sameIdent(f.name, fo.name));
+    if (!fk) continue;
+    if (typeText(fk.type) !== typeText(fo.type)) retyped.push(`${fo.name} is ${fo.type}, not ${fk.type}`);
+    else if (notNull(fk, keyK) !== notNull(fo, keyO)) (notNull(fo, keyO) ? required : nullable).push(fo.name);
+  }
+  if (retyped.length) out.push(retyped.length > DIFFERENCE_NAMES ? `${retyped.slice(0, DIFFERENCE_NAMES).join(', ')} and ${retyped.length - DIFFERENCE_NAMES} more types` : retyped.join(', '));
+  if (required.length) out.push(`${names(required)} ${required.length === 1 ? 'is' : 'are'} NOT NULL`);
+  if (nullable.length) out.push(`${names(nullable)} ${nullable.length === 1 ? 'allows' : 'allow'} NULL`);
+  const sameKey = keyK.length === keyO.length && keyK.every((ck) => keyO.some((co) => sameIdent(ck, co)));
+  if (!sameKey) {
+    out.push(keyO.length === 0 ? 'no primary key' : keyK.length === 0 ? `primary key (${names([...keyO])})` : `primary key (${names([...keyO])}), not (${names([...keyK])})`);
+  }
+  return out.length ? out : ['different columns'];
 }
 
 export function tableKey(table: ModelTable, dialect: SqlDialect): string {

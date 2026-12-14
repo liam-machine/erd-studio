@@ -32,7 +32,7 @@ import {
   listImportFiles,
   orderImportSources,
   rankSqlFiles,
-  sqlScriptTableCount,
+  sqlScriptTableKeys,
   type DirEntries,
   type ImportListing,
   type ImportModelSource,
@@ -188,8 +188,10 @@ export function detectExcludeGlob(semanticDir: string): string {
 export interface ImportFindings {
   sources: Set<ImportModelSource>;
   /**
-   * The CREATE TABLE statements (with a column list) in the `.sql` files,
-   * only when every `.sql` file in the folder was read whole: at most
+   * The distinct tables the `.sql` files' CREATE TABLE statements (with a
+   * column list) define, schema and name as the importer tells them apart
+   * (a copy of a script counts once, #418), only when every `.sql` file in
+   * the folder was read whole: at most
    * {@link DETECT_SQL_FILES} files, each shorter than {@link DETECT_SQL_CHARS}.
    * Otherwise absent (never a guess). It stays on this machine.
    */
@@ -208,12 +210,13 @@ const DETECT_DBML_FILES = 5;
  * a diagram, not a model to bring in); and the first
  * {@link DETECT_SQL_FILES} `.sql` files, names that usually hold table
  * definitions first (`rankSqlFiles`), whose start holds a CREATE TABLE with a
- * column list by the converter's own reading (`sqlScriptTableCount`: never a
+ * column list by the converter's own reading (`sqlScriptTableKeys`: never a
  * dbt macro, a Databricks notebook or a file larger than the
  * import reads). A lookup that fails counts as nothing found. With
  * `countTables` (the start screen's look, which the start suggestion names a
  * count from) every one of those `.sql` files is read, not only up to the
- * first with a CREATE TABLE.
+ * first with a CREATE TABLE, and the count is of distinct tables (schema and
+ * name, case aside), not of CREATE TABLE statements.
  */
 export async function detectImportFindings(
   io: DetectImportIo,
@@ -234,23 +237,24 @@ export async function detectImportFindings(
   const sqlFiles = rankSqlFiles(listing.sql, io.root).slice(0, DETECT_SQL_FILES);
   // The count is exact only when every .sql file was listed and read whole.
   let exact = options.countTables === true && !listing.truncated && listing.sql.length <= DETECT_SQL_FILES;
-  let tables = 0;
+  // The tables the scripts define, each once (a backup copy or a second version of a table is the same table, #418).
+  const tables = new Set<string>();
   for (const file of sqlFiles) {
     if (io.cancelled?.()) { exact = false; break; }
     const size = await io.size?.(file).catch(() => undefined);
     if (size !== undefined && size > MAX_SQL_FILE_BYTES) { exact = false; continue; }
     const text = await io.readStart(file, DETECT_SQL_CHARS).catch(() => undefined);
     if (text === undefined || text.length >= DETECT_SQL_CHARS) exact = false;
-    const count = text === undefined ? 0 : sqlScriptTableCount(file, text);
-    if (count > 0) {
+    const keys = text === undefined ? [] : sqlScriptTableKeys(file, text);
+    if (keys.length > 0) {
       found.add('sqlDdl');
       if (!options.countTables) break;
-      tables += count;
+      for (const key of keys) tables.add(key);
     }
   }
   return {
     sources: found,
-    ...(exact && found.has('sqlDdl') && tables > 0 ? { sqlTables: tables } : {}),
+    ...(exact && found.has('sqlDdl') && tables.size > 0 ? { sqlTables: tables.size } : {}),
     ...(listing.dbtProject ? { dbtProject: true } : {}),
   };
 }
