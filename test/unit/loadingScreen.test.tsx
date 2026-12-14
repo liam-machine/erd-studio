@@ -176,6 +176,17 @@ describe('LoadingScreen', () => {
     expect(reduced(screenCss)).toMatch(/\.loading-screen__bar--indeterminate \.loading-screen__bar-fill\s*\{[^}]*animation:\s*none/);
   });
 
+  it('a counted bar is drawn where its number says: no transition eases its width (#396)', () => {
+    // An eased width restarts at each count and, while the page is busy, falls far behind the number.
+    const css = fs.readFileSync(path.resolve(__dirname, '../../webview/components/LoadingScreen/LoadingScreen.css'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/\.loading-screen__bar-fill|\.loading-screen__bar\b/.test(selector)) continue;
+      expect(body, selector.trim()).not.toMatch(/transition(-property)?\s*:[^;]*(width|all)/);
+      expect(body, selector.trim()).not.toMatch(/transition\s*:\s*[^;]*var\(--duration/);
+    }
+  });
+
   it('colours come only from the theme\'s custom properties', () => {
     const css = fs.readFileSync(path.resolve(__dirname, '../../webview/components/LoadingScreen/LoadingScreen.css'), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '');

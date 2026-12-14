@@ -61,8 +61,9 @@ describe('hostWaitFeature: the ranges', () => {
 });
 
 describe('the keys on both sides of the contract', () => {
-  it('FEATURES and the Worker list end with the nine keys, in order', () => {
-    expect(FEATURES.slice(-HOST_WAIT_FEATURES.length)).toEqual([...HOST_WAIT_FEATURES]);
+  it('FEATURES and the Worker list hold the nine keys after dbtLookLongerFound, in order', () => {
+    const after = FEATURES.indexOf('dbtLookLongerFound') + 1;
+    expect(FEATURES.slice(after, after + HOST_WAIT_FEATURES.length)).toEqual([...HOST_WAIT_FEATURES]);
     const worker = fs.readFileSync(path.join(REPO_ROOT, 'telemetry/src/index.js'), 'utf8');
     const block = worker.slice(worker.indexOf("'dbtLookLongerFound',"), worker.indexOf('];', worker.indexOf("'dbtLookLongerFound',")));
     expect([...block.matchAll(/'(host\w+)'/g)].map((m) => m[1])).toEqual([...HOST_WAIT_FEATURES]);

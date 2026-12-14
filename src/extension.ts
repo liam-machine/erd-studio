@@ -112,7 +112,7 @@ import {
   type RefreshKind,
 } from './services/runtimeTelemetry';
 import { setErrorHook } from './services/logger';
-import { tableFileDetailCode } from './services/telemetryCanvas';
+import { tableFileDetailCode, tableFileNoTableFeature } from './services/telemetryCanvas';
 import { notifyTableFileError, shouldWarnAboutTableFile, showRefusedWrite } from './commands/openModelFile';
 import { isRefusedWrite } from './services/newSubjectAreaWriter';
 import { nearestExisting, showCommandFailure } from './commands/commandFailure';
@@ -930,6 +930,14 @@ export function runHarnessInstalls(
   }
   const failedTargets = results.filter((r) => !r.success).map((r) => r.target);
   showHarnessFailure(notice, () => runHarnessInstalls(failedTargets, install, words, onSuccess));
+}
+
+/** The argument Set Up's Try Again passes when only the checking tool failed (#415). */
+export const SETUP_LAUNCHER_ONLY_ARG = Object.freeze({ launcherOnly: true });
+
+/** Whether `erdStudio.setupAiHelper` was run by that Try Again (anything else runs the whole setup). */
+export function isSetupLauncherOnlyArg(arg: unknown): boolean {
+  return typeof arg === 'object' && arg !== null && (arg as { launcherOnly?: unknown }).launcherOnly === true;
 }
 
 /**
@@ -2297,6 +2305,9 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     // 2.0 B14: a `.dbml` table file's own rule or DBML class, from its fixed code.
     const detail = tableFileDetailCode(error.kind, error.code);
     if (detail) telemetry.error(detail);
+    // #416: a file with no Table yet (started by hand), told apart from one with two or more.
+    const noTable = tableFileNoTableFeature(error);
+    if (noTable) telemetry.featureQuiet(noTable);
     // Once per broken file per session (the service never re-reports a path, #113),
     // and not again in a later session while the file is unchanged (#164).
     if (shouldWarnAboutTableFile(context.workspaceState, error.filePath)) {
@@ -5905,9 +5916,10 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   const setupClipboardText = (assistant: Parameters<typeof promptFor>[0] = 'claude'): string =>
     promptFor(assistant, workspaceRoot, firstWorkspaceFolder, process.platform);
 
-  const runSetup = async () => {
+  const runSetup = async (opts: { launcherOnly?: boolean } = {}) => {
     const outcome = await runSetupAiHelper({
       root: workspaceRoot,
+      ...(opts.launcherOnly ? { launcherOnly: true } : {}),
       harness: setupHarness,
       launcher: cliLauncher,
       launcherOptions,
@@ -5932,13 +5944,16 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       },
     });
     if (outcome.filesWritten.length > 0) { refreshContextKeys(); }
-    // The AI helper files could not be written (#388): said with its buttons
-    // whether the panel or the palette ran it (the panel's own text names Try
-    // Again, which only this toast has). Try Again runs the command again.
+    // The AI helper files or the checking tool could not be written, or Set
+    // Up failed (#388, #415): said with its buttons whether the panel or the
+    // palette ran it (the panel's own text names Try Again, which only this
+    // toast has). Try Again runs the command again; after the checking tool
+    // alone failed, only that part (so a Keep mine is not asked again).
     if (outcome.failure) {
+      const retryArg = outcome.failure.retry === 'launcher' ? [SETUP_LAUNCHER_ONLY_ARG] : [];
       showHarnessFailure(
         { message: outcome.message, ...outcome.failure },
-        () => vscode.commands.executeCommand('erdStudio.setupAiHelper'),
+        () => vscode.commands.executeCommand('erdStudio.setupAiHelper', ...retryArg),
       );
     }
     return outcome;
@@ -5974,8 +5989,8 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   };
 
   context.subscriptions.push(
-    registerCommand('erdStudio.setupAiHelper', async () => {
-      const outcome = await runSetup();
+    registerCommand('erdStudio.setupAiHelper', async (arg?: unknown) => {
+      const outcome = await runSetup({ launcherOnly: isSetupLauncherOnlyArg(arg) });
       await GettingStartedPanel.currentPanel?.postSetupResult(outcome);
       if (!outcome.ok) {
         // A failure to write the AI helper files has had its toast already (runSetup, #388).

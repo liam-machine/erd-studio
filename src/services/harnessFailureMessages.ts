@@ -175,3 +175,78 @@ export function harnessFailureNotice(
     ...(feedback ? { feedback } : {}),
   };
 }
+
+/** `inner` is `outer` or inside it. */
+function within(outer: string, inner: string): boolean {
+  const rel = path.relative(outer, inner);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/** What Set Up says of the AI helper files when only the checking tool failed: they work without it. */
+const GUIDE_STILL_WORKS =
+  'The setup guide was installed, and your assistant can still check your data model through the canvas, just less exactly.';
+
+/** The checking tool's install, as the message needs it (`CliLauncherService.install()`'s result). */
+export interface LauncherAttempt {
+  /** The errno of the error that stopped it (`EACCES`, `ENOSPC`, …). */
+  errno?: string;
+  /** The file or folder the error names (absolute). */
+  failedPath?: string;
+  /** The raw error, for Send Feedback's report only. */
+  error?: string;
+}
+
+/**
+ * Set Up My AI Helper's words when the AI helper files installed but the
+ * `erd-studio` checking tool (the launcher in `~/.erd-studio-cli`) did not
+ * (#415). A folder the user may not write is the launcher's own folder,
+ * named as `shownRoot` (`~/.erd-studio-cli`), with Show Folder; a full disk
+ * says so; anything else is ERD Studio's, with Send Feedback. Each says the
+ * setup guide works without the tool. A refusal to read a file outside the
+ * launcher's folder (the extension's own `dist/cli.js`) is not the user's to
+ * fix, so it is ours. Never the raw error.
+ */
+export function launcherFailureNotice(
+  attempt: LauncherAttempt,
+  ctx: { launcherRoot: string; shownRoot: string },
+): HarnessFailureNotice {
+  const kind = classifyWriteFailure(Object.assign(new Error(attempt.error ?? ''), attempt.errno ? { code: attempt.errno } : {}));
+  // The launcher's folder, a file in it, or a folder above it that creating it could not get past.
+  const at = attempt.failedPath;
+  const launcherRefused = at === undefined || within(ctx.launcherRoot, at) || within(at, ctx.launcherRoot);
+  if (kind === 'permission' && launcherRefused) {
+    return {
+      message: `ERD Studio isn't allowed to write to ${ctx.shownRoot}, so the checking tool was not installed. ` +
+        `Make sure you can write to that folder and the files in it, then try again. ${GUIDE_STILL_WORKS}`,
+      buttons: [SHOW_FOLDER_BUTTON, TRY_AGAIN_BUTTON],
+      folder: ctx.launcherRoot,
+    };
+  }
+  if (kind === 'disk-full') {
+    return {
+      message: `The disk is full, so the checking tool was not installed. Free up some space, then try again. ${GUIDE_STILL_WORKS}`,
+      buttons: [TRY_AGAIN_BUTTON],
+    };
+  }
+  const doing = 'while installing the checking tool';
+  return {
+    message: `${oursMessage(SET_UP_HELPER_TITLE, doing, 'it was not installed')} ${GUIDE_STILL_WORKS}`,
+    buttons: [SEND_FEEDBACK_BUTTON, TRY_AGAIN_BUTTON],
+    feedback: feedbackPrefill(SET_UP_HELPER_TITLE, doing, new Error(attempt.error ?? '(no message)')),
+  };
+}
+
+/**
+ * Set Up My AI Helper's words when something other than a file write threw
+ * (#415): ERD Studio's problem, so the user is told so and offered Send
+ * Feedback (with the error in the report, redacted) and Try Again. Some of
+ * the files may already be written, so it does not say nothing changed.
+ */
+export function setupCrashNotice(err: unknown): HarnessFailureNotice {
+  const doing = 'while setting up your AI helper';
+  return {
+    message: oursMessage(SET_UP_HELPER_TITLE, doing, 'the setup may not have finished'),
+    buttons: [SEND_FEEDBACK_BUTTON, TRY_AGAIN_BUTTON],
+    feedback: feedbackPrefill(SET_UP_HELPER_TITLE, doing, err),
+  };
+}

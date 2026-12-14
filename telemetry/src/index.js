@@ -80,10 +80,11 @@
  *     out-of-range value is a 400 and writes nothing. The day must be a real
  *     calendar date, not in the future and at most 7 days old, so a client with
  *     a broken clock cannot write rows retention would keep past 90 days.
- *   - **Fail closed** — a D1 error is a 503. The extension drops a failed send
- *     silently and does not resend that body (a later interim copy or the
- *     final of the same day may still arrive and replace the row), so nothing
- *     downstream cares which non-2xx it gets.
+ *   - **Fail closed** — a D1 error is a 503. The extension never shows a
+ *     failed send. It resends a day's final, unchanged, after a 5xx, 408, 429
+ *     or no answer (#420: at most 12 times, while the day is at most 7 days
+ *     old), and gives it up after any other 4xx; an interim copy is not
+ *     resent. A resent final lands on the same row (last write wins).
  *
  * No payload is ever logged — {@link log} takes fixed labels and numbers only.
  * CORS is deliberately absent: the caller is the VS Code extension host, not a
@@ -990,6 +991,13 @@ const FEATURES = [
   'hostBusyOther30to120s',
   'hostBusyOtherOver120s',
   'hostStarved',
+  'tableFileNoTable',
+  // #420: how a finished day's final fared (it is kept and tried again until a 2xx).
+  'heartbeatPostThrew',
+  'heartbeatPostRefused',
+  'heartbeatFinalUnconfirmed',
+  'heartbeatFinalRetried',
+  'heartbeatFinalDropped',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */
@@ -1277,15 +1285,25 @@ const ERROR_CODES = [
   'projectPathInvalidWorkspace',
   'projectPathInvalidRelative',
   'projectPathInvalidAbsolute',
+  // #417: which model handler threw, beside handlerFailedModel.
+  'handlerFailedModelAdd',
+  'handlerFailedModelRename',
+  'handlerFailedModelRemove',
+  'handlerFailedModelDrop',
+  'handlerFailedModelAddExisting',
+  'handlerFailedModelFromDbt',
+  'handlerFailedModelMove',
 ];
 
 /** Every event the trail may carry: a marker, a feature key, or an error code written `!code`. */
 const TRAIL_EVENTS = new Set([...TRAIL_MARKERS, ...FEATURES, ...ERROR_CODES.map((code) => `!${code}`)]);
 
 /**
- * Last write wins for a given install and day. The extension sends once per
- * day, so a conflict means a retry after a lost response or a second window
- * racing the first — either way the newer counts are at least as complete.
+ * Last write wins for a given install and day. A day's row is written by its
+ * interim copies (that day), then its final, which the extension resends
+ * unchanged until it gets a 2xx (#420) — so a conflict means the final
+ * replacing an interim copy, a resent final, or a second window racing the
+ * first, and either way the newer counts are at least as complete.
  */
 const UPSERT_SQL = `INSERT INTO heartbeats (
   install_id, day, received_day, ext_version, vscode_major, os, tenure, activation,

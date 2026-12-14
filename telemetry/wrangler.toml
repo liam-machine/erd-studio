@@ -55,8 +55,10 @@ migrations_dir = "migrations"
 [vars]
 # Kill switch. "off" (or "0"/"false"/"no"/empty, and the boolean `false` or the
 # number 0) serves; ANY other value makes every request 503 immediately, with no
-# D1 access. The extension drops a failed heartbeat silently, so flipping this
-# costs users nothing.
+# D1 access. The extension never shows a failed heartbeat, so flipping this
+# costs users nothing; it resends each waiting final (#420) with a growing wait
+# (10 minutes, doubling, at most 6 hours), at most 12 times, until it is
+# 7 days old.
 #
 # THIS FILE IS THE SOURCE OF TRUTH. Every `wrangler deploy` re-applies the value
 # below over whatever the dashboard says.

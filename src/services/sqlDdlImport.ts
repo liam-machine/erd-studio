@@ -34,7 +34,9 @@
  *  4. Everything else (views, indexes, inserts, grants, routines, session
  *     settings, …) is skipped and counted per file, by kind.
  *
- * The files are merged into one model: a table defined twice is a problem;
+ * The files are merged into one model: a table defined twice keeps its first
+ * definition, and the second is a problem naming both and how they differ
+ * (the same statement again is read once and noted, never a problem);
  * a foreign key whose table or columns are not in the files is skipped (and
  * said so); the same foreign key written twice (inline and as an `ALTER`) is
  * one `Ref`. Refs are written many → one (`Ref: fk_table.col > pk_table.col`),
@@ -61,6 +63,7 @@
  */
 
 import { TABLE_NAME_PATTERN } from '../types/naming';
+import { normaliseName } from './nameUtils';
 import { createLedger, ledgerText, type ImportLedger, type LedgerCause, type LedgerEntry } from './importLedger';
 import { noteText, readColumnSources, toField, COLUMN_CONSTRAINT_WORDS } from './sqlDdlColumns';
 import {
@@ -90,7 +93,7 @@ import {
 import {
   columnsOf,
   readerState,
-  sameColumns,
+  columnDifferences,
   sameIdent,
   sameSchema,
   tableLabel,
@@ -249,6 +252,11 @@ export type SqlDdlToDbmlResult =
       /** The reading stopped before the end of the files (cancelled, or the time limit): what was read is the result, the rest is in the ledger. */
       stopped?: SqlConvertStop;
       /**
+       * Second definitions of a table that were the same statement as the one kept (#418): read once, each a
+       * `skipped` ledger entry (cause `duplicate`), never a problem, and still counted in `tablesFound`. Absent: none.
+       */
+      copies?: number;
+      /**
        * Partition and inheritance children (`PARTITION OF`, `ATTACH PARTITION`, `INHERITS`): how many were
        * folded into their parent and how many kept as tables. Absent when the scripts have none.
        */
@@ -343,7 +351,7 @@ export interface SqlDialectReading {
   dialect: SqlDialect;
   /** CREATE TABLE statements with a column list it read (by a grammar or salvage). */
   tablesRead: number;
-  /** CREATE TABLE statements with a column list in the files. */
+  /** CREATE TABLE statements with a column list in the files (a second one that is the same statement as the first aside). */
   tablesFound: number;
   /** Of those read: rewritten by the repair ladder, and read without a grammar. */
   repaired: number;
@@ -354,10 +362,12 @@ export interface SqlDialectReading {
 export function sqlDialectReading(dialect: SqlDialect, result: SqlDdlToDbmlResult): SqlDialectReading {
   const w = result.readWith ?? { grammar: result.ok ? result.tableCount : 0, repaired: 0, salvaged: 0 };
   const read = w.grammar + w.repaired + w.salvaged;
+  // A table written twice by the same statement is one table, read once (#418).
+  const copies = result.ok ? result.copies ?? 0 : 0;
   return {
     dialect,
     tablesRead: read,
-    tablesFound: Math.max(result.tablesFound ?? 0, read),
+    tablesFound: Math.max((result.tablesFound ?? 0) - copies, read),
     repaired: w.repaired,
     salvaged: w.salvaged,
     result,
@@ -680,13 +690,32 @@ const MAY_CREATE_TABLE = /\bcreate\b[^;]*?\btable\b/i;
  * detected one, else Postgres). Never parses a column.
  */
 export function countCreateTablesWithColumns(text: string, dialect?: SqlDialect): number {
-  if (!MAY_CREATE_TABLE.test(text)) return 0;
+  return createTableKeysWithColumns(text, dialect).length;
+}
+
+/**
+ * The table each of those statements ({@link countCreateTablesWithColumns})
+ * creates, one key per statement in file order, as the converter tells two
+ * definitions of one table apart (#418): `schema.name`, the dialect's
+ * default schema for a name written without one (`t` and `public.t` are one
+ * Postgres table), case aside (`normaliseName`). Read from the same tokens,
+ * so it costs no second reading. A `USE` or `SET search_path` before a
+ * statement is not followed here, so two databases' tables of one bare name
+ * are one key (the converter keeps MySQL's apart).
+ */
+export function createTableKeysWithColumns(text: string, dialect?: SqlDialect): string[] {
+  if (!MAY_CREATE_TABLE.test(text)) return [];
   const d = dialect ?? detectSqlDialect(text) ?? 'postgres';
-  let count = 0;
+  const keys: string[] = [];
   for (const st of splitStatements(prepareText(text, d).text, d)) {
-    if (isCreateTableWithColumns(st.tokens)) count++;
+    if (!isCreateTableWithColumns(st.tokens)) continue;
+    const head = createTableName(st.tokens);
+    const parts = (head && readName(st.tokens, head.at)?.parts) ?? [];
+    const name = parts[parts.length - 1] ?? '';
+    const schema = parts.length >= 2 ? parts[parts.length - 2] : DEFAULT_SCHEMA[d] ?? '';
+    keys.push(`${normaliseName(schema)}.${normaliseName(name)}`);
   }
-  return count;
+  return keys;
 }
 
 /** Where a `CREATE … TABLE` statement's name starts (after any `IF NOT EXISTS`), or undefined when it is not one. */
@@ -1070,6 +1099,12 @@ class Converter implements ConverterContext {
   readonly readHow = new Map<ModelTable, keyof SqlReadWith>();
   /** Each table's columns as its CREATE TABLE left it, before any ALTER TABLE: what a second definition is compared to (#358). */
   private readonly asCreated = new WeakMap<ModelTable, TableColumns>();
+  /** Each table's CREATE TABLE statement, spacing aside: a second definition that is the same text is a copy (#418). */
+  private readonly statementTexts = new WeakMap<ModelTable, string>();
+  /** Second definitions that were the same statement as the kept one: read once, never a problem (#418). */
+  readonly copies: Array<{ file: string; kept: ModelTable }> = [];
+  /** A `duplicateTable` problem's clause for the ledger (the report's line): which definition was kept, and how they differ. */
+  private readonly duplicateDetails = new WeakMap<SqlDdlProblem, string>();
   /** The statement being read (a skipped one is named in the log from it). */
   private currentStatement: Statement | undefined;
   /** Tables that went through the repair ladder, and when the first did (its budget). */
@@ -1472,20 +1507,43 @@ class Converter implements ConverterContext {
           ? `changes the definition at ${first.origin.file}, line ${first.origin.line}, to this column list; its foreign keys stay, as the database does`
           : `replaces the definition at ${first.origin.file}, line ${first.origin.line}, as the database does`);
       } else if (first && sameIdent(first.name, tableName) && sameSchema(first.schema, schema, this.dialect)) {
+        // A table defined twice (#418). The first definition is kept, as before: the files cannot say whether the
+        // second is a later version (keep it) or another database's table of the same name (keep both), so the
+        // report says which was kept, which was left out and how they differ, and never picks silently.
+        const kept = { file: first.origin.file, line: first.origin.line };
+        if (this.statementTexts.get(first) === statementText(text, st)) {
+          // The same statement again (spacing aside: a backup, or one script in two folders): nothing is lost, so it is
+          // read once and said, never a problem. It stays counted in tablesFound, reported by its `skipped` entry.
+          this.copies.push({ file, kept: first });
+          this.ledger.skipped('table', 'duplicate', 'table defined twice', { file, line: st.line, table: label },
+            `the same statement as at ${kept.file}, line ${kept.line}: read once`);
+          return;
+        }
+        const keptColumns = this.asCreated.get(first) ?? first;
+        const differences = columnDifferences(keptColumns, table);
+        const where = `the one at ${kept.file}, line ${kept.line}, is kept and this one is left out`;
+        const how = ledgerText(`this one ${differences.join('; ')}`, 100);
+        const choose = 'If they are two tables, or to use this one, import its file on its own.';
         this.problems.push({
           file,
           line: st.line,
-          message: `Table ${tableLabel(table)} is defined twice (also in ${first.origin.file}, line ${first.origin.line}); the first definition is kept.`,
+          message: differences.length
+            ? `Table ${tableLabel(table)} is defined twice with different columns: ${where} (${how}). ${choose}`
+            : `Table ${tableLabel(table)} is defined twice: ${where}. The columns match, but not the rest (keys, defaults or notes). ${choose}`,
           kind: 'duplicateTable',
           cause: 'duplicate',
           table: label,
-          // Both definitions are in hand only here: whether this one was a copy of the kept one, and whether
+          keptAt: kept,
+          // Both definitions are in hand only here: whether this one has the kept one's columns, and whether
           // both sit in the default schema (where a second database's table of the same name lands too).
           duplicate: {
-            same: sameColumns(this.asCreated.get(first) ?? first, table),
+            same: differences.length === 0,
             defaultSchema: sameSchema(first.schema, null, this.dialect) && sameSchema(schema, null, this.dialect),
           },
         });
+        this.duplicateDetails.set(this.problems[this.problems.length - 1], differences.length
+          ? `left out, the one at ${kept.file}, line ${kept.line}, is kept: this one ${differences.join('; ')}`
+          : `left out, the one at ${kept.file}, line ${kept.line}, is kept: same columns, other keys, defaults or notes`);
         return;
       }
       this.readWith[read.how]++;
@@ -1505,6 +1563,7 @@ class Converter implements ConverterContext {
     }
     this.tables.push(table);
     this.asCreated.set(table, columnsOf(table));
+    this.statementTexts.set(table, statementText(text, st));
 
     for (const ref of raw.refs ?? []) {
       // The grammars hand a quoted name back with its doubled quotes (`"a""b"` as a""b): read as the file means it.
@@ -2072,7 +2131,7 @@ class Converter implements ConverterContext {
     for (const p of this.problems) {
       const cause = p.cause ?? (p.kind === 'parse' ? 'parseError' : p.kind === 'duplicateTable' ? 'duplicate' : 'other');
       const what = p.kind === 'duplicateTable' ? 'table defined twice' : p.table !== undefined ? 'CREATE TABLE' : 'statement';
-      const detail = p.kind === 'duplicateTable' ? 'not read again: the first definition is kept' : PROBLEM_DETAILS[cause] ?? PROBLEM_DETAILS.other;
+      const detail = p.kind === 'duplicateTable' ? this.duplicateDetails.get(p) ?? 'not read again: the first definition is kept' : PROBLEM_DETAILS[cause] ?? PROBLEM_DETAILS.other;
       ledger.problem(p.table !== undefined || p.kind === 'duplicateTable' ? 'table' : 'statement', cause, what,
         { file: p.file, ...(p.line !== undefined ? { line: p.line } : {}), ...(p.table ? { table: p.table } : {}) }, detail);
     }
@@ -2200,6 +2259,11 @@ export const MAX_GRAMMAR_PAREN_DEPTH = 40;
 
 /** How many passes put missing commas into one column list (each finds at most one per column). */
 const MAX_COMMA_PASSES = 8;
+
+/** A statement's text, spacing aside: two definitions of a table with the same text are one table written twice (#418). */
+function statementText(text: string, st: Statement): string {
+  return text.slice(st.start, st.end).replace(/\s+/g, ' ').trim();
+}
 
 /** A column name as the ledger shows it: at most 32 characters. */
 function shortName(name: string): string {
@@ -2375,7 +2439,8 @@ function isWarehouseName(name: string): boolean {
  * is read, and one statement that does not read never stops the rest: a
  * table the grammar cannot read as written goes down the repair ladder
  * (`sqlDdlRepair.ts`), then salvage (`sqlDdlSalvage.ts`), and only then is a
- * problem; a table defined twice keeps its first definition. When at least
+ * problem; a table defined twice keeps its first definition (the same
+ * statement again is read once, never a problem). When at least
  * one table reads the result is `ok: true`, its `problems` the units that did
  * not read (each also a `problem` ledger entry). `ok: false` only when there
  * are no files, or no table read at all.
@@ -2442,7 +2507,7 @@ function convertFiles(input: SqlDdlToDbmlInput & { options?: SqlDdlConvertOption
     // A file the reading stopped in was not read to its end: never "no tables in it".
     if (converter.stopped) continue;
     // A file whose statements were only skipped was read: its skipped line says what it held.
-    if (read === 0 && !converter.problems.some((p) => p.file === file.name) && !converter.skippedIn(file.name)) unused.push(file.name);
+    if (read === 0 && !converter.problems.some((p) => p.file === file.name) && !converter.skippedIn(file.name) && !converter.copies.some((c) => c.file === file.name)) unused.push(file.name);
   }
   input.options?.onReadingEnd?.();
   const fileOrder = input.files.map((f) => f.name);
@@ -2531,14 +2596,35 @@ function convertFiles(input: SqlDdlToDbmlInput & { options?: SqlDdlConvertOption
     tableCount: converter.tables.length,
     refCount: refs.length,
     skipped,
-    notes: converter.notes,
+    notes: [...converter.notes, ...copiesNote(converter)],
     problems: converter.problems,
     ledger: converter.ledgerEntries(fileOrder),
     tablesFound: converter.tablesFound,
     readWith: converter.readWith,
     ...stopped,
     ...(partitions && (partitions.folded || partitions.kept) ? { partitions: { ...partitions } } : {}),
+    ...(converter.copies.length ? { copies: converter.copies.length } : {}),
   };
+}
+
+/**
+ * The draft's note for tables written twice by the same statement (#418):
+ * `orders and customers are each defined twice by the same statement; each is
+ * read once.` Named as the import now calls them (a table a later DROP or the
+ * DBML read-back left out is not named: what happened to it is said apart).
+ */
+function copiesNote(converter: Converter): string[] {
+  const names: string[] = [];
+  for (const copy of converter.copies) {
+    if (!converter.tables.includes(copy.kept)) continue;
+    const name = tableLabel(copy.kept);
+    if (!names.includes(name)) names.push(name);
+  }
+  if (names.length === 0) return [];
+  const shown = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return [names.length === 1
+    ? `${shown} is defined more than once by the same statement; it is read once.`
+    : `${shown} are each defined more than once by the same statement; each is read once.`];
 }
 
 /** DBML's message for two references between the same columns (`dbmlFileCompile.ts`'s SAME_ENDPOINTS_MESSAGE). */

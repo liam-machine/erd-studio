@@ -262,7 +262,8 @@ export function ledgerImportOutcome(entries: readonly LedgerEntry[]): ImportRead
  * second database's table of the same name lands too (one key, so it cannot
  * be paired with the wrong duplicate across a day). `PartialDuplicateOnly`: a
  * partial import whose every `problem` was a table defined twice, so every
- * table read.
+ * table read. Since #418 the same statement again is a `skipped` entry, not a
+ * `problem`: it still counts `Same`, and on its own leaves the import Clean.
  */
 export const SQL_DUPLICATE_FEATURES = {
   same: 'importDuplicateSame',

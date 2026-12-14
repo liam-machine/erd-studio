@@ -86,6 +86,19 @@ export const FEEDBACK_COPY: Readonly<Record<FeedbackKind, FeedbackKindCopy>> = {
 export const FEEDBACK_IMAGE_NOTE =
   'Images are added on the GitHub page. When the form opens, click the Screenshot box and paste (Ctrl+V / \u2318V) or drag them in \u2014 GitHub accepts no image from here.';
 
+/**
+ * Analyse this for me, when no analysis came back (#419): the request threw
+ * (an offline network, a refused model, a bug of ours) or got no reply. Not
+ * the user's doing, and nothing is lost: the report can be sent as it is.
+ * Said the same by the host and the dialog's fallback.
+ */
+export const ANALYSIS_FAILED_MESSAGE =
+  'The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.';
+
+/** The same, when a reply came back but could not be read. */
+export const ANALYSIS_UNREADABLE_MESSAGE =
+  'The analysis reply could not be read. You can still send the report as it is.';
+
 /** The opt-in box for the recent ERD Studio log (off by default, never remembered). */
 export const FEEDBACK_LOG_LABEL = 'Include the recent ERD Studio log';
 

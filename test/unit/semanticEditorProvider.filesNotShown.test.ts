@@ -809,3 +809,82 @@ describe('a relationships file saved in this window', () => {
     });
   });
 });
+
+// #423: a fields.yml mistake turned the project's own fields and data types off with nothing on the canvas.
+describe('a mistake in fields.yml', () => {
+  const BROKEN = 'data_types:\n  short_string: varchar(10)\n  address: struct<street: string, city: string>\n';
+  const FIXED = 'data_types:\n  short_string: varchar(10)\n  address: "struct<street: string, city: string>"\n';
+
+  it('is a note at its line, with the quoting hint, and the Detail panel is told; fixing the file clears both', async () => {
+    write('fields.yml', BROKEN);
+    const provider = buildProvider(root);
+    const { panel } = await open(provider);
+    expect(notes(panel)).toEqual([{
+      code: 'fieldsFileNotRead',
+      message: ".erd-studio/fields.yml has a mistake on line 3, so this project's own fields and data types are not in use: "
+        + 'the built-in ones are shown until it is fixed. The file is not valid YAML (Nested mappings are not allowed in compact mappings). '
+        + 'A type such as struct<a: int> needs quotes: address: "struct<street: string, city: string>".',
+      file: '.erd-studio/fields.yml',
+      line: 3,
+    }]);
+    const contexts = posted(panel, 'canvasContext');
+    expect(contexts[contexts.length - 1].payload.fieldsFileHasMistake).toBe(true);
+
+    write('fields.yml', FIXED);
+    await provider.onFieldsFileChanged();
+    await settle();
+    expect(notes(panel)).toEqual([]);
+    const after = posted(panel, 'canvasContext');
+    expect(after[after.length - 1].payload.fieldsFileHasMistake).toBeUndefined();
+  });
+
+  it('one skipped entry is a note at its line in the reader\'s own words; a warning is none', async () => {
+    write('fields.yml', 'data_types:\n  - money: decimal(18,2)\n  - money: numeric\ntables:\n  - purpse\n');
+    const { panel } = await open(buildProvider(root));
+    expect(notes(panel).map((n) => [n.code, n.line, n.message])).toEqual([
+      ['fieldsFileProblem', 3, '.erd-studio/fields.yml, line 3: money is listed twice under data_types:. The first one is used; remove the other.'],
+    ]);
+  });
+
+  it('git conflict markers say to keep one side', async () => {
+    write('fields.yml', 'data_types:\n<<<<<<< HEAD\n  a: int\n=======\n  a: bigint\n>>>>>>> theirs\n');
+    const { panel } = await open(buildProvider(root));
+    expect(notes(panel)).toEqual([{
+      code: 'fieldsFileNotRead',
+      message: ".erd-studio/fields.yml has unresolved git merge conflicts, so this project's own fields and data types are not in use. Keep one side of each.",
+      file: '.erd-studio/fields.yml',
+      line: 2,
+    }]);
+  });
+
+  it('is said in a YAML project too, where no DBML note is worked out', async () => {
+    const yamlRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'erd-not-shown-yaml-')));
+    try {
+      fs.cpSync(path.join(REPO_ROOT, 'test', 'fixtures', 'logical-only'), yamlRoot, { recursive: true });
+      fs.writeFileSync(path.join(yamlRoot, '.erd-studio', 'fields.yml'), BROKEN);
+      const rel = path.join(yamlRoot, '.erd-studio', 'gold', 'sales.json');
+      const doc = createMockTextDocument(rel, fs.readFileSync(rel, 'utf-8'), { persist: true });
+      const panel = createMockWebviewPanel();
+      await buildProvider(yamlRoot).resolveCustomTextEditor(
+        doc as unknown as import('vscode').TextDocument,
+        panel as unknown as import('vscode').WebviewPanel,
+        {} as import('vscode').CancellationToken,
+      );
+      await panel._simulateMessage({ type: 'ready' });
+      await settle();
+      expect(notes(panel).map((n) => [n.code, n.file, n.line])).toEqual([['fieldsFileNotRead', '.erd-studio/fields.yml', 3]]);
+    } finally {
+      fs.rmSync(yamlRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('a project with no fields.yml, or one that reads, has no note and no flag', async () => {
+    const { panel } = await open(buildProvider(root));
+    expect(notes(panel)).toEqual([]);
+    write('fields.yml', FIXED);
+    const second = await open(buildProvider(root));
+    expect(notes(second.panel)).toEqual([]);
+    const contexts = posted(second.panel, 'canvasContext');
+    expect(contexts[contexts.length - 1].payload.fieldsFileHasMistake).toBeUndefined();
+  });
+});

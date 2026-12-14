@@ -592,7 +592,7 @@ describe('priming the user\'s own language model', () => {
     );
 
     expect(result.analysis).toBeNull();
-    expect(result.error).toBe('The analysis could not be completed.');
+    expect(result.error).toBe('The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.');
     expect(context.globalState.get(FEEDBACK_LM_PRIMED_KEY)).toBeUndefined();
     // And the next debounced run is still declined rather than firing.
     expect(analysisNeedsPriming(context, 'languageModel')).toBe(true);
@@ -732,7 +732,7 @@ describe('analyzeFeedback', () => {
     const result = await analyzeFeedback(context, request, { fetch });
 
     expect(result.analysis).toBeNull();
-    expect(result.error).toBe('The analysis could not be completed.');
+    expect(result.error).toBe('The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.');
   });
 
   it('degrades when the endpoint answers with an HTTP error', async () => {
@@ -747,7 +747,7 @@ describe('analyzeFeedback', () => {
     );
 
     const result = await analyzeFeedback(context, request, { fetch });
-    expect(result).toEqual({ analysis: null, error: 'The analysis could not be completed.' });
+    expect(result).toEqual({ analysis: null, error: 'The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.' });
   });
 
   it('says the reply could not be read when it is not JSON', async () => {
@@ -762,7 +762,7 @@ describe('analyzeFeedback', () => {
       { fetch: fakeFetch({ choices: [{ message: { content: 'I am not sure.' } }] }) },
     );
 
-    expect(result).toEqual({ analysis: null, error: 'The analysis reply could not be read.' });
+    expect(result).toEqual({ analysis: null, error: 'The analysis reply could not be read. You can still send the report as it is.' });
   });
 
   it('still analyses when the issue list cannot be fetched — there are simply no duplicates', async () => {
