@@ -19,7 +19,7 @@
  *                         openFeedbackLink),
  *                         viewFile, requestReload,
  *                         dismissManifestHint, openGettingStarted, showLogs,
- *                         exportDiagram, closeEditor, openAnotherDomain,
+ *                         exportDiagram, closeEditor, openAnotherDomain, newDiagram,
  *                         requestExistingTables
  *   Extension → Webview:  loading (first answer to ready), domainLoaded,
  *                         existingTables, stageData (echoes switchStage
@@ -836,6 +836,7 @@ import { affectsLineStyle, readLineStyle, writeLineStyle } from './lineStyleSett
 import { TABLE_SUBTITLE_WORKSPACE_NOTE, affectsTableSubtitle, readTableSubtitle, writeTableSubtitle } from './tableSubtitleSetting';
 import { dropGridPositions, tableFilesOfDroppedUris, tablesOfDroppedUris } from '../services/tableDrop';
 import { isSampleRowsRefusal, refusalLocation } from '../services/newSubjectAreaWriter';
+import { isNoTableError } from '../services/tableFileNoTable';
 import { ADD_EXISTING_TABLES_LABEL } from '../types/canvasLabels';
 
 /** A parsed domain file's `logical.relationships`, as a list the rename helpers can rewrite in place. */
@@ -3146,7 +3147,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           'refreshManifest',
           'viewFile', 'generateSyncPlan', 'runDbtCompile', 'runDbtParse', 'launchClaudeSync',
           'addAnnotation', 'updateAnnotation', 'removeAnnotation', 'removeAnnotations',
-          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain',
+          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain', 'newDiagram',
           'requestFeedbackContext', 'analyzeFeedback', 'setFeedbackProvider',
           'submitFeedback', 'copyFeedbackReport', 'openFeedbackLink',
           'openModelFile', 'layoutFinished', 'exportDiagram', 'requestExistingTables', 'requestNewRelationshipFiles',
@@ -3292,6 +3293,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           case 'openAnotherDomain':
             await vscode.commands.executeCommand('erdStudio.openDomain');
             break;
+          case 'newDiagram': {
+            // The empty-diagram screen (#416): New Diagram… writes the file a hand-made one lacks,
+            // in this file's layer when it is one (else the command picks or asks, as it always does).
+            const layer = tableFolderForSubjectArea(document.uri.fsPath);
+            await vscode.commands.executeCommand('erdStudio.createDomain', ...(this.layerService.isCreatable(layer) ? [layer] : []));
+            break;
+          }
           case 'importEmbeddedTables': {
             // The banner over a DBML diagram that holds its own tables (§2.5):
             // Import DBML on this very file. The command asks before writing.
@@ -4776,6 +4784,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     if (error) {
       const where = error.line !== undefined ? ` on line ${error.line}` : '';
       if (error.kind === 'read') return `Can't edit "${modelName}": its file could not be read.`;
+      // A file started by hand (#416): nothing in it to edit yet.
+      if (isNoTableError(error)) return `Can't edit "${modelName}": its file has no Table in it yet.`;
       return error.mergeConflict
         ? `Can't edit "${modelName}": its file has an unresolved git merge conflict${where}.`
         : `Can't edit "${modelName}": its file has a ${error.kind.startsWith('dbml') ? 'DBML' : 'YAML'} error${where}.`;

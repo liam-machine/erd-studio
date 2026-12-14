@@ -300,3 +300,20 @@ describe('the deleted-or-renamed screen\'s buttons', () => {
     expect(panel._disposed).toBe(true);
   });
 });
+
+describe('the empty-diagram screen\'s New Diagram… (#416)', () => {
+  it('runs erdStudio.createDomain in this file\'s layer, on either stage', async () => {
+    const { panel } = await openLoaded();
+    const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
+    await panel._simulateMessage({ type: 'newDiagram' });
+    expect(executeCommand).toHaveBeenCalledWith('erdStudio.createDomain', 'silver');
+
+    await panel._simulateMessage({ type: 'switchStage', payload: { stage: 'physical', requestId: 1 } });
+    await vi.waitFor(() => expect(types(panel)).toContain('stageData'), { timeout: 4000, interval: 10 });
+    executeCommand.mockClear();
+    panel._postedMessages.length = 0;
+    await panel._simulateMessage({ type: 'newDiagram' });
+    expect(errors(panel)).toEqual([]);
+    expect(executeCommand).toHaveBeenCalledWith('erdStudio.createDomain', 'silver');
+  });
+});

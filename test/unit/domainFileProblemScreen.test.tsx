@@ -116,6 +116,34 @@ describe('the "is empty" screen', () => {
     expect(screen.getByText('Retry')).toBeTruthy();
     expect(screen.queryByText('Report a Bug')).toBeNull();
   });
+
+  it('says what to do with a file just created by hand, and offers New Diagram… (#416)', () => {
+    render(<App />);
+    postFromHost({ type: 'error', payload: EMPTY });
+
+    const alert = screen.getByRole('alert');
+    // The three sentences it always had stay.
+    expect(alert.textContent).toContain('If a tool or a git operation just emptied it, restore it');
+    expect(alert.textContent).toContain('or delete the file if you no longer need the diagram.');
+    expect(alert.textContent).toContain('Once it has content again, the diagram reloads by itself.');
+    // The new one, for a file started by hand.
+    expect(alert.textContent).toContain(
+      'If you have just created this file, delete it and run ERD Studio: New Diagram…, which writes the file for you.',
+    );
+    fireEvent.click(screen.getByText('New Diagram…'));
+    expect(mockVsCode.postMessage).toHaveBeenLastCalledWith({ type: 'newDiagram' });
+    // Both buttons it always had stay.
+    fireEvent.click(screen.getByText('Open as Text'));
+    expect(mockVsCode.postMessage).toHaveBeenLastCalledWith({ type: 'viewFile' });
+    fireEvent.click(screen.getByText('Retry'));
+    expect(mockVsCode.postMessage).toHaveBeenLastCalledWith({ type: 'ready' });
+  });
+
+  it('the "isn\'t valid" screen offers no New Diagram… (#416)', () => {
+    render(<App />);
+    postFromHost({ type: 'error', payload: SYNTAX });
+    expect(screen.queryByText('New Diagram…')).toBeNull();
+  });
 });
 
 describe('what did not change', () => {

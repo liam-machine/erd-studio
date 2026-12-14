@@ -781,8 +781,19 @@ describe('validation — acceptance and normalisation', () => {
         'hostBusyErd1to5s', 'hostBusyErd5to30s', 'hostBusyErd30to120s', 'hostBusyErdOver120s',
         'hostBusyOther1to5s', 'hostBusyOther5to30s', 'hostBusyOther30to120s', 'hostBusyOtherOver120s',
         'hostStarved',
+        // #416: a .dbml table file with no Table in it yet.
+        'tableFileNoTable',
       ],
     );
+  });
+
+  it('keeps tableFileNoTable as a feature, and drops it sent as an error (#416)', async () => {
+    const params = await storedParams(heartbeat({
+      features: { tableFileNoTable: 2 },
+      errors: { modelFileDbmlNotOneTable: 3, tableFileNoTable: 1 },
+    }));
+    assert.deepEqual(JSON.parse(params[17]), { tableFileNoTable: 2 });
+    assert.deepEqual(JSON.parse(params[18]), { modelFileDbmlNotOneTable: 3 });
   });
 
   it('refuses a host-wait count over the per-key cap', async () => {

@@ -990,6 +990,7 @@ const FEATURES = [
   'hostBusyOther30to120s',
   'hostBusyOtherOver120s',
   'hostStarved',
+  'tableFileNoTable',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */

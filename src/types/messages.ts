@@ -1364,6 +1364,17 @@ export interface OpenAnotherDomainMessage {
 }
 
 /**
+ * Run **New Diagram…** (`erdStudio.createDomain`), in this file's layer when
+ * it is one. Sent by the "This diagram's file is empty" screen (#416): a
+ * diagram file started by hand is better made by New Diagram, which writes
+ * it. No payload. Writes nothing to this file (the command asks for a name
+ * and writes a new one), so it is allowed on the physical stage.
+ */
+export interface NewDiagramMessage {
+  type: 'newDiagram';
+}
+
+/**
  * Open the "Welcome to ERD Studio" panel (the getting-started video). Sent by
  * the empty-diagram card's "set it up in the Welcome panel" link; the host runs
  * `erdStudio.showGettingStarted`. No payload; allowed on the physical stage.
@@ -1603,6 +1614,7 @@ export type WebviewMessage =
   | CloseEditorMessage
   | ImportEmbeddedTablesMessage
   | OpenAnotherDomainMessage
+  | NewDiagramMessage
   | OpenGettingStartedMessage
   | ShowLogsMessage
   | DropShownMessage
