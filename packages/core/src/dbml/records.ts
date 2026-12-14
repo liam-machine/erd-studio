@@ -349,7 +349,7 @@ function recordsWayOut(file: string): string {
   return `This is a bug in ERD Studio, not something in your file. To make the edit now, change the records block in ${file} by hand, or remove it (its sample rows go with it).`;
 }
 
-/** The fixed message of a cut that would cross a line break (a writer bug, never something to show a value with). */
+/** The fixed message of a row cut that would reach outside its row (a writer bug, never something to show a value with). The name is the one it shipped with. */
 export function recordsCutCrossedLineMessage(file: string, line: number): string {
   return `ERD Studio stopped this edit: it could not change the sample data (records, line ${line}) of ${file} safely. Nothing was changed. ${recordsWayOut(file)}`;
 }
@@ -400,11 +400,34 @@ function sequenceCuts(text: string, seq: RecordsSequence, remove: ReadonlySet<nu
     else merged.push({ ...s });
   }
   // A cut that ends the sequence takes the spaces before its comma too, so no row is left ending in a space.
+  // When that comma leads its own line (a value, then `, last` on the next line), the cut takes the line
+  // break before it as well if nothing is left on the line, so no blank line is left where it was (#414);
+  // and the indent stays if something is (a comment after the last value). The break after the cut stays,
+  // so a `//` comment before it still ends there.
   const last = merged[merged.length - 1];
   if (last && n > 1 && last.end === slotEnd(n - 1) && last.start > 0) {
+    const comma = last.start;
     while (last.start > 0 && (text[last.start - 1] === ' ' || text[last.start - 1] === '\t')) last.start--;
+    if (text[last.start - 1] === '\n') {
+      if (restOfLineIsBlank(text, last.end)) {
+        last.start--;
+        if (text[last.start - 1] === '\r') last.start--;
+      } else {
+        last.start = comma;
+      }
+    }
   }
   return merged;
+}
+
+/** Whether `text` from `at` holds only spaces and tabs up to its next line break (or its end). */
+function restOfLineIsBlank(text: string, at: number): boolean {
+  for (let i = at; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\n' || (ch === '\r' && text[i + 1] === '\n')) return true;
+    if (ch !== ' ' && ch !== '\t') return false;
+  }
+  return true;
 }
 
 /**
@@ -418,8 +441,9 @@ function sequenceCuts(text: string, seq: RecordsSequence, remove: ReadonlySet<nu
  * touched; `records ()` and any other form are never touched.
  *
  * Throws {@link DbmlEditRefused} for a drop that would start a row after the
- * first with `-` or `+` (DBML 9 and 10 reject it), and an `Error` with a
- * fixed message for a cut that would cross a line break.
+ * first with `-` or `+` (DBML 9 and 10 reject it), and with a fixed message
+ * (reason `sampleRows`, a writer bug) for a row cut that would reach outside
+ * its row.
  */
 export function planRecordsSplices(input: RecordsSpliceInput): { edits: TextEdit[]; plan: RecordsPlan } {
   const { text, block, current, desired, matchOf, file } = input;
@@ -490,7 +514,7 @@ export function planRecordsSplices(input: RecordsSpliceInput): { edits: TextEdit
       const start = isDummy(elements[0]) ? commas[0].start : elements[0].start;
       const last = elements.length - 1;
       const end = isDummy(elements[last]) ? commas[last - 1].end : elements[last].end;
-      guard(text, file, { start, end }, elements.filter((e) => !isDummy(e)));
+      guard(text, file, { start, end }, row);
       edits.push({ start, end, text: 'null' });
       return;
     }
@@ -504,7 +528,7 @@ export function planRecordsSplices(input: RecordsSpliceInput): { edits: TextEdit
       );
     }
     for (const span of sequenceCuts(text, row, removeAt)) {
-      guard(text, file, span, elements.filter((e, i) => removeAt.has(i) && !isDummy(e)));
+      guard(text, file, span, row);
       edits.push({ ...span, text: '' });
     }
   });
@@ -512,43 +536,29 @@ export function planRecordsSplices(input: RecordsSpliceInput): { edits: TextEdit
 }
 
 /**
- * Whether trivia (commas, spaces and comments: no string, which is always a
- * value's own text) holds a line break outside its block comments. A `//`
- * comment runs to its line break, which counts.
+ * Where a row's own text runs: from its first token to the end of its last
+ * (a comma, for an empty field at either end; never a `<dummy>`'s offsets).
  */
-function breaksLine(trivia: string): boolean {
-  for (let i = 0; i < trivia.length; i++) {
-    if (trivia[i] === '\n') return true;
-    if (trivia[i] !== '/') continue;
-    if (trivia[i + 1] === '/') {
-      const eol = trivia.indexOf('\n', i);
-      if (eol < 0) return false;
-      i = eol - 1;
-    } else if (trivia[i + 1] === '*') {
-      const close = trivia.indexOf('*/', i + 2);
-      if (close < 0) return trivia.includes('\n', i);
-      i = close + 1;
-    }
-  }
-  return false;
+function rowExtent(row: RecordsSequence): { start: number; end: number } {
+  const { elements: e, commas: c } = row;
+  const n = e.length;
+  return {
+    start: isDummy(e[0]) && n > 1 ? c[0].start : e[0].start,
+    end: isDummy(e[n - 1]) && n > 1 ? c[n - 2].end : e[n - 1].end,
+  };
 }
 
 /**
- * Refuse (as a writer bug, with a fixed message) a row cut that holds a
- * line break outside the text of the values it removes and of the block
- * comments in its slots (a `/* … *\/` over two lines between values is still
- * one row to the parser): it would join two rows, or cut a row away.
+ * Refuse (as a writer bug, with a fixed message) a row cut that reaches
+ * outside the row's own text: it would join two rows, or cut a row away. A
+ * line break inside the row is the row's own layout, which the cut may take
+ * (#414): a value whose comma leads the next line (`1` then `, 'a'`, one row
+ * to the parser) or a block comment over two lines. Whatever the cut leaves
+ * is read back by the safety net in `writeTable.ts`.
  */
-function guard(text: string, file: string, span: { start: number; end: number }, own: readonly AstNode[]): void {
-  let at = span.start;
-  let rest = '';
-  for (const node of [...own].sort((a, b) => a.start - b.start)) {
-    if (node.end <= span.start || node.start >= span.end) continue;
-    rest += text.slice(at, Math.max(at, node.start));
-    at = Math.max(at, node.end);
-  }
-  rest += text.slice(at, span.end);
-  if (!breaksLine(rest)) return;
+function guard(text: string, file: string, span: { start: number; end: number }, row: RecordsSequence): void {
+  const own = rowExtent(row);
+  if (span.start >= own.start && span.end <= own.end && span.start <= span.end) return;
   const line = lineAt(text, span.start);
   throw new DbmlEditRefused(file, recordsCutCrossedLineMessage(file, line), line, 'sampleRows');
 }
