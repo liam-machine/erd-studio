@@ -35,7 +35,7 @@ import type { YmlParserService } from '../../src/services/ymlParserService';
 import type { TemplateService } from '../../src/services/templateService';
 import { writeLargeLibrary, type LargeLibrary } from './helpers/largeLibraryFixture';
 import { DbmlParsePool } from '../../src/services/dbmlParsePool';
-import { _layoutSlicingForTest } from '../../src/services/dbmlWriters';
+import { _forgetCanonicalForTest, _layoutSlicingForTest } from '../../src/services/dbmlWriters';
 import { FakeParseWorker, inFakeWorker } from './parseWorkerFakes';
 
 const TABLES = 600;
@@ -274,6 +274,38 @@ describe(`#397: a relationship edit on a small diagram in a ${TABLES}-table libr
       const reading = library.cachedRelationshipsReading(lib.relationshipsFile);
       expect(reading?.refs.some((r) => r.relationships.some((x) => x.fromModel.endsWith(lib.entityName(from)) && x.fromColumn === 'col_3'))).toBe(true);
       pool.dispose();
+    }
+  });
+
+  it('after a diagram opens, the edit warm-up makes the first add like the second: no table file read, no whole-file layout in the host', { timeout: 120_000 }, async () => {
+    for (const warm of [false, true]) {
+      // A new window: no text known canonical, nothing read.
+      _forgetCanonicalForTest();
+      const pool = new DbmlParsePool({ workerPath: 'fake', size: 2, createWorker: () => new FakeParseWorker('ok') });
+      const provider = buildProvider(lib.root, pool);
+      provider.editWarmUpDelayMs = warm ? 0 : 3_600_000;
+      const panel = await openDiagram(provider, diagram);
+      const p = provider as unknown as { editWarmUpDone?: string; editWarmUpRunning?: Promise<void> };
+      if (warm) await vi.waitFor(() => expect(p.editWarmUpDone !== undefined && p.editWarmUpRunning === undefined).toBe(true), { timeout: 60_000, interval: 20 });
+      const from = warm ? 9 : 11;
+      startCounting();
+      await panel._simulateMessage({
+        type: 'addRelationship',
+        payload: { fromModel: lib.entityName(from), fromColumn: 'col_4', toModel: lib.entityName(from + 1), toColumn: 'id', cardinality: 'many-to-one' },
+      });
+      stopCounting();
+      expect((panel._postedMessages as Array<{ type: string }>).filter((m) => m.type === 'error')).toEqual([]);
+      if (warm) {
+        expect.soft(counted.tableCompiles, 'table files read by the first add').toBeLessThanOrEqual(2);
+        expect.soft(parsesFrom('isCanonical'), 'whole-file layout checks of the old text in the host').toBe(0);
+        expect.soft(parsesFrom('formatDbml'), 'whole-file layouts in the host (only the touched paragraphs are laid out)').toBe(0);
+      } else {
+        // Without it (the canvas closed first, say), the first add still does both itself, as before.
+        expect(counted.tableCompiles).toBeGreaterThan(TABLES / 2);
+        expect(parsesFrom('isCanonical')).toBeGreaterThanOrEqual(1);
+      }
+      pool.dispose();
+      provider.dispose?.();
     }
   });
 

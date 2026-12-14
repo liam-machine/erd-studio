@@ -1445,6 +1445,8 @@ export class TableLibraryService {
    * them a parse.
    */
   acceptReading(result: DbmlParseResult): boolean {
+    // A layout check is not a reading (the editor takes it: `noteCanonicalDbml`).
+    if (result.kind === 'layout') return false;
     const { filePath } = result;
     if (result.generation === undefined || this.changedSince(filePath, result.generation, result.kind)) return false;
     if (result.signature === null || fileSignature(filePath) !== result.signature || this.hasCurrentReading(filePath)) return false;

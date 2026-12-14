@@ -284,6 +284,7 @@ import { withRelationshipHomes } from '../services/diagramRelationshipHomes';
 import { normaliseName } from '../services/nameUtils';
 import { yieldToEventLoop } from '../services/libraryWarmUp';
 import { DbmlParsePool, ParseCancellation, type ParsePriority } from '../services/dbmlParsePool';
+import { noteCanonicalDbml, SLICE_MIN_LENGTH } from '../services/dbmlWriters';
 import { PREFETCH_MIN_BYTES, PREFETCH_STALL_MS, prefetchForOpen, prefetchPlan, prefetchReadings, waitForOpens, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
 import { inSpan, startSpan, TIMED_QUIET_MS } from '../services/trace';
@@ -346,6 +347,8 @@ export const EXISTING_TABLES_READ_AT_MOST = 100;
  * #133) runs: off the open's critical path, once the payload has gone out.
  */
 export const RELATIONSHIP_SURVEY_DELAY_MS = 3000;
+/** How long after a DBML canvas loads its edit warm-up starts (#397): after the open's own after-paint work. */
+export const EDIT_WARM_UP_DELAY_MS = 1000;
 
 /**
  * The logical-models/ sub-folder new models created from a domain go in: the
@@ -1218,6 +1221,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   private libraryWarmUp: { noteForegroundWork(): void } | undefined;
   /** Delay before a canvas open's relationship survey; tests set 0. */
   relationshipSurveyDelayMs = RELATIONSHIP_SURVEY_DELAY_MS;
+  /** Delay before a DBML canvas's edit warm-up ({@link scheduleEditWarmUp}); tests set 0. */
+  editWarmUpDelayMs = EDIT_WARM_UP_DELAY_MS;
   /** How long an open's prefetch waits with no file read before it reads in this thread (`PREFETCH_STALL_MS`; tests shorten it). */
   prefetchStallMs = PREFETCH_STALL_MS;
 
@@ -4692,9 +4697,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * over `libraryReadPlan`), so a large relationships file is never parsed
    * in this thread; the slices are then served from the caches.
    */
-  private async libraryTablesSliced(): Promise<SemanticTable[] | null> {
+  private async libraryTablesSliced(reason = 'the relationship survey'): Promise<SemanticTable[] | null> {
     const library = this.tableLibraryService;
-    await this.prefetchWholeLibrary('the relationship survey');
+    await this.prefetchWholeLibrary(reason);
     const tables = await library.listTablesWithFilesSliced(yieldToEventLoop);
     if (tables === null) return null;
     if (!this.librarySharesNames()) return tables.map(({ model }) => model);
@@ -7545,7 +7550,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
     telemetry.catalog(hasCatalog);
     this.recordDiagramFlags(document);
-    if (stage === 'logical') this.scheduleRelationshipSurvey(document);
+    if (stage === 'logical') {
+      this.scheduleRelationshipSurvey(document);
+      this.scheduleEditWarmUp(document);
+    }
   }
 
   /**
@@ -7583,6 +7591,83 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       void this.recordRelationshipState(document);
     }, this.relationshipSurveyDelayMs);
     (timer as { unref?: () => void }).unref?.();
+  }
+
+  /**
+   * After a DBML diagram's canvas loads in a library whose relationships
+   * files are large (`PREFETCH_MIN_BYTES`, with a parse pool), get ready
+   * for its first relationship edit or Delete Table a moment later, in the
+   * background ({@link warmForEdits}). Without this, that first edit read
+   * the rest of the library and formatted the whole relationships file to
+   * learn its layout, so it held the host about twice as long as the edits
+   * after it (#397).
+   */
+  private scheduleEditWarmUp(document: vscode.TextDocument): void {
+    if (!this.isDbmlDocument(document) || !this.parsePoolOrNull()) return;
+    const timer = setTimeout(() => { void this.warmForEdits(document); }, this.editWarmUpDelayMs);
+    (timer as { unref?: () => void }).unref?.();
+  }
+
+  /** The library state ({@link TableLibraryService.libraryStateKey}) the last edit warm-up left ready, so a second canvas does not do it again. */
+  private editWarmUpDone: string | undefined;
+  /** An edit warm-up running now: a second one waits for it rather than doing the same work beside it. */
+  private editWarmUpRunning: Promise<void> | undefined;
+
+  /**
+   * What the first relationship edit or Delete Table after an open would
+   * otherwise do in its own planning, done ahead of it and off the host
+   * thread where it can be, so that edit costs what the ones after it do
+   * (#397). Each step changes only caches, never a file:
+   *
+   * - the layout of each large relationships file is checked in the parse
+   *   pool (`'layout'` jobs, at background priority): one found canonical is
+   *   noted (`noteCanonicalDbml`), so the edit lays out only the lines it
+   *   touched instead of formatting the whole file twice in the host;
+   * - every table and relationships file is read and the library's
+   *   relationships attached ({@link libraryTablesSliced}: the pool first,
+   *   then a slice at a time with a yield between, then the one attach),
+   *   which is what the plan's `libraryTables()` reads.
+   *
+   * Background work: the pool's jobs wait for any open's, and nothing here
+   * runs when the canvas closed first or the library is ready already. Never
+   * throws.
+   */
+  private async warmForEdits(document: vscode.TextDocument): Promise<void> {
+    if (!this.openPanels.has(document.uri.toString())) return;
+    if (this.editWarmUpRunning) {
+      await this.editWarmUpRunning;
+      return;
+    }
+    const run = (async (): Promise<void> => {
+      const pool = this.parsePoolOrNull();
+      // Without workers it would only move the reading into this thread: the first edit does it then, as before.
+      if (!pool || !pool.available()) return;
+      const library = this.tableLibraryService;
+      try {
+        const key = library.libraryStateKey();
+        if (key === this.editWarmUpDone) return;
+        const sized = library.listRelationshipsFiles().map((filePath) => ({ filePath, size: fileSize(filePath) }));
+        if (sized.reduce((sum, file) => sum + file.size, 0) < PREFETCH_MIN_BYTES) return;
+        const started = Date.now();
+        const layouts = Promise.all(sized.filter((file) => file.size >= SLICE_MIN_LENGTH).map(async ({ filePath }) => {
+          const result = await pool.parse({ kind: 'layout', filePath }, undefined, 'background');
+          if (result?.kind === 'layout' && result.canonicalText !== undefined) noteCanonicalDbml(result.canonicalText);
+        }));
+        const tables = await this.libraryTablesSliced('the first edit after opening a diagram');
+        await layouts;
+        if (tables !== null) this.editWarmUpDone = library.libraryStateKey();
+        canvasLog.debug(`Ready for the first edit in ${elapsedMs(started)} ms (the library read and attached, ${sized.length} relationships file(s)' layout checked)`);
+      } catch (err) {
+        // The first edit reads what it needs itself, as before.
+        log.debug(`[SemanticEditorProvider] Edit warm-up skipped: ${err instanceof Error ? err.name : 'unknown'}`);
+      }
+    })();
+    this.editWarmUpRunning = run;
+    try {
+      await run;
+    } finally {
+      if (this.editWarmUpRunning === run) this.editWarmUpRunning = undefined;
+    }
   }
 
   /** The last relationship survey of this session: its UTC day and {@link relationshipSurveyKey} after it. */
