@@ -7,7 +7,9 @@ Each install sends one small JSON document per UTC day, describing that day
 in counts and buckets: how many times a canvas was opened, which features were
 used, which error codes fired, the extension and VS Code versions and the OS
 family. The final one goes out after the day ends (on the next activation or
-hourly check). During an install's first week, the 7 days after a major
+hourly check) and is kept on the device until this Worker answers `2xx`, so a
+send that fails is tried again later while the day is still accepted (#420).
+During an install's first week, the 7 days after a major
 update (1.x to 2.x), and on any day a new error code is counted, an
 **interim copy** of the same day's summary may also go out that
 day, marked `heartbeatProvisional`, at most three a day; the final one replaces
@@ -111,9 +113,12 @@ change to what is collected, documented in promise 1 above.
   copy names its own new day). Unknown top-level keys and unknown `features` /
   `errors` keys are dropped; zero counts are dropped.
 - Upsert on `(install_id, day)`, last write wins.
-- A D1 failure → `503`. The extension drops failed heartbeats silently and never
-  retries, so a D1 outage loses a day of data and nothing else. A failed
-  heartbeat upsert writes no ledger row (it is a log line only).
+- A D1 failure → `503`. Since #420 the extension keeps a final it could not get
+  through (a `5xx`, `408`, `429` or no answer) and tries it again later, at most
+  12 times and only while its day is still accepted; an interim copy is not
+  retried. Any other `4xx` is not retried. So a D1 outage shorter than a few
+  days loses no final. A failed heartbeat upsert writes no ledger row (it is a
+  log line only).
 - **The ledger** — one upsert per heartbeat request into `worker_daily`
   (`n = n + 1`, each `dropped_*` plus what this body dropped), keyed on
   `(day, ext_family, outcome, reason)`. It runs through `ctx.waitUntil`, after
@@ -324,8 +329,12 @@ curl -si -X POST https://erd-studio-telemetry.w2solutions.ai/v1/heartbeat \
 - **Stop collecting and delete everything** — `npx wrangler delete` removes the
   Worker; `npx wrangler d1 delete erd-studio-telemetry` removes the data.
 
-The extension treats every non-2xx the same: the heartbeat is dropped silently.
-Turning collection off breaks nothing for users.
+The extension never shows or logs a refused heartbeat. A final it could not
+get through is kept and tried again (#420), so while the kill switch is on,
+each install sends each waiting final again while ERD Studio runs, after
+10 minutes, then 20, 40 and so on up to every 6 hours, at most 12 times,
+until it is 7 days old. Turning
+collection off breaks nothing for users.
 
 ### Watch it
 
@@ -916,7 +925,14 @@ The day after shipping (and again a week later):
   sum over `features`, and for rates use finished days only
   (`day < date('now','-1 day')` and no `heartbeatProvisional`): a finished day
   still holding the marker is a bounce or a lost final, counted on its own. A
-  same-day number that includes interim rows is provisional; say so.
+  same-day number that includes interim rows is provisional; say so. Since
+  #420 a final can arrive up to 7 days after its day (it is resent until the
+  Worker answers `2xx`), so on releases that carry the `heartbeatFinal*` keys a
+  day still holding the marker is a lost final only once it is 8 days old.
+  Those five delivery keys (`heartbeatPostThrew`, `heartbeatPostRefused`,
+  `heartbeatFinalUnconfirmed`, `heartbeatFinalRetried`,
+  `heartbeatFinalDropped`) say how sends fared, not use: leave them out of
+  feature sums too.
 - *Mixed and trimmed days.* `versionMixed` marks a day two extension versions
   counted (an update mid-day): leave it out of per-version comparisons.
   `heartbeatTrimmed` marks a body cut under the 15 KB guard (its trail first):
@@ -2220,6 +2236,69 @@ npx wrangler d1 execute erd-studio-telemetry --remote --command \
   "SELECT COUNT(DISTINCT CASE WHEN json_extract(h.features,'$.tableFileNoTable') IS NOT NULL THEN h.install_id END) AS no_table_installs, COUNT(DISTINCT CASE WHEN json_extract(h.errors,'$.modelFileDbmlNotOneTable') > COALESCE(json_extract(h.features,'$.tableFileNoTable'), 0) THEN h.install_id END) AS several_tables_installs FROM heartbeats h WHERE COALESCE(h.dev, 0) = 0 AND h.day >= date('now','-28 day')"
 ```
 
+**Whether a day's final got through** (#420). A finished day's final went
+out once and was lost if that one request failed: about one first-week
+install-day in six whose install came back still held its interim copy
+(`heartbeatProvisional`), so the final never arrived. The final is now kept on
+the device until the Worker answers `2xx` and tried again (see "Extension
+side" below). These keys say how sends fared; each is counted into the day it
+happened on, so it travels with the next heartbeat that does get through, and
+is off the onboarding trail. Finals only: an interim copy is sent once and
+counts nothing. Never a status code, an error's text or a time.
+
+- `heartbeatPostThrew` — a final's request threw before any answer: offline, DNS, TLS, a proxy, or the 5 s send limit (hypothesis 1 of #420: the network was not up yet). Counted each time, so one day sent on its third try counts two.
+- `heartbeatPostRefused` — the Worker (or something in front of it) answered a final with a status that is not `2xx`. Read the `worker_daily` ledger for the same days: a refusal the ledger does not show came from in front of the Worker (a proxy, Cloudflare). A `5xx`, `408` or `429` is tried again; any other status is given up (`heartbeatFinalDropped`).
+- `heartbeatFinalUnconfirmed` — a final was handed to the logger and, a minute or more later, neither an answer nor a failure had been seen: the extension host ended mid-send (a reload, an update, the window closed) or VS Code's logger never called the sender (hypotheses 2 and 4). It is tried again. Several windows starting together can each count the same hand-off once (they share the stored list).
+- `heartbeatFinalRetried` — a final got through on a later try: a day the retry saved, which would have been lost before #420.
+- `heartbeatFinalDropped` — a waiting final was given up: its day became too old for the Worker (over 7 days), it had had its 12 tries, or the Worker refused it for good. That day stays an interim copy, or has no row.
+
+How to read them, on the releases that carry them (`ext_version`, compared
+numerically), over finished final days:
+
+```bash
+# How finals fared (installs and install-days)
+npx wrangler d1 execute erd-studio-telemetry --remote --command \
+  "SELECT h.os, f.key, COUNT(DISTINCT h.install_id) AS installs, COUNT(*) AS install_days, SUM(f.value) AS total FROM heartbeats h, json_each(h.features) f WHERE COALESCE(h.dev, 0) = 0 AND h.day < date('now','-1 day') AND f.key IN ('heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped') GROUP BY 1, 2 ORDER BY 1, 2"
+```
+
+- Mostly `heartbeatPostThrew`: the network (hypothesis 1). `heartbeatFinalUnconfirmed`: the host ended or the logger never sent (2 or 4); if it is most of them, move the first send later than the very start of activation. Any `heartbeatPostRefused`: read the ledger.
+- **Whether the retry worked** is the share in #420's table: first-week install-days whose install came back within 7 days and whose row is still an interim copy. It should fall under 3% on these releases. `heartbeatFinalRetried` against that count says how many the retry saved.
+- **Rows arrive later than before.** A final that got through on a retry is received on a later day (`received_day`), up to 7 days after its `day`, and a row that was missing can appear that late. Read a day only once it is 8 days old when comparing counts, and expect the ledger's `n` to include the retries (one request each).
+
+**A canvas edit the environment refused, and which model handler threw**
+(#417). From the same release, a canvas handler failure whose write the
+user's environment refused before the edit was applied (a folder ERD Studio
+may not write, a read-only file or mount, a full disk: the toast already says
+so in plain words) counts only the `writeFailedPermission` /
+`writeFailedDiskFull` feature, never `handlerFailed*`, `relHandlerFailed` or
+`addFromDbtFailed`, and is logged as a warning, so `loggedErrorCanvas` does not
+count it either. So `handlerFailed` may fall between the two versions with
+nothing fixed. A model handler's failure (`handlerFailedModel`) also names the
+handler, decided from the message type, never the error's text; exactly one
+of these sits beside each `handlerFailedModel` from a handler the list names
+(never sum them with it):
+
+- `handlerFailedModelAdd` (error) — Add Table threw.
+- `handlerFailedModelRename` (error) — renaming a table threw.
+- `handlerFailedModelRemove` (error) — removing one table or several threw.
+- `handlerFailedModelDrop` (error) — adding tables dropped on the canvas threw.
+- `handlerFailedModelAddExisting` (error) — Add Existing Tables (one or several) threw.
+- `handlerFailedModelFromDbt` (error) — adding tables from dbt threw outside its own catch (which counts `addFromDbtFailed`).
+- `handlerFailedModelMove` (error) — Move Table, or importing the tables a DBML diagram holds itself, threw.
+
+```bash
+# Which model handler threw, and canvas days whose writes were refused (installs and install-days)
+npx wrangler d1 execute erd-studio-telemetry --remote --command \
+  "SELECT k.key, COUNT(DISTINCT h.install_id) AS installs, COUNT(*) AS install_days, SUM(k.value) AS total FROM heartbeats h, json_each(json_patch(h.errors, h.features)) k WHERE COALESCE(h.dev, 0) = 0 AND json_extract(h.features,'$.versionMixed') IS NULL AND (k.key LIKE 'handlerFailedModel%' OR (k.key IN ('writeFailedPermission', 'writeFailedDiskFull') AND h.canvas_opens > 0)) GROUP BY 1 ORDER BY 1"
+```
+
+`writeFailedPermission` on canvas days and no `handlerFailed*` on the new
+release: the folder refused the write (#417's hypothesis 1). A
+`handlerFailedModel<X>` beside `handlerFailedAtOther`: a bug in that handler
+outside the edit pipeline (hypothesis 2). `handlerFailedModel<X>` on several
+handlers at once, never with a storage key: look for a thrown value that is
+not an `Error` (hypothesis 3).
+
 ## The local archive
 
 Because D1 keeps raw rows for only 90 days, the operator's machine keeps
@@ -2291,7 +2370,7 @@ must stay green in a clone that has never touched this directory.
 One anonymous heartbeat per UTC day, describing the **previous** day, plus (2.0) at most `MAX_PROVISIONAL_SENDS` = 3 same-day interim copies of today (B2, below). The body is a contract with the Worker in `telemetry/` — `v`, `installId`, `day`, `extVersion`, `vscodeMajor`, `os`, `tenure`, `activation`, `hasSemanticDir`, `domainCount`, `activations`, `canvasOpens`, `stages`, `schemaFormats`, `modelCount`, `manifest`, `catalog`, `features`, `errors`, plus the **optional** 1.6.3 fields `host`, `remote`, `dev`, `assistants`, `harnesses`, `activeDays28`, `canvasDays28`, `firstCanvas` (the Worker stores NULL when a client omits them), and the optional `physicalTools` / `platforms` (migration `0003`; omitted on a day no detection ran, `[]` when it ran and found nothing) — and a field or allowed value changes in both places, in one PR. **Evolve the contract additively:** the Worker rejects a heartbeat whose `v` it does not know but drops unknown top-level and `features` / `errors` keys, so new fields are optional, new keys are appended, `HEARTBEAT_VERSION` stays `1`, and the Worker (plus any `telemetry/migrations/*.sql` D1 migration, applied first) is deployed before the release that sends them — `deploy.yml` does both, in that order, for a Worker change merged in the same PR as the extension change or earlier. `telemetry.json` (repo root, VS Code's format) lists every field and must be kept in step. The README deliberately does not mention telemetry — do not add a section back.
 
 - **`src/services/telemetryPayload.ts`** is pure (no `vscode`, no Node built-ins): `FEATURES` and `ERROR_CODES` (typed unions — an unlisted key cannot be recorded; as with the getting-started funnel keys, user cancels and routes such as `drawCancelScope` / `setupHelperCancelled` / `openClaudeCli` are FEATURES, and only something that broke (`drawWriteFailed`, `firstLayoutFailed`, `launcherRuntimeUnverified`, …) is an ERROR_CODE, which a test enforces; and a test fails if the Worker's lists in `telemetry/src/index.js` differ key for key or in order — a new key is harmless to an old Worker, which drops unknown `features` keys one at a time, but redeploy it before the extension ships or the new counts are lost), the bucket helpers, `DailyCounters`, the `record*` reducers (caps: activations 50, canvasOpens 200, each feature/error 100), `heartbeatDue()` (skips a day with nothing counted and a day older than the Worker's 7-day window) and `buildHeartbeat()`, which rebuilds the body field by field from the allowlists so nothing stray in stored state reaches the wire. There is no field that can hold a name, path or message — keep it that way; `test/unit/telemetryPayload.test.ts` feeds real-looking names and paths through every recorder and asserts none appear in the JSON.
-- **`src/services/telemetryService.ts`** owns globalState (counters, the random `installId` — `crypto.randomUUID()`, minted once per VS Code profile and **never rotated** (it was, every 30 days, until 1.6.2), **never** `vscode.env.machineId` — the first-seen day for `tenure`, and the on-device retention state: recent active / canvas days (`rememberDay`, 28-day window) and the first canvas day, sent only as buckets and cleared by `discard()`). Every `update()` stamps the counters with the running `CounterEnv` (`stampEnv`: ext / VS Code version, `hostBucket(appName)`, `remoteBucket(remoteName, uiKind)`, `dev` from `extensionMode`), so a day is labelled with the build that counted it, the day rollover (on activation and an hourly `setInterval`, cleared on dispose), and the send: `vscode.env.createTelemetryLogger(sender, { ignoreBuiltInCommonProperties: true })` → `logUsage('heartbeat', …)`. VS Code's logger prefixes the event name and clones/scrubs the data, so the sender posts the body `buildHeartbeat()` produced (held in `outgoing`) rather than what arrives through it; `sendErrorData` is a no-op. POST to `TELEMETRY_ENDPOINT` with a 5 s `AbortController`; every failure is swallowed — no retry, toast or log (a retry for the final is deferred to after 2.0). Bodies wait in an in-order queue (`outgoing`) and are queued only while `logger.isUsageEnabled`, so an interim copy never replaces a final waiting to be posted and nothing is posted on its own later. The URL passes through `safeBaseUrl()` (exported from `feedbackAnalysisService`) — one https rule for every outbound base URL. `setTelemetryEndpointForTests()` is the test seam.
+- **`src/services/telemetryService.ts`** owns globalState (counters, the random `installId` — `crypto.randomUUID()`, minted once per VS Code profile and **never rotated** (it was, every 30 days, until 1.6.2), **never** `vscode.env.machineId` — the first-seen day for `tenure`, and the on-device retention state: recent active / canvas days (`rememberDay`, 28-day window) and the first canvas day, sent only as buckets and cleared by `discard()`). Every `update()` stamps the counters with the running `CounterEnv` (`stampEnv`: ext / VS Code version, `hostBucket(appName)`, `remoteBucket(remoteName, uiKind)`, `dev` from `extensionMode`), so a day is labelled with the build that counted it, the day rollover (on activation and an hourly `setInterval`, cleared on dispose), and the send: `vscode.env.createTelemetryLogger(sender, { ignoreBuiltInCommonProperties: true })` → `logUsage('heartbeat', …)`. VS Code's logger prefixes the event name and clones/scrubs the data, so the sender posts the body `buildHeartbeat()` produced (held in `outgoing`) rather than what arrives through it; `sendErrorData` is a no-op. POST to `TELEMETRY_ENDPOINT` with a 5 s `AbortController`; no failure is ever shown or logged. A finished day's final is kept in `erdStudio.telemetry.pendingFinals` (#420, `src/services/finalHeartbeats.ts`, pure) until a `2xx`: stored before the counters move on, handed to the logger at once, and again on activation, the hourly check and a retry timer, each try waiting longer (10 minutes after the first, doubling, at most 6 hours; `finalRetryGap`), at most 12 times and only while its day is within the Worker's 7 days (a day not yet over by a clock set back waits); a day whose only counts are these delivery keys is never due itself; one final per day, resent exactly as first built, so the Worker's last-write-wins upsert makes a second send of the same day a no-op and a late final still replaces the day's interim copy. A `4xx` other than `408` / `429` is given up at once. Nothing is kept while the logger is below usage level, and `discard()` clears it. An interim copy is sent once. Bodies wait in an in-order queue (`outgoing`) and are queued only while `logger.isUsageEnabled`, so an interim copy never replaces a final waiting to be posted and nothing is posted on its own later. The URL passes through `safeBaseUrl()` (exported from `feedbackAnalysisService`) — one https rule for every outbound base URL. `setTelemetryEndpointForTests()` is the test seam.
 - **Use per diagram.** `telemetry.diagramUsed(uri, 'open' | 'edit')` is called beside `canvasOpened` and beside each `EDIT_FEATURES` count in `SemanticEditorProvider`. It is the one call site that takes something other than a fixed key: the URI goes no further than `TelemetryService.diagramId`, which swaps it for the diagram's random number (`planDiagramIds`: looked up by a SHA-256 fingerprint in `erdStudio.telemetry.diagramIds`, or made up with `crypto.randomInt`; written at most once a day per diagram; entries unused for 90 days dropped, at most 500 kept; nothing kept while telemetry is off; cleared by `discard()`). `recordDiagramUse` keeps `[id, opens, edits]` per diagram in the day's counters (at most `MAX_DIAGRAMS` = 30, the rest under id 0) and `buildHeartbeat` rebuilds the list number by number (`sentDiagrams`), so nothing but whole numbers in range can reach the wire. Never send the fingerprint, and never derive the number from the file. `test/unit/telemetryDiagrams.test.ts` holds this.
 - **Switches.** Nothing is recorded or sent unless `vscode.env.isTelemetryEnabled` **and** `erdStudio.telemetry.enabled` (read via `getErdStudioSetting`, user scope only) allow it; switching either off (`onDidChangeTelemetryEnabled`, `onDidChangeConfiguration`) discards the day's counters so they are never sent later. The service is constructed at the top of `activate()`, before the no-project return, so `no_project` activations count.
 - **Interim copies (2.0, B2).** `TelemetryService.update()` compares the counters before and after each change (`provisionalTrigger`): a new error code today (on any tenure — `relationshipInvariants` goes through `update` too) or an onboarding end-point (`PROVISIONAL_ONBOARDING_FEATURES`: a draft answered, the guide skipped or left, a fast rejection) or the day's first diagram with tables schedules `sendProvisional` 30 s later (debounced, an error outranks onboarding); a first-week day also gets one look 2 min after `start()`. `provisionalDue` sends only today's counters, fewer than 3 a day (`erdStudio.telemetry.provisional` = `{ day, sent, hash }` in globalState, shared by every window), when the body's `heartbeatHash` (FNV-1a of the JSON, `heartbeatProvisional` left out; it never leaves the device) differs from the last one, with something counted and an activation (unless `activationFailed`). Onboarding and settle copies need an onboarding day (`onboardingWindowDay`): a first-week day of an install whose first counted start was not an update (`erdStudio.telemetry.upgradedInstall`), or any day in the 7 after a major update (`majorSeenDay`); otherwise only error copies are sent. The body is the final's plus `features.heartbeatProvisional = 1`, never in the stored counters; it goes through the same `logUsage` path. Timers are unref'd and cleared on dispose and on opt-out; there is no send on deactivate (it is synchronous and also runs on reload).

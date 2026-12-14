@@ -284,6 +284,25 @@ const HANDLER_FAILED: Record<Exclude<HandlerGroup, 'relationship'>, TelemetryErr
   other: 'handlerFailedOther',
 };
 
+/**
+ * #417: the model group's handler, named beside `handlerFailedModel` (never
+ * summed with it). Several message types share one code: a single and a
+ * multiple Remove, Add Existing Tables one or several, and the two that move
+ * tables between files (Move Table, importing a diagram's own tables).
+ */
+export const HANDLER_FAILED_MODEL: Partial<Record<WebviewMessageType, TelemetryErrorCode>> = {
+  addModel: 'handlerFailedModelAdd',
+  renameModel: 'handlerFailedModelRename',
+  removeModel: 'handlerFailedModelRemove',
+  removeModels: 'handlerFailedModelRemove',
+  dropTables: 'handlerFailedModelDrop',
+  addExistingModel: 'handlerFailedModelAddExisting',
+  addExistingModels: 'handlerFailedModelAddExisting',
+  addModelsFromDbt: 'handlerFailedModelFromDbt',
+  moveTable: 'handlerFailedModelMove',
+  importEmbeddedTables: 'handlerFailedModelMove',
+};
+
 /** A message type's group; `other` for a type this host does not know. */
 export function handlerGroupOf(type: string): HandlerGroup {
   return Object.prototype.hasOwnProperty.call(HANDLER_GROUP, type) ? HANDLER_GROUP[type as WebviewMessageType] : 'other';
@@ -301,8 +320,14 @@ export function handlerGroupOf(type: string): HandlerGroup {
  * - the diagram file itself is broken, missing or locked (`userFile`, a file
  *   the user or an assistant wrote, met on a stage switch or a comparison):
  *   `handlerFileProblem`, never a failure of ours;
+ * - a write the environment refused before the edit was applied
+ *   (`write`: a folder ERD Studio may not write, a read-only file or mount,
+ *   a full disk; #417): its `writeFailed*` feature only, never a failure of
+ *   ours, for every group (the toast already says so in plain words);
  * - anything else: `handlerFailed` and the group's code, or for a
- *   relationship handler only the existing `relHandlerFailed`.
+ *   relationship handler only the existing `relHandlerFailed`. A model
+ *   handler's failure also names the handler when `type` is one
+ *   ({@link HANDLER_FAILED_MODEL}, #417).
  *
  * `stage` and `storage` are the edit's tag (`editFailureTag`), absent for a
  * throw outside the edit pipeline. Each `handlerFailed` has exactly one
@@ -313,16 +338,32 @@ export function handlerGroupOf(type: string): HandlerGroup {
  */
 export function handlerFailureKeys(
   group: HandlerGroup,
-  failure: { explained: boolean; overlap: boolean; userFile?: boolean; stage?: EditStage; storage?: EditStorage },
+  failure: {
+    explained: boolean;
+    overlap: boolean;
+    userFile?: boolean;
+    stage?: EditStage;
+    storage?: EditStorage;
+    /** #417: the write class, when the environment refused a write before the edit was applied. */
+    write?: 'writeFailedPermission' | 'writeFailedDiskFull';
+    /** #417: the message type, to name a model handler. */
+    type?: string;
+  },
 ): { errors: TelemetryErrorCode[]; features: TelemetryFeature[] } {
   const errors: TelemetryErrorCode[] = failure.overlap ? ['dbmlWriteOverlap'] : [];
   if (failure.userFile === true && !failure.overlap) return { errors, features: ['handlerFileProblem'] };
   if (failure.explained && !failure.overlap) {
     return { errors, features: group === 'relationship' ? [] : ['editRefused'] };
   }
+  if (failure.write !== undefined && !failure.overlap) return { errors, features: [failure.write] };
   if (group === 'relationship') errors.push('relHandlerFailed');
   else {
-    errors.push('handlerFailed', HANDLER_FAILED[group], HANDLER_FAILED_AT[failure.stage ?? 'other']);
+    errors.push('handlerFailed', HANDLER_FAILED[group]);
+    const named = group === 'model' && failure.type !== undefined && Object.prototype.hasOwnProperty.call(HANDLER_FAILED_MODEL, failure.type)
+      ? HANDLER_FAILED_MODEL[failure.type as WebviewMessageType]
+      : undefined;
+    if (named) errors.push(named);
+    errors.push(HANDLER_FAILED_AT[failure.stage ?? 'other']);
     if (failure.storage !== undefined) errors.push(failure.storage === 'dbml' ? 'handlerFailedDbml' : 'handlerFailedJson');
   }
   return { errors, features: [] };
