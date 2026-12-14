@@ -595,6 +595,15 @@ describe('Select All over a list shown a page at a time (Show more)', () => {
     expect(chip()).toBeNull();
   });
 
+  it('a Select All highlights no text in the panel: titles, rows and the search field are controls (#396)', () => {
+    const { win } = load();
+    sendState(win, paged(5, 0));
+    const style = (e: Element) => win.getComputedStyle(e).getPropertyValue('user-select');
+    expect(style(win.document.querySelector('.gs-app')!)).toBe('none');
+    // No rule gives the search field (or anything in the panel) its text back to a page-wide Select All.
+    expect(win.document.querySelector('style')!.textContent).not.toMatch(/user-select:\s*(text|auto|all)/);
+  });
+
   it('a click while the rows are listed wins: the late answer selects nothing', () => {
     const { win } = load();
     sendState(win, paged(5, 3));

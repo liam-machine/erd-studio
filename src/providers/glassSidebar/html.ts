@@ -141,6 +141,11 @@ body {
   position: relative;
   z-index: 1;
   padding-bottom: var(--space-6);
+  /* A panel of controls, as a native view is: Cmd/Ctrl+A in a list (VS Code
+     runs its own Select All on the page too) highlights no title, row, search
+     field or empty-state text (#396). Text typed in the search field still
+     selects: user-select does not reach inside an editable field. */
+  user-select: none;
 }
 
 button {
@@ -363,8 +368,6 @@ body.vscode-high-contrast-light .gs-search__keys:hover {
   min-height: 36px;
   margin-top: var(--space-4);
   padding: 0 var(--space-3) 0 var(--space-2);
-  /* Controls, as the rows are: Cmd/Ctrl+A (VS Code's Select All on the page too) never highlights the titles. */
-  user-select: none;
   border: 1px solid var(--glass-border);
   border-bottom-color: transparent;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -540,6 +543,9 @@ body.vscode-light .gs-section__header.is-stuck {
   border-radius: inherit;
   background: linear-gradient(90deg, transparent, var(--accent) 35%, var(--accent) 65%, transparent);
   animation: gs-progress 1.4s linear infinite;
+  /* Started part-way in, so the glint is on the bar from its first frame: work
+     that takes a few hundred ms (a Select All, a quick listing) still shows it (#396). */
+  animation-delay: -0.5s;
 }
 
 @keyframes gs-progress {
