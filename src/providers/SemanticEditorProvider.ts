@@ -174,7 +174,7 @@ import type { GroundTruth } from '../types/syncPlan';
 import type { NodePosition, Relationship, SemanticTable, TableRelationship, UnifiedSubjectArea } from '../types/semantic';
 import { describeUnsupportedSubjectAreaFormat, detectSubjectAreaFormat } from '../types/semantic';
 import { telemetry } from '../services/telemetryService';
-import { handlerFailureKeys, handlerGroupOf, type HandlerGroup } from '../services/runtimeTelemetry';
+import { handlerFailureKeys, handlerGroupOf, writeFailureFeature, type HandlerGroup } from '../services/runtimeTelemetry';
 import { markRecorded, wasRecorded } from '../services/telemetryOnce';
 import { editFailureTag, newEditCursor, tagEditFailure, type EditCursor } from '../services/editFailureStage';
 import { AmbiguousTableName } from '../services/ambiguousTableName';
@@ -737,21 +737,37 @@ function isDbmlWriteOverlap(err: unknown): boolean {
 }
 
 /**
+ * #417: the write class of a failure the user's environment caused (a folder
+ * ERD Studio may not write, a read-only file or mount, a full disk), by the
+ * same rule as the toast (`handlerFailureMessage`): only while the edit had
+ * not been applied. Undefined for anything else.
+ */
+function canvasWriteRefusal(err: unknown): 'writeFailedPermission' | 'writeFailedDiskFull' | undefined {
+  if (editFailureTag(err)?.applied === true) return undefined;
+  const feature = writeFailureFeature(err);
+  return feature === 'writeFailedPermission' || feature === 'writeFailedDiskFull' ? feature : undefined;
+}
+
+/**
  * Usage telemetry for a canvas handler that failed (B12), once per error
  * (`telemetryOnce`): the boundary and a handler's own catch may both see it.
- * Fixed keys from the message type's group; never the error's text.
+ * Fixed keys from the message type's group (and, for a model handler, the
+ * message type: #417); never the error's text.
  */
-function recordHandlerFailure(group: HandlerGroup, err: unknown): void {
+function recordHandlerFailure(group: HandlerGroup, err: unknown, type?: string): void {
   if (wasRecorded(err)) return;
   markRecorded(err);
   // Where the edit had got to (#319); none for a throw outside the edit pipeline.
   const tag = editFailureTag(err);
+  const write = canvasWriteRefusal(err);
   const keys = handlerFailureKeys(group, {
     // The sample-rows safety net is told in its own words, but it is ours: counted as a failure (#409).
     explained: isExplainedRefusal(err) && !isSampleRowsRefusal(err),
     overlap: isDbmlWriteOverlap(err),
     userFile: isUserFileProblem(err),
     ...(tag ? { stage: tag.stage, ...(tag.storage ? { storage: tag.storage } : {}) } : {}),
+    ...(write ? { write } : {}),
+    ...(type !== undefined ? { type } : {}),
   });
   for (const code of keys.errors) telemetry.error(code);
   for (const feature of keys.features) telemetry.feature(feature);
@@ -759,13 +775,14 @@ function recordHandlerFailure(group: HandlerGroup, err: unknown): void {
 
 /**
  * Log a canvas handler failure at the level its telemetry counts it: a
- * refusal the user was told about in plain words, or a diagram file the
- * user or an assistant broke, is a warning, so the B19 catch-all
- * (`loggedError*`) does not count it as ours either. Everything else,
- * including a DBML writer overlap, stays an error.
+ * refusal the user was told about in plain words, a diagram file the user
+ * or an assistant broke, or a write the environment refused (#417), is a
+ * warning, so the B19 catch-all (`loggedError*`) does not count it as ours
+ * either. Everything else, including a DBML writer overlap, stays an error.
  */
 function logHandlerFailure(line: string, err: unknown): void {
-  const theirs = !isDbmlWriteOverlap(err) && !isSampleRowsRefusal(err) && (isExplainedRefusal(err) || isUserFileProblem(err));
+  const theirs = !isDbmlWriteOverlap(err) && !isSampleRowsRefusal(err)
+    && (isExplainedRefusal(err) || isUserFileProblem(err) || canvasWriteRefusal(err) !== undefined);
   if (theirs) log.warn(line);
   else log.error(line);
 }
@@ -1549,7 +1566,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       } catch (err) {
         span.end('failed');
         const detail = err instanceof Error ? err.message : String(err);
-        recordHandlerFailure(handlerGroupOf(type), err);
+        recordHandlerFailure(handlerGroupOf(type), err, type);
         logHandlerFailure(`[SemanticEditorProvider] Message "${type}" failed: ${detail}`, err);
         // The message type is ours to read, not the user's: it goes in the log and the report, never the toast (#319).
         this.postHandlerFailure(webview, err, {
@@ -8370,7 +8387,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Dropping tables failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'dropTables');
       this.postHandlerFailure(webview, err, { label: 'Failed to add the dropped tables', title: 'Adding the dropped tables' });
     } finally {
       this.dropTimer.settle(document.uri.fsPath);
@@ -8802,7 +8819,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'addModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to add table', title: 'Adding the table' });
     }
   }
@@ -9678,7 +9695,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Rename model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'renameModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to rename table', title: 'Renaming the table' });
     }
   }
@@ -9872,7 +9889,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${errorLabel} failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'removeModel');
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${errorLabel}`, title: isSingle ? 'Removing the table' : 'Removing the tables' });
     }
   }
@@ -10818,7 +10835,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add existing model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'addExistingModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to add table', title: 'Adding the table' });
     }
   }
@@ -10895,7 +10912,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       logHandlerFailure(`[SemanticEditorProvider] Add models from dbt failed: ${message}`, err);
       // A refusal the toast explains (a conflicted diagram, a model file
       // with unsaved edits) is not a breakage.
-      if (!isExplainedRefusal(err) || isSampleRowsRefusal(err)) telemetry.error('addFromDbtFailed');
+      // A write the environment refused is the user's folder or disk, not ours (#417).
+      const refused = canvasWriteRefusal(err);
+      if (refused) telemetry.feature(refused);
+      else if (!isExplainedRefusal(err) || isSampleRowsRefusal(err)) telemetry.error('addFromDbtFailed');
       // Counted (or a refusal): the boundary does not count it again.
       markRecorded(err);
       this.postHandlerFailure(webview, err, { label: 'Failed to add tables from dbt', title: 'Adding the tables from dbt' });
@@ -10947,7 +10967,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add existing models failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      // A drop on the canvas comes through here too (#417: named as the drop).
+      recordHandlerFailure('model', err, options.dropAt !== undefined ? 'dropTables' : 'addExistingModels');
       this.postHandlerFailure(webview, err, { label: 'Failed to add tables', title: 'Adding the tables' });
     }
   }
@@ -11138,9 +11159,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       logHandlerFailure(`[SemanticEditorProvider] Add models${from} failed: ${message}`, err);
       // A refusal the toast explains (a conflicted diagram, a model file
       // with unsaved edits) is not a breakage.
-      if (fromDbt && (!isExplainedRefusal(err) || isSampleRowsRefusal(err))) telemetry.error('addFromDbtFailed');
+      const refused = fromDbt ? canvasWriteRefusal(err) : undefined;
+      if (refused) telemetry.feature(refused);
+      else if (fromDbt && (!isExplainedRefusal(err) || isSampleRowsRefusal(err))) telemetry.error('addFromDbtFailed');
       if (fromDbt) markRecorded(err);
-      else recordHandlerFailure('model', err);
+      else recordHandlerFailure('model', err, dropAt !== undefined ? 'dropTables' : 'addExistingModels');
       this.postHandlerFailure(webview, err, { label: `Failed to add tables${from}`, title: `Adding the tables${from}` });
     }
   }

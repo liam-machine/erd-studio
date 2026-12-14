@@ -197,7 +197,7 @@ describe('classifyOutsideChange: the rule', () => {
     });
   });
 
-  it('the seven keys are appended to FEATURES after #331\'s, and only #332\'s, #333\'s, #347\'s, #364\'s, #358\'s, #371\'s and #357\'s follow them', () => {
+  it('the seven keys are appended to FEATURES after #331\'s, and only #332\'s, #333\'s, #347\'s, #364\'s, #358\'s, #371\'s, #357\'s, the host-lag monitor\'s and #420\'s follow them', () => {
     expect(FEATURES.slice(FEATURES.indexOf('diagramTables500Plus') + 1)).toEqual([
       'domainCreatedExternalGit', 'domainCreatedExternalLocal', 'domainCreatedExternalNoGit',
       'modelChangedExternalGit', 'modelChangedExternalNoGit', 'modelChangedExternalEditor', 'modelChangedExternalDisk',
@@ -221,6 +221,8 @@ describe('classifyOutsideChange: the rule', () => {
       'hostBusyErd1to5s', 'hostBusyErd5to30s', 'hostBusyErd30to120s', 'hostBusyErdOver120s',
       'hostBusyOther1to5s', 'hostBusyOther5to30s', 'hostBusyOther30to120s', 'hostBusyOtherOver120s',
       'hostStarved',
+      // #420: how a finished day's final fared.
+      'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
     ]);
     // The total stays where it was, and is still a 1.x key.
     expect(FEATURES.indexOf('domainCreatedExternal')).toBeLessThan(FEATURES.indexOf('heartbeatProvisional'));
