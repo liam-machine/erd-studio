@@ -106,6 +106,17 @@ function rememberCanonical(text: string): void {
   if (knownCanonical.length > KNOWN_CANONICAL_MAX) knownCanonical.shift();
 }
 
+/**
+ * Note that `text` is in the canonical layout, as `isCanonicalDbml` found
+ * it elsewhere (a parse worker's layout check, run after a diagram opens):
+ * the next edit of a file holding exactly this text lays out only what it
+ * touched instead of formatting the whole file first (#397). A text that is
+ * not canonical must never be passed; the worker passes only one it checked.
+ */
+export function noteCanonicalDbml(text: string): void {
+  rememberCanonical(text);
+}
+
 /** Whether `text` is already in the canonical layout (the formatter reads it and would change nothing). */
 function isCanonical(text: string): boolean {
   if (knownCanonical.includes(text)) return true;
@@ -172,7 +183,7 @@ function changedLinesOf(oldText: string, out: string): { touched: Set<number>; c
 }
 
 /** A relationships file at least this long has an edit's lines laid out by their paragraphs alone (#397). */
-const SLICE_MIN_LENGTH = 64 * 1024;
+export const SLICE_MIN_LENGTH = 64 * 1024;
 
 /** Test hook: `force` slices any known-canonical edit whatever its size or file; `never` never slices. */
 let slicing: 'auto' | 'force' | 'never' = 'auto';
@@ -254,6 +265,11 @@ function formatTouchedParagraphs(oldText: string, out: string): string | undefin
   // Every paragraph it laid out now reads as the formatter writes it: the next edit need not check the file.
   if (canonical) rememberCanonical(text);
   return text;
+}
+
+/** Test hook: forget every text found or made canonical ({@link knownCanonical}), as a new window starts. */
+export function _forgetCanonicalForTest(): void {
+  knownCanonical.splice(0);
 }
 
 /** Test hook: how the layout step runs (`auto` in the extension), and how many edits it sliced so far. */
