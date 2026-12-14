@@ -112,10 +112,10 @@ import {
   type RefreshKind,
 } from './services/runtimeTelemetry';
 import { setErrorHook } from './services/logger';
-import { tableFileDetailCode } from './services/telemetryCanvas';
+import { tableFileDetailCode, tableFileNoTableFeature } from './services/telemetryCanvas';
 import { notifyTableFileError, shouldWarnAboutTableFile, showRefusedWrite } from './commands/openModelFile';
 import { isRefusedWrite } from './services/newSubjectAreaWriter';
-import { showCommandFailure } from './commands/commandFailure';
+import { nearestExisting, showCommandFailure } from './commands/commandFailure';
 import {
   ADD_LAYER_BUTTON,
   CHOOSE_ANOTHER_NAME_BUTTON,
@@ -158,6 +158,7 @@ import {
 import {
   NEW_DIAGRAM_TITLE,
   RENAME_DIAGRAM_TITLE,
+  SHOW_FOLDER_BUTTON,
   SELECTORS_TITLE,
   SET_UP_TITLE,
   deleteFailure,
@@ -168,6 +169,14 @@ import {
   unsavedSaveFailure,
   writeFailure,
 } from './services/diagramCommandErrors';
+import {
+  INSTALL_HELPERS_TITLE,
+  UPDATE_HELPERS_TITLE,
+  harnessAttempt,
+  harnessFailureNotice,
+  type HarnessFailureNotice,
+  type HarnessVerb,
+} from './services/harnessFailureMessages';
 import type { MyReportNode } from './providers/MyReportsTreeProvider';
 import { HelpTreeProvider } from './providers/HelpTreeProvider';
 import { RelationshipsTreeProvider, type RelationshipsGrouping, type RelationshipsNode } from './providers/RelationshipsTreeProvider';
@@ -894,6 +903,61 @@ export function recordHarnessInstalls(results: HarnessInstallResult[]): void {
     for (const key of keys.features) telemetry.feature(key);
   }
   if (failed) telemetry.error('harnessUpdateFailed');
+}
+
+/**
+ * Install or update the AI helper files of `targets` (#388), the one path
+ * Update All, the DBML project's Update AI Helper Files and Install AI Helper
+ * Files… share: each install is recorded as before (`recordHarnessInstalls`),
+ * then `onSuccess` runs, or the failure is said in words
+ * (`harnessFailureNotice`) with its buttons. Try Again installs only the
+ * targets that failed, with the same `install` (so the same options), and
+ * never asks `detectStale` again: a target left part-updated may no longer
+ * read as stale (a missing setup skill never does).
+ */
+export function runHarnessInstalls(
+  targets: readonly HarnessTarget[],
+  install: (target: HarnessTarget) => HarnessInstallResult,
+  words: { workspaceRoot: string; verb: HarnessVerb; title: string },
+  onSuccess: (results: HarnessInstallResult[]) => void,
+): void {
+  const results = targets.map(install);
+  recordHarnessInstalls(results);
+  const notice = harnessFailureNotice(results.map(harnessAttempt), words);
+  if (!notice) {
+    onSuccess(results);
+    return;
+  }
+  const failedTargets = results.filter((r) => !r.success).map((r) => r.target);
+  showHarnessFailure(notice, () => runHarnessInstalls(failedTargets, install, words, onSuccess));
+}
+
+/** The argument Set Up's Try Again passes when only the checking tool failed (#415). */
+export const SETUP_LAUNCHER_ONLY_ARG = Object.freeze({ launcherOnly: true });
+
+/** Whether `erdStudio.setupAiHelper` was run by that Try Again (anything else runs the whole setup). */
+export function isSetupLauncherOnlyArg(arg: unknown): boolean {
+  return typeof arg === 'object' && arg !== null && (arg as { launcherOnly?: unknown }).launcherOnly === true;
+}
+
+/**
+ * An AI helper failure's toast, each button given its action (#388). Showing
+ * it records nothing (the install's keys, `recordHarnessInstalls` /
+ * `setupHarnessFailed`, are the count); a button that fails records
+ * `loggedErrorAtFailureAction`, as every failure button does (#354).
+ */
+export function showHarnessFailure(notice: HarnessFailureNotice, retry: () => unknown): void {
+  const { folder, feedback } = notice;
+  const available: Record<string, (() => unknown) | undefined> = {
+    [SHOW_FOLDER_BUTTON]: folder ? () => vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(nearestExisting(folder))) : undefined,
+    [SEND_FEEDBACK_BUTTON]: feedback ? () => vscode.commands.executeCommand('erdStudio.reportBug', feedback) : undefined,
+    [TRY_AGAIN_BUTTON]: retry,
+  };
+  const actions = Object.fromEntries(notice.buttons.flatMap((b) => (available[b] ? [[b, available[b]!]] : [])));
+  showErrorWithActions((m, ...items) => vscode.window.showErrorMessage(m, ...items), notice.message, actions, (choice, err) => {
+    log.error(`[ERD Studio] AI helper files: "${choice}" failed:`, err);
+    telemetry.error('loggedErrorAtFailureAction');
+  });
 }
 
 /**
@@ -2241,6 +2305,9 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     // 2.0 B14: a `.dbml` table file's own rule or DBML class, from its fixed code.
     const detail = tableFileDetailCode(error.kind, error.code);
     if (detail) telemetry.error(detail);
+    // #416: a file with no Table yet (started by hand), told apart from one with two or more.
+    const noTable = tableFileNoTableFeature(error);
+    if (noTable) telemetry.featureQuiet(noTable);
     // Once per broken file per session (the service never re-reports a path, #113),
     // and not again in a later session while the file is unchanged (#164).
     if (shouldWarnAboutTableFile(context.workspaceState, error.filePath)) {
@@ -3055,18 +3122,14 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     ).then((choice) => {
       if (choice !== 'Update AI Helper Files') return;
       const harnessService = new HarnessService(semanticDir);
-      const results = harnessService.detectStale(workspaceRoot).map((target) => harnessService.install(workspaceRoot, target, true));
-      recordHarnessInstalls(results);
-      const failed = results.filter((r) => !r.success);
-      if (failed.length > 0) {
-        void vscode.window.showErrorMessage(
-          `ERD Studio: ${failed.length} AI helper file(s) could not be updated. Errors: ${failed.map((r) => `${r.target.id}: ${r.error}`).join('; ')}`,
-        );
-      } else {
-        void vscode.window.showInformationMessage(
+      runHarnessInstalls(
+        harnessService.detectStale(workspaceRoot),
+        (target) => harnessService.install(workspaceRoot, target, true),
+        { workspaceRoot, verb: 'update', title: UPDATE_HELPERS_TITLE },
+        (results) => void vscode.window.showInformationMessage(
           results.length > 0 ? `ERD Studio: Updated ${results.length} AI helper file(s) to v${HARNESS_VERSION}.` : 'ERD Studio: The AI helper files are up to date.',
-        );
-      }
+        ),
+      );
     });
   });
 
@@ -5784,24 +5847,14 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         // A skill folder also gets the pre-edit hook of each detected
         // assistant that reads it (Copilot and Codex when none is detected).
         const hookAssistants = recommendedHookAssistants(detectAiAssistants());
-        const results = selected.map(s =>
-          harnessService.install(workspaceRoot, s.target, true, { hookAssistants }),
+        runHarnessInstalls(
+          selected.map(s => s.target),
+          (target) => harnessService.install(workspaceRoot, target, true, { hookAssistants }),
+          { workspaceRoot, verb: 'install', title: INSTALL_HELPERS_TITLE },
+          (results) => void vscode.window.showInformationMessage(
+            `AI helper files: ${results.length} installed.`,
+          ),
         );
-        recordHarnessInstalls(results);
-
-        const succeeded = results.filter(r => r.success);
-        const failed = results.filter(r => !r.success);
-
-        if (failed.length > 0) {
-          const errors = failed.map(r => `${r.target.id}: ${r.error}`).join('; ');
-          void vscode.window.showErrorMessage(
-            `AI helper files: ${succeeded.length} installed, ${failed.length} failed. Errors: ${errors}`,
-          );
-        } else {
-          void vscode.window.showInformationMessage(
-            `AI helper files: ${succeeded.length} installed.`,
-          );
-        }
       },
     ),
   );
@@ -5863,9 +5916,10 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   const setupClipboardText = (assistant: Parameters<typeof promptFor>[0] = 'claude'): string =>
     promptFor(assistant, workspaceRoot, firstWorkspaceFolder, process.platform);
 
-  const runSetup = async () => {
+  const runSetup = async (opts: { launcherOnly?: boolean } = {}) => {
     const outcome = await runSetupAiHelper({
       root: workspaceRoot,
+      ...(opts.launcherOnly ? { launcherOnly: true } : {}),
       harness: setupHarness,
       launcher: cliLauncher,
       launcherOptions,
@@ -5890,6 +5944,18 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       },
     });
     if (outcome.filesWritten.length > 0) { refreshContextKeys(); }
+    // The AI helper files or the checking tool could not be written, or Set
+    // Up failed (#388, #415): said with its buttons whether the panel or the
+    // palette ran it (the panel's own text names Try Again, which only this
+    // toast has). Try Again runs the command again; after the checking tool
+    // alone failed, only that part (so a Keep mine is not asked again).
+    if (outcome.failure) {
+      const retryArg = outcome.failure.retry === 'launcher' ? [SETUP_LAUNCHER_ONLY_ARG] : [];
+      showHarnessFailure(
+        { message: outcome.message, ...outcome.failure },
+        () => vscode.commands.executeCommand('erdStudio.setupAiHelper', ...retryArg),
+      );
+    }
     return outcome;
   };
 
@@ -5923,11 +5989,12 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   };
 
   context.subscriptions.push(
-    registerCommand('erdStudio.setupAiHelper', async () => {
-      const outcome = await runSetup();
+    registerCommand('erdStudio.setupAiHelper', async (arg?: unknown) => {
+      const outcome = await runSetup({ launcherOnly: isSetupLauncherOnlyArg(arg) });
       await GettingStartedPanel.currentPanel?.postSetupResult(outcome);
       if (!outcome.ok) {
-        if (outcome.message !== SETUP_CANCELLED_MESSAGE) {
+        // A failure to write the AI helper files has had its toast already (runSetup, #388).
+        if (!outcome.failure && outcome.message !== SETUP_CANCELLED_MESSAGE) {
           void vscode.window.showErrorMessage(`ERD Studio: ${outcome.message}`);
         }
         return;
@@ -6395,7 +6462,8 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
 
     if (staleTargets.length > 0) {
       activationPrompts.set('harnessUpdate', () => {
-        const names = staleTargets.map(t => t.label.replace(/\$\([^)]+\)\s*/g, '')).join(', ');
+        const pickerName = (t: HarnessTarget) => t.label.replace(/\$\([^)]+\)\s*/g, '');
+        const names = staleTargets.map(pickerName).join(', ');
         void vscode.window.showWarningMessage(
           `ERD Studio: ${staleTargets.length} AI helper file(s) come from an older ERD Studio (${names}). Update to v${HARNESS_VERSION}?`,
           'Update All',
@@ -6403,19 +6471,15 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
           'Dismiss',
         ).then(choice => {
           if (choice === 'Update All') {
-            const results = staleTargets.map(target => harnessService.install(workspaceRoot, target, true));
-            recordHarnessInstalls(results);
-            const failed = results.filter(r => !r.success);
-            if (failed.length > 0) {
-              const errors = failed.map(r => `${r.target.id}: ${r.error}`).join('; ');
-              void vscode.window.showErrorMessage(
-                `ERD Studio: ${failed.length} AI helper file(s) could not be updated. Errors: ${errors}`,
-              );
-            } else {
-              void vscode.window.showInformationMessage(
-                `ERD Studio: Updated ${results.length} AI helper file(s) to v${HARNESS_VERSION} (${names}).`,
-              );
-            }
+            runHarnessInstalls(
+              staleTargets,
+              target => harnessService.install(workspaceRoot, target, true),
+              { workspaceRoot, verb: 'update', title: UPDATE_HELPERS_TITLE },
+              // Named from what was installed: after a Try Again, only the targets that failed the first time.
+              results => void vscode.window.showInformationMessage(
+                `ERD Studio: Updated ${results.length} AI helper file(s) to v${HARNESS_VERSION} (${results.map(r => pickerName(r.target)).join(', ')}).`,
+              ),
+            );
           } else if (choice === 'Choose…') {
             // QuickPick pre-selects the outdated targets
             void vscode.commands.executeCommand('erdStudio.installCodingHarness');

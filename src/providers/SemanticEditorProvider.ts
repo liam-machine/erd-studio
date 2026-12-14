@@ -19,7 +19,7 @@
  *                         openFeedbackLink),
  *                         viewFile, requestReload,
  *                         dismissManifestHint, openGettingStarted, showLogs,
- *                         exportDiagram, closeEditor, openAnotherDomain,
+ *                         exportDiagram, closeEditor, openAnotherDomain, newDiagram,
  *                         requestExistingTables
  *   Extension → Webview:  loading (first answer to ready), domainLoaded,
  *                         existingTables, stageData (echoes switchStage
@@ -174,7 +174,7 @@ import type { GroundTruth } from '../types/syncPlan';
 import type { NodePosition, Relationship, SemanticTable, TableRelationship, UnifiedSubjectArea } from '../types/semantic';
 import { describeUnsupportedSubjectAreaFormat, detectSubjectAreaFormat } from '../types/semantic';
 import { telemetry } from '../services/telemetryService';
-import { handlerFailureKeys, handlerGroupOf, type HandlerGroup } from '../services/runtimeTelemetry';
+import { handlerFailureKeys, handlerGroupOf, writeFailureFeature, type HandlerGroup } from '../services/runtimeTelemetry';
 import { markRecorded, wasRecorded } from '../services/telemetryOnce';
 import { editFailureTag, newEditCursor, tagEditFailure, type EditCursor } from '../services/editFailureStage';
 import { AmbiguousTableName } from '../services/ambiguousTableName';
@@ -193,7 +193,7 @@ import { saveDocument, saveDocumentByUri, saveWithoutFormatting } from './docume
 import { dirtyFiles } from './dirtyDocuments';
 import { subjectAreaLoadErrorCode, subjectAreaLoadStepCode, layoutFeature, saveFailureCodes, slowestLoadStep, utcDay, type SaveFailure, type SubjectAreaLoadFailure, type SubjectAreaLoadStep, type TelemetryFeature } from '../services/telemetryPayload';
 import { openTableFileAt } from '../commands/openModelFile';
-import { redactPaths } from '../types/feedback';
+import { ANALYSIS_FAILED_MESSAGE, redactPaths } from '../types/feedback';
 import {
   buildDbtDraft,
   dbtTestsOf,
@@ -230,7 +230,7 @@ import {
   sharedRelationshipCount,
   usesLibraryRelationships,
 } from '../services/libraryRelationships';
-import type { RelationshipWriteInput, RelationshipWriteOp } from '../services/libraryRelationships';
+import type { RelationshipWriteInput, RelationshipWriteOp, RelationshipWriteStep } from '../services/libraryRelationships';
 import { SURVEY_FEATURES, auditRelationshipWrite, surveyLibrary } from '../services/relationshipHealth';
 import { namingMigrationIsEmpty } from '../services/namingMigration';
 import type { DbmlConversionCandidates } from '../services/dbmlConversionFiles';
@@ -246,7 +246,7 @@ import {
 } from '../services/relationshipSuggestionReview';
 import { tableHomesOf } from '../services/tableHomes';
 import { buildCanvasContext } from '../services/canvasContext';
-import { collectFilesNotShown } from '../services/filesNotShown';
+import { collectFilesNotShown, type FieldsFileInput } from '../services/filesNotShown';
 import type { FileNote } from '../types/filesNotShown';
 import type { RefreshKind } from '../services/runtimeTelemetry';
 import type { CodeOwnersReader } from '../services/codeOwners';
@@ -283,8 +283,9 @@ import { readDbtProjectConfig } from '../services/dbtProjectConfig';
 import { withRelationshipHomes } from '../services/diagramRelationshipHomes';
 import { normaliseName } from '../services/nameUtils';
 import { yieldToEventLoop } from '../services/libraryWarmUp';
-import { DbmlParsePool, ParseCancellation } from '../services/dbmlParsePool';
-import { PREFETCH_MIN_BYTES, prefetchForOpen, prefetchPlan, type PrefetchProgress } from '../services/libraryPrefetch';
+import { DbmlParsePool, ParseCancellation, type ParsePriority } from '../services/dbmlParsePool';
+import { noteCanonicalDbml, SLICE_MIN_LENGTH } from '../services/dbmlWriters';
+import { PREFETCH_MIN_BYTES, PREFETCH_STALL_MS, prefetchForOpen, prefetchPlan, prefetchReadings, waitForOpens, type PrefetchProgress } from '../services/libraryPrefetch';
 import { createLogger, elapsedMs, log, phaseTimer, plural } from '../services/logger';
 import { inSpan, startSpan, TIMED_QUIET_MS } from '../services/trace';
 import { DropTimer, dropTimingFeatures, dropTimingLogLine, type DropRoute, type DropSummary } from '../services/dropTiming';
@@ -346,6 +347,8 @@ export const EXISTING_TABLES_READ_AT_MOST = 100;
  * #133) runs: off the open's critical path, once the payload has gone out.
  */
 export const RELATIONSHIP_SURVEY_DELAY_MS = 3000;
+/** How long after a DBML canvas loads its edit warm-up starts (#397): after the open's own after-paint work. */
+export const EDIT_WARM_UP_DELAY_MS = 1000;
 
 /**
  * The logical-models/ sub-folder new models created from a domain go in: the
@@ -737,20 +740,37 @@ function isDbmlWriteOverlap(err: unknown): boolean {
 }
 
 /**
+ * #417: the write class of a failure the user's environment caused (a folder
+ * ERD Studio may not write, a read-only file or mount, a full disk), by the
+ * same rule as the toast (`handlerFailureMessage`): only while the edit had
+ * not been applied. Undefined for anything else.
+ */
+function canvasWriteRefusal(err: unknown): 'writeFailedPermission' | 'writeFailedDiskFull' | undefined {
+  if (editFailureTag(err)?.applied === true) return undefined;
+  const feature = writeFailureFeature(err);
+  return feature === 'writeFailedPermission' || feature === 'writeFailedDiskFull' ? feature : undefined;
+}
+
+/**
  * Usage telemetry for a canvas handler that failed (B12), once per error
  * (`telemetryOnce`): the boundary and a handler's own catch may both see it.
- * Fixed keys from the message type's group; never the error's text.
+ * Fixed keys from the message type's group (and, for a model handler, the
+ * message type: #417); never the error's text.
  */
-function recordHandlerFailure(group: HandlerGroup, err: unknown): void {
+function recordHandlerFailure(group: HandlerGroup, err: unknown, type?: string): void {
   if (wasRecorded(err)) return;
   markRecorded(err);
   // Where the edit had got to (#319); none for a throw outside the edit pipeline.
   const tag = editFailureTag(err);
+  const write = canvasWriteRefusal(err);
   const keys = handlerFailureKeys(group, {
-    explained: isExplainedRefusal(err),
+    // The sample-rows safety net is told in its own words, but it is ours: counted as a failure (#409).
+    explained: isExplainedRefusal(err) && !isSampleRowsRefusal(err),
     overlap: isDbmlWriteOverlap(err),
     userFile: isUserFileProblem(err),
     ...(tag ? { stage: tag.stage, ...(tag.storage ? { storage: tag.storage } : {}) } : {}),
+    ...(write ? { write } : {}),
+    ...(type !== undefined ? { type } : {}),
   });
   for (const code of keys.errors) telemetry.error(code);
   for (const feature of keys.features) telemetry.feature(feature);
@@ -758,13 +778,14 @@ function recordHandlerFailure(group: HandlerGroup, err: unknown): void {
 
 /**
  * Log a canvas handler failure at the level its telemetry counts it: a
- * refusal the user was told about in plain words, or a diagram file the
- * user or an assistant broke, is a warning, so the B19 catch-all
- * (`loggedError*`) does not count it as ours either. Everything else,
- * including a DBML writer overlap, stays an error.
+ * refusal the user was told about in plain words, a diagram file the user
+ * or an assistant broke, or a write the environment refused (#417), is a
+ * warning, so the B19 catch-all (`loggedError*`) does not count it as ours
+ * either. Everything else, including a DBML writer overlap, stays an error.
  */
 function logHandlerFailure(line: string, err: unknown): void {
-  const theirs = !isDbmlWriteOverlap(err) && (isExplainedRefusal(err) || isUserFileProblem(err));
+  const theirs = !isDbmlWriteOverlap(err) && !isSampleRowsRefusal(err)
+    && (isExplainedRefusal(err) || isUserFileProblem(err) || canvasWriteRefusal(err) !== undefined);
   if (theirs) log.warn(line);
   else log.error(line);
 }
@@ -834,6 +855,9 @@ import { sameName } from '../types/naming';
 import { affectsLineStyle, readLineStyle, writeLineStyle } from './lineStyleSetting';
 import { TABLE_SUBTITLE_WORKSPACE_NOTE, affectsTableSubtitle, readTableSubtitle, writeTableSubtitle } from './tableSubtitleSetting';
 import { dropGridPositions, tableFilesOfDroppedUris, tablesOfDroppedUris } from '../services/tableDrop';
+import { isSampleRowsRefusal, refusalLocation } from '../services/newSubjectAreaWriter';
+import { isNoTableError } from '../services/tableFileNoTable';
+import { ADD_EXISTING_TABLES_LABEL } from '../types/canvasLabels';
 
 /** A parsed domain file's `logical.relationships`, as a list the rename helpers can rewrite in place. */
 function stageRelationships(parsed: Record<string, unknown>): Array<Record<string, unknown>> {
@@ -908,6 +932,25 @@ export function afterDragLands(
   if (now < pending.at || now - pending.at > PENDING_LIBRARY_DRAG_MS) return false;
   return pending.onScreen?.has(panelKey) === true;
 }
+
+/**
+ * Compare with dbt → Apply Changes when the chosen sides change nothing
+ * (#419): keeping a table only the design has, say, or a choice whose
+ * difference has gone since. Nobody's mistake, so it says what would change
+ * something.
+ */
+export const SYNC_NOTHING_TO_CHANGE_MESSAGE =
+  'Nothing to change: each side you chose keeps things as they are. To change a difference, choose the other side for it, or close the dialog.';
+
+/**
+ * Apply Changes when the host no longer holds the comparison the dialog
+ * shows (#419): the stage changed, or Compare was stopped or re-run, while
+ * the dialog was open. Stop comparing clears the choices (editorStore's
+ * `setDiscrepancyVisible`), so it says they must be made again.
+ */
+export const SYNC_COMPARISON_GONE_MESSAGE =
+  'The comparison behind this dialog is no longer loaded, so nothing was applied. ' +
+  'Close the dialog, click Stop comparing, then compare again; you will need to choose each side again.';
 
 /** The answer to a drop on the canvas that names no table. */
 export const DROP_TABLES_NOTHING_MESSAGE =
@@ -1215,6 +1258,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   private libraryWarmUp: { noteForegroundWork(): void } | undefined;
   /** Delay before a canvas open's relationship survey; tests set 0. */
   relationshipSurveyDelayMs = RELATIONSHIP_SURVEY_DELAY_MS;
+  /** Delay before a DBML canvas's edit warm-up ({@link scheduleEditWarmUp}); tests set 0. */
+  editWarmUpDelayMs = EDIT_WARM_UP_DELAY_MS;
+  /** How long an open's prefetch waits with no file read before it reads in this thread (`PREFETCH_STALL_MS`; tests shorten it). */
+  prefetchStallMs = PREFETCH_STALL_MS;
 
   /** `{layer}/{domain}\0{ignored file}` pairs already warned about this session. */
   private readonly duplicateWarningsShown = new Set<string>();
@@ -1546,7 +1593,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       } catch (err) {
         span.end('failed');
         const detail = err instanceof Error ? err.message : String(err);
-        recordHandlerFailure(handlerGroupOf(type), err);
+        recordHandlerFailure(handlerGroupOf(type), err, type);
         logHandlerFailure(`[SemanticEditorProvider] Message "${type}" failed: ${detail}`, err);
         // The message type is ours to read, not the user's: it goes in the log and the report, never the toast (#319).
         this.postHandlerFailure(webview, err, {
@@ -1570,8 +1617,32 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       explained: saysItself(err),
       ...(tag ? { stage: tag.stage, applied: tag.applied } : {}),
       workspaceRoot: this.workspaceRoot,
+      ...(isSampleRowsRefusal(err) ? { ownRefusal: { openFile: this.openableRefusalFile(err) } } : {}),
     });
-    this.post(webview, { type: 'error', payload: { message: toast.message, ...(toast.feedback ? { feedback: toast.feedback } : {}) } });
+    this.post(webview, {
+      type: 'error',
+      payload: {
+        message: toast.message,
+        ...(toast.feedback ? { feedback: toast.feedback } : {}),
+        ...(toast.openFile ? { openFile: toast.openFile } : {}),
+      },
+    });
+  }
+
+  /**
+   * Where the toast's Open File takes a refusal (#409): its file relative to
+   * the workspace folder with `/` (the form `openNotedFile` takes) and its
+   * line. Undefined when it names no file, or one outside the ERD Studio
+   * folder or the workspace, which `openNotedFile` would refuse.
+   */
+  private openableRefusalFile(err: DbmlEditRefused): { file: string; line?: number } | undefined {
+    const semanticRoot = this.semanticRootDir();
+    const at = refusalLocation(err, semanticRoot);
+    if (!at) return undefined;
+    const outside = (rel: string): boolean => rel === '' || rel.startsWith('..') || path.isAbsolute(rel);
+    const rel = path.relative(this.workspaceRoot, at.filePath);
+    if (outside(path.relative(semanticRoot, at.filePath)) || outside(rel)) return undefined;
+    return { file: rel.split(path.sep).join('/'), ...(at.line !== undefined ? { line: at.line } : {}) };
   }
 
   constructor(
@@ -1718,8 +1789,16 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         this.post(webview, { type: 'loading', payload: { ...(tables !== undefined ? { tables } : {}), step: progress.step, done: progress.done, total: progress.total } });
       };
       const started = Date.now();
-      const used = await prefetchForOpen(library, pool, members, { cancellation, onProgress: report });
+      let stalled = false;
+      const used = await prefetchForOpen(library, pool, members, { cancellation, stallMs: this.prefetchStallMs, onProgress: report, onStall: () => { stalled = true; } });
       if (this.openPrefetches.get(webview) === cancellation) this.openPrefetches.delete(webview);
+      if (stalled && !cancellation.cancelled && !this.disposedWebviews.has(webview)) {
+        // The workers gave nothing for a long while (a starved or stuck machine): the open stops waiting and
+        // reads what is left in this thread. The step comes down (the count, and the dbt line if it was said).
+        canvasLog.info(`Stopped waiting for the worker threads after ${elapsedMs(started)} ms with no file read for ${Math.round(this.prefetchStallMs / 1000)} s; reading ${document.uri.fsPath}'s files here`);
+        this.post(webview, { type: 'loading', payload: { ...(tables !== undefined ? { tables } : {}), ...(said.readingDbt ? { reading: 'dbt' as const } : {}) } });
+        await yieldToEventLoop();
+      }
       if (!used || cancellation.cancelled || this.disposedWebviews.has(webview)) return false;
       canvasLog.info(`Read ${document.uri.fsPath}'s files in worker threads in ${elapsedMs(started)} ms`);
       // The files are read; dbt's are next when the dbt line was said: back to it (its own message, not a
@@ -1782,16 +1861,76 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * (`prefetchPlan` over `libraryReadPlan`, largest first), so its reads are
    * served from the caches and no large relationships file is parsed in this
    * thread. Nothing without a pool or below the threshold. Never throws.
+   * `priority`: `'background'` (the default) waits, bounded, until no open's
+   * or edit's job is left and queues behind them; an edit waiting on the
+   * read passes `'open'` and goes ahead of background work.
    */
-  private async prefetchWholeLibrary(reason: string): Promise<void> {
+  private async prefetchWholeLibrary(reason: string, priority: ParsePriority = 'background'): Promise<void> {
     const pool = this.parsePoolOrNull();
     if (!pool) return;
     try {
-      await prefetchPlan(this.tableLibraryService, pool, this.tableLibraryService.libraryReadPlan(), { reason });
+      // Background work goes after any diagram open's own jobs (bounded): planned then, so it skips what the open just read.
+      if (priority === 'background') await waitForOpens(pool);
+      await prefetchPlan(this.tableLibraryService, pool, this.tableLibraryService.libraryReadPlan(), { reason, priority });
     } catch (err) {
       // The reads that follow parse in this thread.
       log.debug(`[SemanticEditorProvider] Library prefetch skipped: ${err instanceof Error ? err.name : 'unknown'}`);
     }
+  }
+
+  /** Read every Table Library file not read yet into the cache, a slice at a time with a yield between slices. */
+  private async warmUnreadTableFiles(): Promise<void> {
+    const library = this.tableLibraryService;
+    const unread = library.unreadTableFiles();
+    while (unread.length > 0) {
+      const started = Date.now();
+      do library.warmTableFile(unread.shift()!); while (unread.length > 0 && Date.now() - started < 20);
+      await yieldToEventLoop();
+    }
+  }
+
+  /**
+   * Before an edit planned against every library table (`libraryTables()`):
+   * the files not read yet are read first, in the parse pool for a large
+   * library ({@link prefetchWholeLibrary}) and then a slice at a time, so
+   * the plan's reads come from the caches and the host is never held for
+   * the whole library at once. Opening a small diagram reads only its own
+   * tables, so without this the first relationship edit after it compiled
+   * every other table file in one go (#397). Changes nothing the plan reads.
+   */
+  private async warmLibraryForPlan(reason: string): Promise<void> {
+    // An edit waits on it: ahead of background reading, beside an open's.
+    await this.prefetchWholeLibrary(reason, 'open');
+    await this.warmUnreadTableFiles();
+  }
+
+  /**
+   * Cache the reading of each relationships file an edit just saved, so the
+   * redraw and the next edit parse none of them (§2.4 step 9). A large one
+   * is read in the parse pool, ahead of any background prefetch, and the
+   * redraw waits for it: a 30,000-Ref file is about a third of a second of
+   * parsing that no longer holds the host (#397). The worker reads the file
+   * as saved (a save participant's change included) and the library takes
+   * its reading only if the file has not changed since; anything it did not
+   * read is read in this thread, as before.
+   */
+  private async primeWrittenRelationships(written: readonly string[]): Promise<void> {
+    const library = this.tableLibraryService;
+    const pool = this.parsePoolOrNull();
+    if (pool) {
+      const relationshipsFiles = new Set(library.listRelationshipsFiles().map((p) => path.resolve(p)));
+      const jobs = written
+        .filter((p) => relationshipsFiles.has(path.resolve(p)) && fileSize(p) >= PREFETCH_MIN_BYTES)
+        .map((p) => library.relationshipsParseJob(p));
+      if (jobs.length > 0) {
+        try {
+          await prefetchReadings(library, pool, jobs, { priority: 'urgent' });
+        } catch {
+          // Read below, in this thread.
+        }
+      }
+    }
+    library.primeRelationshipsFiles(written);
   }
 
   /**
@@ -1800,13 +1939,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * stays responsive, then post the Add Existing Table rows in full.
    */
   private async sendExistingTables(document: vscode.TextDocument, webview: vscode.Webview): Promise<void> {
-    const library = this.tableLibraryService;
-    const unread = library.unreadTableFiles();
-    while (unread.length > 0) {
-      const started = Date.now();
-      do library.warmTableFile(unread.shift()!); while (unread.length > 0 && Date.now() - started < 20);
-      await yieldToEventLoop();
-    }
+    await this.warmUnreadTableFiles();
     if (this.disposedWebviews.has(webview)) return;
     const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
     const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
@@ -1915,7 +2048,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         });
       });
       if (!current()) return;
-      this.post(webview, { type: 'canvasContext', payload: context });
+      this.post(webview, { type: 'canvasContext', payload: this.fieldsFileHasMistake() ? { ...context, fieldsFileHasMistake: true } : context });
     } catch (err) {
       // The canvas works without it: no File line, no "Not on this diagram" list.
       log.warn(`[SemanticEditorProvider] Canvas context failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -1969,13 +2102,21 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  /** The notes of one diagram, from its files as they are on disk now. A YAML/JSON diagram of a YAML project has none. */
+  /**
+   * The notes of one diagram, from its files as they are on disk now. A
+   * YAML/JSON diagram of a YAML project has only fields.yml's (#423): the
+   * DBML readings are not looked at there.
+   */
   private collectFileNotes(document: vscode.TextDocument, members: readonly string[]): FileNote[] {
     const fsPath = document.uri.fsPath;
     const library = this.tableLibraryService;
     const semanticRoot = this.semanticRootDir();
     const dbmlDiagram = subjectAreaStorageOf(fsPath) === 'dbml';
-    if (!dbmlDiagram && !this.libraryHoldsDbml()) return [];
+    const shown = (rel: string): string => projectRelative(this.workspaceRoot, path.join(semanticRoot, ...rel.split('/')));
+    const fieldsFile = this.fieldsFileForNotes();
+    if (!dbmlDiagram && !this.libraryHoldsDbml()) {
+      return collectFilesNotShown({ importDrift: [], canAddImports: false, memberTables: [], relationshipsFiles: [], unreadFiles: [], fieldsFile, shown });
+    }
     const semanticRelative = (filePath: string): string => path.relative(semanticRoot, filePath).split(path.sep).join('/');
     return library.withIndexSnapshot(() => {
       let canAddImports = false;
@@ -2009,9 +2150,30 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         memberTables,
         relationshipsFiles,
         unreadFiles: this.currentUnreadFiles(),
-        shown: (rel) => projectRelative(this.workspaceRoot, path.join(semanticRoot, ...rel.split('/'))),
+        fieldsFile,
+        shown,
       });
     });
+  }
+
+  /**
+   * fields.yml as the notes read it: undefined without the file (or when it
+   * cannot even be looked at). From the reader's cache, so a redraw costs a
+   * stat. Reads only.
+   */
+  private fieldsFileForNotes(): FieldsFileInput | undefined {
+    try {
+      const reading = this.fieldsService().read();
+      if (!reading.exists) return undefined;
+      return { file: FIELDS_FILE_NAME, problems: reading.problems, ...(reading.text !== undefined ? { text: reading.text } : {}) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Whether fields.yml has a mistake that leaves out part of the list (an `error` problem): the Detail panel then says so (#423). */
+  private fieldsFileHasMistake(): boolean {
+    return this.fieldsFileForNotes()?.problems.some((p) => p.severity === 'error') ?? false;
   }
 
   /** {@link unreadFiles} that are still there and still unread; the others are forgotten. */
@@ -3023,7 +3185,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           'refreshManifest',
           'viewFile', 'generateSyncPlan', 'runDbtCompile', 'runDbtParse', 'launchClaudeSync',
           'addAnnotation', 'updateAnnotation', 'removeAnnotation', 'removeAnnotations',
-          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain',
+          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain', 'newDiagram',
           'requestFeedbackContext', 'analyzeFeedback', 'setFeedbackProvider',
           'submitFeedback', 'copyFeedbackReport', 'openFeedbackLink',
           'openModelFile', 'layoutFinished', 'exportDiagram', 'requestExistingTables', 'requestNewRelationshipFiles',
@@ -3169,6 +3331,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           case 'openAnotherDomain':
             await vscode.commands.executeCommand('erdStudio.openDomain');
             break;
+          case 'newDiagram': {
+            // The empty-diagram screen (#416): New Diagram… writes the file a hand-made one lacks,
+            // in this file's layer when it is one (else the command picks or asks, as it always does).
+            const layer = tableFolderForSubjectArea(document.uri.fsPath);
+            await vscode.commands.executeCommand('erdStudio.createDomain', ...(this.layerService.isCreatable(layer) ? [layer] : []));
+            break;
+          }
           case 'importEmbeddedTables': {
             // The banner over a DBML diagram that holds its own tables (§2.5):
             // Import DBML on this very file. The command asks before writing.
@@ -3740,7 +3909,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
                 payload: {
                   requestId: payload.requestId,
                   analysis: null,
-                  error: 'The analysis could not be completed.',
+                  error: ANALYSIS_FAILED_MESSAGE,
                 },
               });
             }
@@ -3931,7 +4100,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           }
           case 'undo':
           case 'redo': {
-            await this.handleUndoRedo(message.type, document, webviewPanel.webview, panelKey);
+            // Behind the edits already asked for: an Undo pressed while an edit is still being planned
+            // (a relationship edit first reads the rest of a large library, #397) rewinds that edit, not
+            // the one before it, which the edit would then leave unredoable.
+            const command = message.type;
+            await this.queueEdit(panelKey, () => this.handleUndoRedo(command, document, webviewPanel.webview, panelKey));
             break;
           }
           case 'updateModelRationale': {
@@ -4597,9 +4770,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * over `libraryReadPlan`), so a large relationships file is never parsed
    * in this thread; the slices are then served from the caches.
    */
-  private async libraryTablesSliced(): Promise<SemanticTable[] | null> {
+  private async libraryTablesSliced(reason = 'the relationship survey'): Promise<SemanticTable[] | null> {
     const library = this.tableLibraryService;
-    await this.prefetchWholeLibrary('the relationship survey');
+    await this.prefetchWholeLibrary(reason);
     const tables = await library.listTablesWithFilesSliced(yieldToEventLoop);
     if (tables === null) return null;
     if (!this.librarySharesNames()) return tables.map(({ model }) => model);
@@ -4649,6 +4822,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     if (error) {
       const where = error.line !== undefined ? ` on line ${error.line}` : '';
       if (error.kind === 'read') return `Can't edit "${modelName}": its file could not be read.`;
+      // A file started by hand (#416): nothing in it to edit yet.
+      if (isNoTableError(error)) return `Can't edit "${modelName}": its file has no Table in it yet.`;
       return error.mergeConflict
         ? `Can't edit "${modelName}": its file has an unresolved git merge conflict${where}.`
         : `Can't edit "${modelName}": its file has a ${error.kind.startsWith('dbml') ? 'DBML' : 'YAML'} error${where}.`;
@@ -4705,7 +4880,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     // A name two schema folders share names neither table (owner decision H): only its file says which.
     if (this.schemaScoped() && this.tableLibraryService.isAmbiguousName(name)) {
       return `"${name}" cannot be added by its name: the schema folders ${this.foldersNamed(name)} each have a table called ${name}. ` +
-        'Add the one you mean with Add Existing Tables, which lists each by its file.';
+        `Add the one you mean with ${ADD_EXISTING_TABLES_LABEL}, which lists each by its file.`;
     }
     const storage = this.tableLibraryService.tableStorage(name);
     if (storage === 'yaml') return `"${name}" is a YAML table, and a DBML diagram can only show DBML tables. ${DBML_CONVERT_FIRST_MESSAGE}.`;
@@ -6074,6 +6249,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 
   /** A writer's refusal (`DbmlEditRefused`) as the toast the handlers show; anything else as it is. */
   private refusalOf(err: unknown): unknown {
+    // The sample-rows safety net keeps its file, line and reason for the toast's buttons (#409).
+    if (isSampleRowsRefusal(err)) return err;
     if (err instanceof DbmlEditRefused) return new EditRefused(err.message, err.reason === 'overlap');
     return err;
   }
@@ -6289,7 +6466,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       // are read once more, from disk, so the next edit's snapshot reads none.
       const written = writtenPaths(applied);
       this.tableLibraryService.invalidatePaths(written);
-      this.tableLibraryService.primeRelationshipsFiles(written);
+      await this.primeWrittenRelationships(written);
       if (refreshWebview && webview) {
         await this.sendSubjectAreaData(document, webview);
         this.postDropTrace(document, webview);
@@ -7448,7 +7625,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
     telemetry.catalog(hasCatalog);
     this.recordDiagramFlags(document);
-    if (stage === 'logical') this.scheduleRelationshipSurvey(document);
+    if (stage === 'logical') {
+      this.scheduleRelationshipSurvey(document);
+      this.scheduleEditWarmUp(document);
+    }
   }
 
   /**
@@ -7486,6 +7666,83 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       void this.recordRelationshipState(document);
     }, this.relationshipSurveyDelayMs);
     (timer as { unref?: () => void }).unref?.();
+  }
+
+  /**
+   * After a DBML diagram's canvas loads in a library whose relationships
+   * files are large (`PREFETCH_MIN_BYTES`, with a parse pool), get ready
+   * for its first relationship edit or Delete Table a moment later, in the
+   * background ({@link warmForEdits}). Without this, that first edit read
+   * the rest of the library and formatted the whole relationships file to
+   * learn its layout, so it held the host about twice as long as the edits
+   * after it (#397).
+   */
+  private scheduleEditWarmUp(document: vscode.TextDocument): void {
+    if (!this.isDbmlDocument(document) || !this.parsePoolOrNull()) return;
+    const timer = setTimeout(() => { void this.warmForEdits(document); }, this.editWarmUpDelayMs);
+    (timer as { unref?: () => void }).unref?.();
+  }
+
+  /** The library state ({@link TableLibraryService.libraryStateKey}) the last edit warm-up left ready, so a second canvas does not do it again. */
+  private editWarmUpDone: string | undefined;
+  /** An edit warm-up running now: a second one waits for it rather than doing the same work beside it. */
+  private editWarmUpRunning: Promise<void> | undefined;
+
+  /**
+   * What the first relationship edit or Delete Table after an open would
+   * otherwise do in its own planning, done ahead of it and off the host
+   * thread where it can be, so that edit costs what the ones after it do
+   * (#397). Each step changes only caches, never a file:
+   *
+   * - the layout of each large relationships file is checked in the parse
+   *   pool (`'layout'` jobs, at background priority): one found canonical is
+   *   noted (`noteCanonicalDbml`), so the edit lays out only the lines it
+   *   touched instead of formatting the whole file twice in the host;
+   * - every table and relationships file is read and the library's
+   *   relationships attached ({@link libraryTablesSliced}: the pool first,
+   *   then a slice at a time with a yield between, then the one attach),
+   *   which is what the plan's `libraryTables()` reads.
+   *
+   * Background work: the pool's jobs wait for any open's, and nothing here
+   * runs when the canvas closed first or the library is ready already. Never
+   * throws.
+   */
+  private async warmForEdits(document: vscode.TextDocument): Promise<void> {
+    if (!this.openPanels.has(document.uri.toString())) return;
+    if (this.editWarmUpRunning) {
+      await this.editWarmUpRunning;
+      return;
+    }
+    const run = (async (): Promise<void> => {
+      const pool = this.parsePoolOrNull();
+      // Without workers it would only move the reading into this thread: the first edit does it then, as before.
+      if (!pool || !pool.available()) return;
+      const library = this.tableLibraryService;
+      try {
+        const key = library.libraryStateKey();
+        if (key === this.editWarmUpDone) return;
+        const sized = library.listRelationshipsFiles().map((filePath) => ({ filePath, size: fileSize(filePath) }));
+        if (sized.reduce((sum, file) => sum + file.size, 0) < PREFETCH_MIN_BYTES) return;
+        const started = Date.now();
+        const layouts = Promise.all(sized.filter((file) => file.size >= SLICE_MIN_LENGTH).map(async ({ filePath }) => {
+          const result = await pool.parse({ kind: 'layout', filePath }, undefined, 'background');
+          if (result?.kind === 'layout' && result.canonicalText !== undefined) noteCanonicalDbml(result.canonicalText);
+        }));
+        const tables = await this.libraryTablesSliced('the first edit after opening a diagram');
+        await layouts;
+        if (tables !== null) this.editWarmUpDone = library.libraryStateKey();
+        canvasLog.debug(`Ready for the first edit in ${elapsedMs(started)} ms (the library read and attached, ${sized.length} relationships file(s)' layout checked)`);
+      } catch (err) {
+        // The first edit reads what it needs itself, as before.
+        log.debug(`[SemanticEditorProvider] Edit warm-up skipped: ${err instanceof Error ? err.name : 'unknown'}`);
+      }
+    })();
+    this.editWarmUpRunning = run;
+    try {
+      await run;
+    } finally {
+      if (this.editWarmUpRunning === run) this.editWarmUpRunning = undefined;
+    }
   }
 
   /** The last relationship survey of this session: its UTC day and {@link relationshipSurveyKey} after it. */
@@ -8289,7 +8546,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Dropping tables failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'dropTables');
       this.postHandlerFailure(webview, err, { label: 'Failed to add the dropped tables', title: 'Adding the dropped tables' });
     } finally {
       this.dropTimer.settle(document.uri.fsPath);
@@ -8593,7 +8850,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             type: 'error',
             payload: {
               message: `The schema ${taking.folder} already has a table called "${taking.name}" (${this.tableLibraryService.libraryRelativePath(taking.filePath)}). ` +
-                'Use "Add Existing Tables" to add it to this diagram, or choose another name.',
+                `Use "${ADD_EXISTING_TABLES_LABEL}" to add it to this diagram, or choose another name.`,
             },
           });
           return;
@@ -8604,7 +8861,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             type: 'error',
             payload: {
               message: `Table "${inLibrary}" already exists in the Table Library (${this.libraryRelativePath(inLibrary)}). ` +
-                'Use "Add Existing Tables" to add it to this diagram, or, for a separate table also called ' +
+                `Use "${ADD_EXISTING_TABLES_LABEL}" to add it to this diagram, or, for a separate table also called ` +
                 `${model.name}, name it ${sameTableName(model.name, document.uri.fsPath)} and set its warehouse name to ${model.name}.`,
             },
           });
@@ -8721,7 +8978,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'addModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to add table', title: 'Adding the table' });
     }
   }
@@ -9266,6 +9523,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     /** DBML: the relationships file the New Relationship dialog picked for the relationship being added (placement only). */
     newRefFile?: NewRefFileChoice,
   ): Promise<{ home: 'library' | 'domain'; changed: SemanticTable[] } | null> {
+    // Every library table is read below: the ones not read yet are read first, without holding the host
+    // (#397). First, so everything the plan uses is read after it.
+    if (this.isSubjectAreaV5(this.parseSubjectAreaDocument(document))) await this.warmLibraryForPlan('a relationship edit');
     // Several ops (Turn round all, #163) are folded into one plan, so they are one edit and one undo step.
     // Told apart by identity, the planner sees every table under its library reference, and the
     // diagram's names for its members are turned into those on the way in and back on the way out.
@@ -9286,7 +9546,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     // Filled by the mutator, which applySubjectAreaEdit runs before it reads modelFiles.
     const save: TableFileSave[] = [];
     let grouped: { count: number; compositeKey: string } | undefined;
-    let audit: RelationshipAudit | undefined;
+    let audited: { steps: RelationshipWriteStep[]; keyModels: SemanticTable[] | undefined } | undefined;
     const success = await this.applySubjectAreaEdit(
       document,
       (section) => {
@@ -9302,17 +9562,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           if (plan.reason === 'keysWin') telemetry.feature('relSwapRefusedKey');
           throw new EditRefused(plan.missingModel ? this.tableUnavailableMessage(plan.missingModel) : plan.error);
         }
-        // Self-check of each planned step (#133 telemetry): recorded and logged, never blocking or altering the edit.
-        const usage: RelationshipAudit['usage'] = [];
-        for (const step of steps) {
-          const stepAudit = auditRelationshipWrite(step.op, step.input, step.plan, v5 ? step.input.models : (section.models ?? []) as SemanticTable[]);
-          usage.push(...stepAudit.usage);
-          if (stepAudit.broken.length > 0) {
-            telemetry.relationshipInvariants(stepAudit.broken);
-            log.warn(`[SemanticEditorProvider] relationship self-check (${step.op.kind}): ${stepAudit.broken.join(', ')}`);
-          }
-          audit = { ...stepAudit, usage };
-        }
+        // The self-check of each planned step (#133 telemetry) runs once the edit is written: it reads
+        // every library table, so in a large library it would add half a second to the edit (#397).
+        audited = { steps, keyModels: v5 ? undefined : [...((section.models ?? []) as SemanticTable[])] };
         if (plan.inlineMarkKey) {
           // A v4 domain keeps its models inline: the key is marked there.
           const inline = ((section.models ?? []) as SemanticTable[]).findIndex((m) => sameName(m.name, plan.inlineMarkKey!.model));
@@ -9339,6 +9591,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       },
       { webview, stage, errorLabel, modelFiles: { save, ...(newRefFile ? { newRefFile } : {}) }, onUnsaved: () => telemetry.error('relWriteFailed'), onApplied },
     );
+    // Self-check of each planned step (#133 telemetry): recorded and logged, never blocking or altering
+    // the edit. After a yield once written, so the canvas redraw is not held up by it.
+    if (success) await yieldToEventLoop();
+    const audit = this.auditRelationshipSteps(audited);
     if (success) telemetry.relationshipUsage(audit?.usage ?? []);
     else telemetry.error('relWriteFailed');
     if (success && grouped) {
@@ -9348,6 +9604,26 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       );
     }
     return success ? { home, changed: save.map((entry) => entry.model) } : null;
+  }
+
+  /**
+   * The #133 self-check of each step a relationship write planned, against
+   * what it was planned on (each step's own input): invariants it broke are
+   * recorded and logged. Never throws; undefined when nothing was planned.
+   */
+  private auditRelationshipSteps(audited: { steps: readonly RelationshipWriteStep[]; keyModels: readonly SemanticTable[] | undefined } | undefined): RelationshipAudit | undefined {
+    let audit: RelationshipAudit | undefined;
+    const usage: RelationshipAudit['usage'] = [];
+    for (const step of audited?.steps ?? []) {
+      const stepAudit = auditRelationshipWrite(step.op, step.input, step.plan, audited!.keyModels ?? step.input.models);
+      usage.push(...stepAudit.usage);
+      if (stepAudit.broken.length > 0) {
+        telemetry.relationshipInvariants(stepAudit.broken);
+        log.warn(`[SemanticEditorProvider] relationship self-check (${step.op.kind}): ${stepAudit.broken.join(', ')}`);
+      }
+      audit = { ...stepAudit, usage };
+    }
+    return audit;
   }
 
   /**
@@ -9430,7 +9706,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             type: 'error',
             payload: {
               message: `Table "${inLibrary}" already exists in the Table Library (${this.libraryRelativePath(inLibrary)}). ` +
-                'Choose a different name, or use "Add Existing Tables" to add it to this diagram.',
+                `Choose a different name, or use "${ADD_EXISTING_TABLES_LABEL}" to add it to this diagram.`,
             },
           });
           return;
@@ -9578,7 +9854,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Rename model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'renameModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to rename table', title: 'Renaming the table' });
     }
   }
@@ -9772,7 +10048,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${errorLabel} failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'removeModel');
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${errorLabel}`, title: isSingle ? 'Removing the table' : 'Removing the tables' });
     }
   }
@@ -9835,6 +10111,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * none: no canvas asked, and the cascade is its own step in each file.
    */
   async deleteTablesWithCascade(tables: ReadonlyArray<string | TableId>, origin?: DeleteOrigin): Promise<{ ok: boolean; unrestored: string[] }> {
+    // The plan reads every library table: the ones not read yet are read first, without holding the host (#397).
+    await this.warmLibraryForPlan('Delete Table');
     // Diagrams lose a table named by name wherever they list that name. One named by its identity
     // whose name another schema folder's table shares is left to the settle, which finds each
     // diagram's member by the file its `use` line reads, so the namesake stays where it is.
@@ -9917,7 +10195,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
     const written = [...writtenPaths(applied), ...(originRewrite ? [originPath!] : [])];
     this.tableLibraryService.invalidatePaths(written);
-    this.tableLibraryService.primeRelationshipsFiles(written);
+    await this.primeWrittenRelationships(written);
     await this.refreshAllOpenSubjectAreas();
     for (const uri of applied.replaced) this._onDidWriteSubjectArea.fire({ uri, modelLibraryChanged: true });
     if (origin) this._onDidWriteSubjectArea.fire({ uri: origin.document.uri, modelLibraryChanged: true });
@@ -10716,7 +10994,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add existing model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'addExistingModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to add table', title: 'Adding the table' });
     }
   }
@@ -10793,7 +11071,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       logHandlerFailure(`[SemanticEditorProvider] Add models from dbt failed: ${message}`, err);
       // A refusal the toast explains (a conflicted diagram, a model file
       // with unsaved edits) is not a breakage.
-      if (!isExplainedRefusal(err)) telemetry.error('addFromDbtFailed');
+      // A write the environment refused is the user's folder or disk, not ours (#417).
+      const refused = canvasWriteRefusal(err);
+      if (refused) telemetry.feature(refused);
+      else if (!isExplainedRefusal(err) || isSampleRowsRefusal(err)) telemetry.error('addFromDbtFailed');
       // Counted (or a refusal): the boundary does not count it again.
       markRecorded(err);
       this.postHandlerFailure(webview, err, { label: 'Failed to add tables from dbt', title: 'Adding the tables from dbt' });
@@ -10845,7 +11126,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add existing models failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      // A drop on the canvas comes through here too (#417: named as the drop).
+      recordHandlerFailure('model', err, options.dropAt !== undefined ? 'dropTables' : 'addExistingModels');
       this.postHandlerFailure(webview, err, { label: 'Failed to add tables', title: 'Adding the tables' });
     }
   }
@@ -11036,9 +11318,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       logHandlerFailure(`[SemanticEditorProvider] Add models${from} failed: ${message}`, err);
       // A refusal the toast explains (a conflicted diagram, a model file
       // with unsaved edits) is not a breakage.
-      if (fromDbt && !isExplainedRefusal(err)) telemetry.error('addFromDbtFailed');
+      const refused = fromDbt ? canvasWriteRefusal(err) : undefined;
+      if (refused) telemetry.feature(refused);
+      else if (fromDbt && (!isExplainedRefusal(err) || isSampleRowsRefusal(err))) telemetry.error('addFromDbtFailed');
       if (fromDbt) markRecorded(err);
-      else recordHandlerFailure('model', err);
+      else recordHandlerFailure('model', err, dropAt !== undefined ? 'dropTables' : 'addExistingModels');
       this.postHandlerFailure(webview, err, { label: `Failed to add tables${from}`, title: `Adding the tables${from}` });
     }
   }
@@ -11538,7 +11822,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       if (!panel?.lastDiscrepancyReport) {
         webview.postMessage({
           type: 'error',
-          payload: { message: 'No discrepancy report available. Run a comparison first.' },
+          payload: { message: SYNC_COMPARISON_GONE_MESSAGE },
         });
         return;
       }
@@ -11580,7 +11864,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           payload: {
             message: unreadable.length > 0
               ? `Nothing to sync yet: ${unreadable.join(', ')} could not be read. Fix the file, then compare again.`
-              : 'No actionable resolutions selected.',
+              : SYNC_NOTHING_TO_CHANGE_MESSAGE,
           },
         });
         return;
@@ -11749,6 +12033,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 // ---------------------------------------------------------------------------
 // Utilities
 // ---------------------------------------------------------------------------
+
+/** Bytes of the file at `filePath`, or 0 when it cannot be read. */
+function fileSize(filePath: string): number {
+  try {
+    return fs.statSync(filePath).size;
+  } catch {
+    return 0;
+  }
+}
 
 function isTypedMessage(value: unknown): value is { type: string } {
   return typeof value === 'object' && value !== null && 'type' in value && typeof (value as Record<string, unknown>).type === 'string';

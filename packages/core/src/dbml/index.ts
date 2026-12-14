@@ -35,7 +35,7 @@ export { recordsSpansOf, readRecordsBlocks } from './records.js';
 export type { RecordsSpan, RecordsBlockReading } from './records.js';
 export { dbmlMessageSanitiser, parserStoppedMessage } from './diagnosticText.js';
 export type { DbmlMessageSanitiser } from './diagnosticText.js';
-export { formatDbml } from './format.js';
+export { formatDbml, isCanonicalDbml } from './format.js';
 export type { DbmlFormatOptions, DbmlFormatResult, DbmlFormatSkipReason } from './format.js';
 export { applyTextEdits } from './splice.js';
 export type { TextEdit } from './splice.js';

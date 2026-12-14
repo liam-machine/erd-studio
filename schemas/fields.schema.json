@@ -49,9 +49,48 @@
       "items": {
         "type": "string"
       }
+    },
+    "data_types": {
+      "description": "The data types a column can be given, in place of ERD Studio's built-in list: a name the type list shows, and the type that picking it writes to the table file (short_string: varchar(10)). Listed in this order. A list works too, where an entry is a type on its own (- decimal(18,2)) or one name and its type. Put quotes around a type that holds a colon and a space, or starts with a symbol. Columns keep whatever type they already have.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/dataType"
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/dataType"
+              },
+              {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "$ref": "#/definitions/dataType"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "definitions": {
+    "dataType": {
+      "description": "The type written to the column, on one line: varchar(10), decimal(18,2), double precision.",
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ]
+    },
     "tableBuiltInName": {
       "type": "string",
       "description": "A built-in table field, exactly as ERD Studio ships it.",

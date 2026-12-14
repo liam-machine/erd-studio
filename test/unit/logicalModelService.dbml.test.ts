@@ -439,9 +439,22 @@ describe('DBML TableFileErrors', () => {
     expect(service().getTableFileError('broken')).toMatchObject({ kind: 'dbmlSyntax', mergeConflict: true, line: 2 });
   });
 
-  it('an empty file cannot be read', () => {
+  it('an empty file declares no Table yet, with its schema folder for the message (#416)', () => {
     write('gold/tables/gold/broken.dbml', '');
-    expect(service().getTableFileError('broken')).toMatchObject({ kind: 'read' });
+    expect(service().getTableFileError('broken')).toMatchObject({
+      kind: 'dbmlStructure', code: 'structure:notOneTable', noTable: true, schema: 'gold',
+    });
+  });
+
+  it('a file of comments declares no Table yet; two Tables do not say so (#416)', () => {
+    write('gold/tables/sales/fct_note.dbml', '// fct_note: to be written\n');
+    write('gold/tables/gold/fct_two.dbml', 'Table gold.fct_two {\n  id int\n}\nTable gold.other {\n  id int\n}\n');
+    const svc = service();
+    expect(svc.getTableFileError('fct_note')).toMatchObject({ kind: 'dbmlStructure', code: 'structure:notOneTable', noTable: true, schema: 'sales' });
+    const two = svc.getTableFileError('fct_two');
+    expect(two).toMatchObject({ kind: 'dbmlStructure', code: 'structure:notOneTable' });
+    expect(two?.noTable).toBeUndefined();
+    expect(two?.schema).toBeUndefined();
   });
 
   it('a readable table with an inline ref still loads (its problem is a warning)', () => {

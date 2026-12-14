@@ -55,6 +55,7 @@ import { NewTableDialog } from './components/NewModelDialog/NewModelDialog';
 import { NewFkDialog } from './components/NewFkDialog/NewFkDialog';
 import { AddExistingTableDialog } from './components/AddExistingModelDialog/AddExistingModelDialog';
 import { Toast, type ToastActionButton } from './components/Toast/Toast';
+import { errorToastButtons } from './lib/errorToastButtons';
 import { ContextMenu } from './components/ContextMenu/ContextMenu';
 import { PhysicalSourceNotice } from './components/Canvas/PhysicalSourceNotice';
 import { ManifestHint } from './components/Canvas/ManifestHint';
@@ -178,6 +179,7 @@ function EditorCanvas() {
   const errorFileProblem = useEditorStore((s) => s.errorFileProblem);
   const errorNewerSchema = useEditorStore((s) => s.errorNewerSchema);
   const errorFeedback = useEditorStore((s) => s.errorFeedback);
+  const errorOpenFile = useEditorStore((s) => s.errorOpenFile);
   const nodes = useEditorStore((s) => s.nodes);
   const edges = useEditorStore((s) => s.edges);
   // The first-open fit, decided once from the first nodes the canvas gets: a
@@ -403,6 +405,7 @@ function EditorCanvas() {
               : null,
             msg.payload.newerSchema === true,
             msg.payload.feedback ?? null,
+            msg.payload.openFile ?? null,
           );
           break;
         case 'openFeedback':
@@ -538,13 +541,21 @@ function EditorCanvas() {
   const handleOpenAnotherDomain = useCallback(() => {
     vscode.postMessage({ type: 'openAnotherDomain' });
   }, [vscode]);
+  // The empty-diagram screen (#416): a diagram file started by hand is better made by New Diagram….
+  const handleNewDiagram = useCallback(() => {
+    vscode.postMessage({ type: 'newDiagram' });
+  }, [vscode]);
 
   // Host error toast dismissal (canvas stays mounted; see render below)
   const dismissError = useCallback(() => setError(null), [setError]);
-  // A host error that is ERD Studio's (#319) offers Send Feedback, filled in by the host.
+  // A host error that is ERD Studio's (#319) offers Send Feedback, filled in by the host,
+  // and Open File when the host names the file it is in (#409: the sample-rows safety net).
   const errorToastActions = useMemo<ToastActionButton[] | undefined>(
-    () => (errorFeedback ? [{ label: 'Send Feedback', onClick: () => setFeedbackDialogOpen(true, errorFeedback) }] : undefined),
-    [errorFeedback, setFeedbackDialogOpen],
+    () => errorToastButtons(errorFeedback, errorOpenFile, {
+      sendFeedback: (prefill) => setFeedbackDialogOpen(true, prefill),
+      openFile: (at) => vscode.postMessage({ type: 'openNotedFile', payload: at }),
+    }),
+    [errorFeedback, errorOpenFile, setFeedbackDialogOpen, vscode],
   );
 
   // Global keyboard shortcuts (Escape, Delete/Backspace, Ctrl+F, copy/paste
@@ -801,6 +812,10 @@ function EditorCanvas() {
               <code>git checkout -- &lt;file&gt;</code>), or delete the file if you no longer need the diagram.
               Once it has content again, the diagram reloads by itself.
             </p>
+            <p className="editor-message__detail">
+              If you have just created this file, delete it and run <strong>ERD Studio: New Diagram…</strong>, which
+              writes the file for you.
+            </p>
           </>
         )}
         {problem === 'syntax' && line !== undefined ? (
@@ -812,6 +827,11 @@ function EditorCanvas() {
             Open as Text
           </button>
         )}
+        {problem !== 'syntax' ? (
+          <button type="button" className="editor-message__button" onClick={handleNewDiagram}>
+            New Diagram…
+          </button>
+        ) : null}
         <button type="button" className="editor-message__button" onClick={handleRetryLoad}>
           Retry
         </button>

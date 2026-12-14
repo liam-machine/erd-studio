@@ -6,9 +6,9 @@
  * database's table of the same name lands (`importDuplicateDiffersDefaultSchema`),
  * and a partial import whose only problems were those (`importPartialDuplicateOnly`).
  * Each at most once per import, off the trail (`featureQuiet`), automatic
- * draft included. What the import does and says is unchanged: the first
- * definition is kept, Partial is still Partial, the message is word for word
- * the same.
+ * draft included. The first definition is still kept. Since #418 the same
+ * statement again is read once (no problem, so a copies-only import is Clean,
+ * not Partial) and still counts Same; see `sqlDuplicateWording418.test.ts`.
  *
  * The rule tests run end to end through Import SQL DDL… on a folder, with the
  * real engine. They are red on origin/develop 535270c8, where a copy and a
@@ -99,10 +99,11 @@ async function importFolder(dialect: SqlDialect, files: Record<string, string>):
   return importSqlDdl(deps(sqlUi({ folder }, dialect)));
 }
 
-/** The converter alone: its duplicate problems' telemetry-only flags. */
+/** The converter alone: its duplicate problems' telemetry-only flags, then `'copy'` for each second definition that was the same statement (#418). */
 function duplicateFlags(dialect: SqlDialect, files: Record<string, string>): unknown[] {
   const r = sqlDdlToDbml({ dialect, files: Object.entries(files).map(([name, text]) => ({ name, text })) });
-  return (r.problems ?? []).filter((p) => p.kind === 'duplicateTable').map((p) => p.duplicate);
+  const copies = r.ok ? r.copies ?? 0 : 0;
+  return [...(r.problems ?? []).filter((p) => p.kind === 'duplicateTable').map((p) => p.duplicate), ...Array<string>(copies).fill('copy')];
 }
 
 const ORDERS = 'CREATE TABLE orders (\n  id int PRIMARY KEY,\n  total numeric(10,2)\n);\n';
@@ -134,9 +135,9 @@ describe('#358 what kind of table was defined twice (red on origin/develop)', ()
     expect(Math.max(...NEW_KEYS.map((k) => k.length))).toBeLessThanOrEqual(35);
   });
 
-  it('an identical copy in two files, unqualified: importDuplicateSame and importPartialDuplicateOnly, off the trail', async () => {
+  it('an identical copy in two files, unqualified: importDuplicateSame, off the trail (Clean since #418: it is read once)', async () => {
     await importFolder('postgres', { 'a.sql': ORDERS, 'backup/a.sql': ORDERS });
-    expect(quietKeys()).toEqual(['importOutcomeSqlDdlPartial', 'importSqlOutcomePostgresPartial', 'importCauseDuplicate', 'importDuplicateSame', 'importPartialDuplicateOnly']);
+    expect(quietKeys()).toEqual(['importOutcomeSqlDdlClean', 'importSqlOutcomePostgresClean', 'importCauseDuplicate', 'importDuplicateSame']);
     expect(trailKeys().filter((k) => NEW_KEYS.includes(k))).toEqual([]);
   });
 
@@ -148,7 +149,7 @@ describe('#358 what kind of table was defined twice (red on origin/develop)', ()
   it('a copy in a schema that is not the default, in both files: Same and never DefaultSchema; a differing one there is Differs alone', async () => {
     const q = ORDERS.replace('CREATE TABLE orders', 'CREATE TABLE sales.orders');
     await importFolder('postgres', { 'a.sql': q, 'b.sql': q });
-    expect(dupKeys()).toEqual(['importDuplicateSame', 'importPartialDuplicateOnly']);
+    expect(dupKeys()).toEqual(['importDuplicateSame']);
     quiet.mockClear();
     await importFolder('postgres', { 'a.sql': q, 'b.sql': ORDERS_V2.replace('CREATE TABLE orders', 'CREATE TABLE sales.orders') });
     expect(dupKeys()).toEqual(['importDuplicateDiffers', 'importPartialDuplicateOnly']);
@@ -205,7 +206,7 @@ describe('#358 what kind of table was defined twice (red on origin/develop)', ()
   it('an identical copy of a script that ALTERs its table is still Same: each definition is compared as its own CREATE left it', async () => {
     const script = 'CREATE TABLE t (id int, x int);\nALTER TABLE t ADD COLUMN y int;\n';
     await importFolder('postgres', { 'a.sql': script, 'backup/a.sql': script });
-    expect(dupKeys()).toEqual(['importDuplicateSame', 'importPartialDuplicateOnly']);
+    expect(dupKeys()).toEqual(['importDuplicateSame']);
 
     const copy = (dialect: SqlDialect, text: string): unknown[] => duplicateFlags(dialect, { 'a.sql': text, 'backup/a.sql': text });
     const create = 'CREATE TABLE t (id int, x int);\n';
@@ -214,11 +215,11 @@ describe('#358 what kind of table was defined twice (red on origin/develop)', ()
       'ALTER TABLE t DROP COLUMN x;',
       'ALTER TABLE t ALTER COLUMN x TYPE bigint;',
       'ALTER TABLE t ALTER COLUMN x SET NOT NULL;',
-    ]) expect(copy('postgres', `${create}${alter}\n`), alter).toEqual([{ same: true, defaultSchema: true }]);
-    expect(copy('mysql', `${create}ALTER TABLE t ADD y int;\n`)).toEqual([{ same: true, defaultSchema: true }]);
-    expect(copy('sqlserver', 'CREATE TABLE dbo.t (id int, x int);\nALTER TABLE dbo.t ADD y int;\n')).toEqual([{ same: true, defaultSchema: true }]);
+    ]) expect(copy('postgres', `${create}${alter}\n`), alter).toEqual(['copy']);
+    expect(copy('mysql', `${create}ALTER TABLE t ADD y int;\n`)).toEqual(['copy']);
+    expect(copy('sqlserver', 'CREATE TABLE dbo.t (id int, x int);\nALTER TABLE dbo.t ADD y int;\n')).toEqual(['copy']);
     // pg_dump's deferred key on both copies still reads Same.
-    expect(copy('postgres', `${create}ALTER TABLE ONLY public.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);\n`)).toEqual([{ same: true, defaultSchema: true }]);
+    expect(copy('postgres', `${create}ALTER TABLE ONLY public.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);\n`)).toEqual(['copy']);
     // A CREATE that already has the column an ALTER added to the other is written differently: Differs.
     expect(duplicateFlags('postgres', {
       'a.sql': `${create}ALTER TABLE t ADD COLUMN y int;\n`,
@@ -275,10 +276,13 @@ describe('#358 what kind of table was defined twice (red on origin/develop)', ()
   });
 });
 
-describe('#358 what the import does and says is unchanged (green on both builds)', () => {
-  it('a duplicate-only import (every table read) is still counted Partial', async () => {
+describe('#358 what the import does and says', () => {
+  it('a copies-only import (every table read) is Clean since #418; a differing one is still Partial', async () => {
     const result = await importFolder('mysql', { 'a.sql': ORDERS, 'b.sql': ORDERS });
     expect(result?.plan.newTables.map((t) => t.name)).toEqual(['orders']);
+    expect(quietKeys().slice(0, 2)).toEqual(['importOutcomeSqlDdlClean', 'importSqlOutcomeMysqlClean']);
+    quiet.mockClear();
+    await importFolder('mysql', { 'a.sql': ORDERS, 'b.sql': ORDERS_V2 });
     expect(quietKeys().slice(0, 2)).toEqual(['importOutcomeSqlDdlPartial', 'importSqlOutcomeMysqlPartial']);
   });
 
@@ -288,12 +292,12 @@ describe('#358 what the import does and says is unchanged (green on both builds)
     expect(orders?.columns.map((c) => c.name)).toEqual(['id', 'total']);
   });
 
-  it('the message and the draft\'s notice are word for word the same', () => {
-    const r = sqlDdlToDbml({ dialect: 'postgres', files: [{ name: 'a.sql', text: ORDERS }, { name: 'backup/a.sql', text: ORDERS }] });
+  it('the message and the draft\'s notice say how the second definition differs (#418)', () => {
+    const r = sqlDdlToDbml({ dialect: 'postgres', files: [{ name: 'a.sql', text: ORDERS }, { name: 'backup/a.sql', text: ORDERS_V2 }] });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.problems.map((p) => p.message)).toEqual(['Table orders is defined twice (also in a.sql, line 1); the first definition is kept.']);
-    expect(sqlPartialNotice(r)).toMatch(/defined twice \(the first definition is kept\)/);
+    expect(r.problems.map((p) => p.message)).toEqual(['Table orders is defined twice with different columns: the one at a.sql, line 1, is kept and this one is left out (this one adds customer_id). If they are two tables, or to use this one, import its file on its own.']);
+    expect(sqlPartialNotice(r)).toMatch(/defined twice with different columns \(the first definition is kept; to use the other, import its file on its own\)/);
   });
 
   it('SQL Server: two databases\' orders tables are still merged into one (a product follow-up, not changed here)', () => {

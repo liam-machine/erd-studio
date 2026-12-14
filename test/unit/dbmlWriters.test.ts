@@ -6,7 +6,8 @@
  * only (#275), the 1.9.x layout reading, and the logged fallback when the
  * formatter declines.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as dbmlParse from '@dbml/parse';
 import * as fs from 'fs';
 import * as path from 'path';
 import { editTableDbml as spliceTable, formatDbml, parseTableDbml } from '@erd-studio/core/dbml';
@@ -173,6 +174,48 @@ describe('the writers', () => {
     last.columns = [];
     expect(editTableDbml(text, last)).toBe(spliceTable(text, last));
     expect(editTableDbml(text, last)).not.toMatch(/\n\n\}/);
+  });
+
+  it('an edit of the text the last edit wrote is not checked for its layout again, and writes what a first edit of it writes (#397)', async () => {
+    const table: SemanticTable = {
+      name: 'fct_order', schema: 'gold', description: '',
+      columns: [{ name: 'id', dataType: 'INT', description: '', isPrimaryKey: true }, { name: 'amount', dataType: 'DECIMAL', description: '' }],
+    };
+    // The texts the layout check (`isCanonical`) hands the parser while `work` runs.
+    const parsed = (work: () => string): { out: string; texts: string[] } => {
+      const proto = (dbmlParse as unknown as { MemoryProjectLayout: { prototype: { setSource(fp: unknown, text: string): unknown } } }).MemoryProjectLayout.prototype;
+      const real = proto.setSource;
+      const texts: string[] = [];
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 40;
+      proto.setSource = function (fp: unknown, text: string) {
+        if (/\bisCanonical\b/.test(new Error().stack ?? '')) texts.push(text);
+        return real.call(this, fp, text);
+      };
+      try {
+        return { out: work(), texts };
+      } finally {
+        proto.setSource = real;
+        Error.stackTraceLimit = limit;
+      }
+    };
+    const withColumn = (name: string): SemanticTable => ({ ...table, columns: [...table.columns!, { name, dataType: 'INT', description: '' }] });
+    const first = editTableDbml(renderNewTableDbml(table), withColumn('qty'));
+    expect(formatDbml(first).changed).toBe(false);
+    // `first` is canonical and this module wrote it: the second edit formats only its own result.
+    const second = parsed(() => editTableDbml(first, { ...withColumn('qty'), columns: [...withColumn('qty').columns!, { name: 'tax', dataType: 'INT', description: '' }] }));
+    expect(second.texts.filter((t) => t === first)).toEqual([]);
+    // The same bytes as an edit by a writer that never saw `first` (an empty memory).
+    vi.resetModules();
+    const fresh = await import('../../src/services/dbmlWriters');
+    const desired = { ...withColumn('qty'), columns: [...withColumn('qty').columns!, { name: 'tax', dataType: 'INT', description: '' }] };
+    const again = parsed(() => fresh.editTableDbml(first, desired));
+    expect(again.texts.filter((t) => t === first)).toHaveLength(1);
+    expect(second.out).toBe(again.out);
+    // A text the user changed is checked as before: a hand-laid file keeps its lines.
+    const hand = first.replace('  amount DECIMAL', '  amount    DECIMAL');
+    expect(editTableDbml(hand, desired)).toBe(fresh.editTableDbml(hand, desired));
+    expect(editTableDbml(hand, desired)).toContain('  amount    DECIMAL\n');
   });
 
   it('an edit of a hand-laid file re-aligns nothing it did not write (#275)', () => {

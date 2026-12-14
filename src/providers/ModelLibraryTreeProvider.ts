@@ -45,7 +45,8 @@ import { tableIdOfEntry } from '../services/tableLibraryIndex';
 import type { TableId } from '../types/tableId';
 import type { CodeOwnersReader } from '../services/codeOwners';
 import { duplicateNamePrefix, suggestDuplicateName } from '../services/duplicateModelResolver';
-import { tableFileErrorTip } from '../commands/openModelFile';
+import { noTableTip, tableFileErrorTip } from '../commands/openModelFile';
+import { isNoTableError } from '../services/tableFileNoTable';
 import type { LayerConfig } from '../types/layer';
 import type { DbmlFileIconResolver } from './dbmlFileKinds';
 import { layerSwatchIcon } from './layerSwatch';
@@ -101,7 +102,7 @@ export interface TableLibraryTableNode {
    * warning (#164). `message` is the reader's own sentence (it may quote the
    * file): shown in the row's tooltip, never sent anywhere.
    */
-  readonly fileError?: Pick<TableFileError, 'kind' | 'line' | 'mergeConflict' | 'readable' | 'key' | 'code'> & { readonly message?: string };
+  readonly fileError?: Pick<TableFileError, 'kind' | 'line' | 'mergeConflict' | 'readable' | 'key' | 'code' | 'noTable' | 'schema'> & { readonly message?: string };
   /** How the file stores the table (native DBML storage); shown only while the project is `mixed`. */
   readonly storage?: 'yaml' | 'dbml';
   /** The project holds both YAML and DBML tables: each entry names its format. */
@@ -709,6 +710,8 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
             ...(error.readable ? { readable: true as const } : {}),
             ...(error.key ? { key: error.key } : {}),
             ...(error.code ? { code: error.code } : {}),
+            ...(error.noTable ? { noTable: true as const } : {}),
+            ...(error.schema !== undefined ? { schema: error.schema } : {}),
             ...(error.message ? { message: error.message } : {}),
           },
         } : {}),
@@ -834,6 +837,15 @@ export class TableLibraryTreeProvider implements vscode.TreeDataProvider<TableLi
       item.description = `(${error.key ? `"${error.key}"` : 'a key'} written twice${at})`;
       item.tooltip = `${error.key ? `"${error.key}"` : 'A key'} is written twice in the same block. ` +
         'The diagram uses the last one, but ERD Studio can\'t change this table until the other copy is removed.';
+    } else if (isNoTableError(error)) {
+      // A file started by hand (#416): nothing to fix but a Table to write.
+      item.iconPath = new vscode.ThemeIcon('error', new vscode.ThemeColor('list.errorForeground'));
+      item.description = '(no Table yet)';
+      item.tooltip = [
+        'This file has no Table in it yet, so the table is missing from every diagram. Open it to write one.',
+        '',
+        noTableTip(element.filePath, error.schema),
+      ].join('\n');
     } else {
       item.iconPath = new vscode.ThemeIcon('error', new vscode.ThemeColor('list.errorForeground'));
       item.description = error.mergeConflict ? `(merge conflict${at})` : error.kind === 'read' ? '(can\'t be read)' : `(${error.kind.startsWith('dbml') ? 'DBML' : 'YAML'} error${at})`;

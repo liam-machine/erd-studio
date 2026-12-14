@@ -90,18 +90,6 @@
   cursor: pointer;
 }
 
-.column-filter__rule--all {
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--glass-border);
-  font-weight: var(--weight-medium);
-}
-
-/* "All columns" is on: the rules below it are not what decides. */
-.column-filter__rule--off {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .column-filter__checkbox {
   margin: 0;
   accent-color: var(--accent);

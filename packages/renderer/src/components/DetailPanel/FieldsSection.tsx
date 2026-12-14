@@ -50,6 +50,7 @@ import type {
   TableRole,
 } from '@erd-studio/core';
 import { useIsViewer, useSend } from '../../host/canvasEnvironment';
+import { useEditorStoreOr } from '../../store/editorStore';
 import { roleLabel } from '../../lib/roleOptions';
 import { fieldValueText } from '../../lib/tableSubtitle';
 import { IconChevron, IconClose, IconPencil } from './panelIcons';
@@ -120,8 +121,12 @@ function editText(row: FieldRow): string {
   return row.value === undefined ? '' : formatMetaValue(row.value);
 }
 
-/** Why "+ Add field" refuses a key, or null when it may be added. */
-function addKeyError(key: string, scope: FieldScope, meta: Meta | undefined, rows: readonly FieldRow[]): string | null {
+/**
+ * Why "+ Add field" refuses a key, or null when it may be added.
+ * `listHasMistake`: fields.yml has a mistake (`CanvasContext.fieldsFileHasMistake`),
+ * so a built-in missing from the list may be in the file already.
+ */
+function addKeyError(key: string, scope: FieldScope, meta: Meta | undefined, rows: readonly FieldRow[], listHasMistake = false): string | null {
   if (!key) return 'Key is required';
   if (meta && Object.prototype.hasOwnProperty.call(meta, key)) return `"${key}" already exists`;
   switch (reservedFieldKeyReason(key, scope)) {
@@ -138,7 +143,11 @@ function addKeyError(key: string, scope: FieldScope, meta: Meta | undefined, row
   if (row) return `"${key}" is the ${row.definition.label} field: fill it in above.`;
   // A retired built-in is never listed again: say where its text goes instead.
   if (builtIn?.status === 'retired') return `"${key}" is a retired field. ${builtIn.guidance ?? 'Write it in Decisions instead.'}`;
-  if (builtIn) return `"${key}" is the built-in field ${builtIn.label}: add ${builtIn.key} to fields.yml to use it.`;
+  if (builtIn) {
+    return listHasMistake
+      ? `"${key}" is the built-in field ${builtIn.label}. fields.yml has a mistake, so its list is not in use: fix it to use this field.`
+      : `"${key}" is the built-in field ${builtIn.label}: add ${builtIn.key} to fields.yml to use it.`;
+  }
   return null;
 }
 
@@ -308,6 +317,8 @@ interface EditableFieldsProps {
 
 function EditableFields({ modelName, column, meta, rows, dbml, logicalOnly }: EditableFieldsProps) {
   const send = useSend();
+  // fields.yml has a mistake (the host's context, #423): a field it lists may be "Not in your list".
+  const listHasMistake = useEditorStoreOr((s) => s.canvasContext?.fieldsFileHasMistake === true, false);
   const compact = column !== undefined;
   const columnName = column?.name;
   const scope: FieldScope = compact ? 'column' : 'table';
@@ -391,7 +402,11 @@ function EditableFields({ modelName, column, meta, rows, dbml, logicalOnly }: Ed
           <span className="fields-section__group-title">Not in your list</span>
           <div className="fields-section__list">{others.map(rowView)}</div>
           {!compact && (
-            <span className="fields-section__hint">Kept as it is. Add it to fields.yml to give it a label and a type.</span>
+            <span className="fields-section__hint">
+              {listHasMistake
+                ? 'Kept as it is. fields.yml has a mistake, so a field it lists may be shown here without its label: see the note above the diagram.'
+                : 'Kept as it is. Add it to fields.yml to give it a label and a type.'}
+            </span>
           )}
         </div>
       )}
@@ -610,6 +625,7 @@ function AddField({
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const listHasMistake = useEditorStoreOr((s) => s.canvasContext?.fieldsFileHasMistake === true, false);
 
   const reset = useCallback(() => {
     setAdding(false);
@@ -620,14 +636,14 @@ function AddField({
 
   const saveNew = useCallback(() => {
     const key = newKey.trim();
-    const problem = addKeyError(key, scope, meta, rows);
+    const problem = addKeyError(key, scope, meta, rows, listHasMistake);
     if (problem) {
       setError(problem);
       return;
     }
     onAdd(key, newValue);
     reset();
-  }, [newKey, newValue, scope, meta, rows, onAdd, reset]);
+  }, [newKey, newValue, scope, meta, rows, listHasMistake, onAdd, reset]);
 
   if (!adding) {
     return (

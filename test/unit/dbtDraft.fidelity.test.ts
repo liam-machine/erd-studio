@@ -211,7 +211,7 @@ describe('Import from dbt counts required relationships and names the links it d
     expect(draft.ledger.filter((e) => e.outcome === 'skipped' && e.unit === 'relationship')).toHaveLength(4);
     const d = view(draft, data);
     const notDrawn = texts(d, 'leftOut');
-    expect(notDrawn).toContain('person.location_id → location: Drawn when you add location (Add Existing Model).');
+    expect(notDrawn).toContain('person.location_id → location: Drawn when you add location: click Keep as Diagram, then use + Add → Add Existing Tables on the canvas.');
     expect(notDrawn).toContain("person.provider_id → provider: provider has no columns in your schema yml, so it can't be drawn.");
     // person: 1 drawn FK (care_site_id) and 3 to tables not drawn.
     const personLine = d.details.flatMap((s) => s.items).find((i) => i.path === 'person')!.text;

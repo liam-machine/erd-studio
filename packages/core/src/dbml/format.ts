@@ -136,16 +136,9 @@ export function formatDbml(text: string, options: DbmlFormatOptions = {}): DbmlF
       errors: parsed.errors.map(({ code, message, line, column, start }) => ({ code, message: sanitise(message, start), line, column })),
     });
   }
-  const items = itemsOf(parsed.tokens, body);
-  if (items === undefined) return unchanged({ skipped: 'parse-errors', errors: [] });
-  if (!gapsAreWhitespace(items, body)) return unchanged({ skipped: 'self-check', detail: 'text between two tokens is not whitespace' });
-
-  let formatted: string;
-  try {
-    formatted = new Layout(body, items, parsed.ast).render();
-  } catch (error) {
-    return unchanged({ skipped: 'self-check', detail: `the layout failed: ${error instanceof Error ? error.message : String(error)}` });
-  }
+  const laid = layoutOf(body, parsed);
+  if (!laid.ok) return unchanged(laid.declined);
+  const { items, formatted } = laid;
 
   if (formatted !== body) {
     const problem = selfCheck(items, parsed.ast, formatted, parser);
@@ -153,6 +146,35 @@ export function formatDbml(text: string, options: DbmlFormatOptions = {}): DbmlF
   }
   const out = bom + formatted;
   return { text: out, changed: out !== text };
+}
+
+/**
+ * Whether `text` is already in the canonical layout: {@link formatDbml}
+ * would return it unchanged (`!skipped && text === result.text`), the same
+ * answer for every text. Cheaper than formatting: a text the layout would
+ * change is not canonical whatever the formatter's self-check says, so that
+ * check (a second parse of the whole text) is never made. Never throws.
+ */
+export function isCanonicalDbml(text: string, options: DbmlFormatOptions = {}): boolean {
+  const parser = options.parser ?? PINNED_PARSER;
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const parsed = parseSyntax(body, parser);
+  if (parsed.errors.length > 0) return false;
+  const laid = layoutOf(body, parsed);
+  return laid.ok && laid.formatted === body;
+}
+
+/** The tokens of a parsed `body` and its canonical layout, or why {@link formatDbml} declines it (after the parse). */
+function layoutOf(body: string, parsed: ReturnType<typeof parseSyntax>):
+  { ok: true; items: Item[]; formatted: string } | { ok: false; declined: Pick<DbmlFormatResult, 'skipped' | 'errors' | 'detail'> } {
+  const items = itemsOf(parsed.tokens, body);
+  if (items === undefined) return { ok: false, declined: { skipped: 'parse-errors', errors: [] } };
+  if (!gapsAreWhitespace(items, body)) return { ok: false, declined: { skipped: 'self-check', detail: 'text between two tokens is not whitespace' } };
+  try {
+    return { ok: true, items, formatted: new Layout(body, items, parsed.ast).render() };
+  } catch (error) {
+    return { ok: false, declined: { skipped: 'self-check', detail: `the layout failed: ${error instanceof Error ? error.message : String(error)}` } };
+  }
 }
 
 // ---------------------------------------------------------------------------

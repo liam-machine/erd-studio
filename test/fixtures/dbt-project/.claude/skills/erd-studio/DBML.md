@@ -117,6 +117,9 @@ columns:
     type: yes-no
     filled_by: dbt
 left_out: [dimension, metrics]     # dbt meta keys that are another tool's settings
+data_types:                        # optional: the column types this project uses
+  short_string: varchar(10)        # a name the canvas lists: the type written to the file
+  money: decimal(18,2)
 ```
 
 - **key**: the setting's name in a table file: lower case letters, digits and `_` (DBML lower-cases setting names), never a reserved name ("Setting names" below), listed once. A bare name is a built-in as shipped; an entry with `key` is a built-in in the team's words (only `label`, `guidance` and `filled_by` change; its type, values and show_for are fixed) or a field of the team's own.
@@ -124,6 +127,7 @@ left_out: [dimension, metrics]     # dbt meta keys that are another tool's setti
 - **type**: `text` (the default: a sentence or two), `value` (one short value), `choice` (one of its `values`, at least two, in dropdown order) or `yes-no` (`'true'` or `'false'`).
 - **filled_by**: `anyone` (the default: people or you), `people` (you write only a value the user gives you) or `dbt` (copied from the dbt model's `meta:`, never typed in). **show_for**: `dimensions`, `facts` or `all` (the default), read from the table's role; a table with no role shows both, and a field with a value always shows.
 - **left_out**: dbt `meta:` keys that are another tool's settings (Lightdash's `dimension`, `metrics`): never copied or offered.
+- **data_types** (optional): the column types the project uses, as `<name>: <type>` (or a list, where an entry may be a type on its own). The canvas offers these in place of its built-in list. A table file holds the type, never the name: for `short_string: varchar(10)` write the column as `"varchar(10)"`. When the project lists data types, give a new column one of them unless the user names another; never change a column's existing type to fit the list. Quote a type in fields.yml when it holds `: ` or starts with a symbol.
 - A missing `tables:` or `columns:` means the starting set's; `tables: []` means none. No `version:` means 1. Unknown keys are ignored. doctor reports a problem in the file under `erd.fields` (an error is the `fix-fields-file` step).
 
 The built-in fields (starting = on without a fields.yml; optional = only when listed):
@@ -280,4 +284,4 @@ The project's own files are DBML; these commands bring other DBML in and send di
 - **dbdiagram.io** — `dbdiagram push <name>.dbml --name "<Name>"` (dbdiagram's own CLI: `npm install -g dbdiagram`, then `dbdiagram auth login`) uploads an exported diagram's tables and Refs; dbdiagram.io lays them out itself and ignores `erd_layout`. It sends the data model to dbdiagram.io under the user's account: run it only when the user asks, and show the command first. A Rich DBML export may also carry the tables' sample rows, which can be real data: say so to the user before pushing it. ERD Studio itself never contacts dbdiagram.io.
 - **`meta.dbml`** — an imported table or column may carry a `dbml` entry in its metadata (`meta_json` in DBML, `meta.dbml` in YAML): what the DBML file said that ERD Studio has no field for (`not_null`, `unique`, `default`, `increment`, `checks`, `enum`, `indexes`, `header_color`, the original `name` when it had to change, another tool's own `properties`). In a `.dbml` table a column's `not null`, `unique`, `increment` and `default` are written as DBML's own settings and read back into `meta.dbml` (an older import kept them in `meta_json`: leave that as it is). Keep it exactly as it is — the next DBML export carries it back out — and write or change it only when the user asks.
 
-<!-- erd-studio-harness: 51 -->
+<!-- erd-studio-harness: 52 -->

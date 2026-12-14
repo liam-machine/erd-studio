@@ -12,7 +12,7 @@
  */
 
 import type { DbmlParseJob, DbmlParseResult } from './dbmlParseJob';
-import type { DbmlParsePool, ParseCancellation } from './dbmlParsePool';
+import { ParseCancellation, type DbmlParsePool, type ParsePriority } from './dbmlParsePool';
 import { createLogger } from './logger';
 import { formatBytes, formatMs, startSpan, type Span } from './trace';
 
@@ -60,6 +60,64 @@ export interface PrefetchLibrary {
  */
 export const PREFETCH_MIN_BYTES = 256 * 1024;
 
+/**
+ * How long a prefetch waits with no job finishing before it stops waiting
+ * and leaves what is left to the caller's own reads in the host thread. A
+ * prefetch can only make a read faster: workers that are starved, stuck or
+ * slower than this (the 3 MB, 31,000-Ref relationships file parses in 0.5 s
+ * here and 2.5–9 s on a slow stand-in) never hold an open's loading screen.
+ */
+export const PREFETCH_STALL_MS = 30_000;
+
+/** The timers a stall guard runs on (tests pass fakes). */
+export interface StallTimers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const realTimers: StallTimers = {
+  setTimeout: (fn, ms) => {
+    const handle = setTimeout(fn, ms);
+    (handle as { unref?: () => void }).unref?.();
+    return handle;
+  },
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** What a prefetch's waits are bounded by. */
+export interface StallOptions {
+  /** No job finished for this long: stop waiting ({@link PREFETCH_STALL_MS}; 0 or Infinity: never). */
+  stallMs?: number;
+  /** Told once when the prefetch stopped waiting for that reason. */
+  onStall?: () => void;
+  /** The clock (tests). */
+  timers?: StallTimers;
+}
+
+/**
+ * Wait until no diagram open's job is queued or running in `pool`
+ * (`whenOpensDone`), for at most `stallMs`, or until `cancellation` ends:
+ * background work that reads the whole library starts after the opens, never
+ * beside them on a machine where they would share its few cores. Never throws.
+ */
+export function waitForOpens(pool: Pick<DbmlParsePool, 'whenOpensDone'>, options: { cancellation?: ParseCancellation } & StallOptions = {}): Promise<void> {
+  const timers = options.timers ?? realTimers;
+  const stallMs = options.stallMs ?? PREFETCH_STALL_MS;
+  return new Promise<void>((resolve) => {
+    let handle: unknown;
+    let finished = false;
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      if (handle !== undefined) timers.clearTimeout(handle);
+      resolve();
+    };
+    if (stallMs > 0 && Number.isFinite(stallMs)) handle = timers.setTimeout(finish, stallMs);
+    options.cancellation?.onCancel(finish);
+    pool.whenOpensDone().then(finish, finish);
+  });
+}
+
 /** What one step of a prefetch has done, for the canvas's `loading` message. */
 export interface PrefetchProgress {
   readonly step: 'relationships' | 'tables';
@@ -82,16 +140,43 @@ export async function prefetchReadings(
   library: Pick<PrefetchLibrary, 'acceptReading'>,
   pool: DbmlParsePool,
   jobs: readonly DbmlParseJob[],
-  options: { cancellation?: ParseCancellation; onDone?: (done: number, total: number) => void } = {},
+  options: { cancellation?: ParseCancellation; onDone?: (done: number, total: number) => void; priority?: ParsePriority } & StallOptions = {},
 ): Promise<number> {
   let done = 0;
   let accepted = 0;
-  await Promise.all(jobs.map(async (job) => {
-    const result = await pool.parse(job, options.cancellation);
-    if (result && !options.cancellation?.cancelled && library.acceptReading(result)) accepted++;
-    done++;
-    options.onDone?.(done, jobs.length);
-  }));
+  if (jobs.length === 0) return 0;
+  // Its own cancellation, ended by the caller's or by a stall: either way every wait below resolves at once,
+  // and the queued jobs nobody else waits for are dropped.
+  const waiting = new ParseCancellation();
+  options.cancellation?.onCancel(() => waiting.cancel());
+  const timers = options.timers ?? realTimers;
+  const stallMs = options.stallMs ?? PREFETCH_STALL_MS;
+  let guard: unknown;
+  const arm = (): void => {
+    if (guard !== undefined) timers.clearTimeout(guard);
+    guard = undefined;
+    if (waiting.cancelled || !(stallMs > 0) || !Number.isFinite(stallMs)) return;
+    guard = timers.setTimeout(() => {
+      guard = undefined;
+      if (waiting.cancelled) return;
+      waiting.cancel();
+      options.onStall?.();
+    }, stallMs);
+  };
+  // Background work starts after the opens' jobs (bounded like any wait here).
+  if (options.priority === 'background') await waitForOpens(pool, { cancellation: waiting, stallMs, timers });
+  arm();
+  try {
+    await Promise.all(jobs.map(async (job) => {
+      const result = await pool.parse(job, waiting, options.priority ?? 'open');
+      if (result && !waiting.cancelled && library.acceptReading(result)) accepted++;
+      done++;
+      arm();
+      options.onDone?.(done, jobs.length);
+    }));
+  } finally {
+    if (guard !== undefined) timers.clearTimeout(guard);
+  }
   return accepted;
 }
 
@@ -107,14 +192,15 @@ export async function prefetchPlan(
   library: Pick<PrefetchLibrary, 'acceptReading'>,
   pool: DbmlParsePool,
   plan: ReadonlyArray<{ readonly job: DbmlParseJob; readonly size: number }>,
-  options: { cancellation?: ParseCancellation; minBytes?: number; reason?: string } = {},
+  options: { cancellation?: ParseCancellation; minBytes?: number; reason?: string; priority?: ParsePriority } & StallOptions = {},
 ): Promise<boolean> {
   if (!pool.available()) return false;
   const bytes = plan.reduce((sum, item) => sum + item.size, 0);
   if (bytes < (options.minBytes ?? PREFETCH_MIN_BYTES)) return false;
   const jobs = [...plan].sort((a, b) => b.size - a.size).map((item) => item.job);
   const logged = prefetchSpan(pool, options.reason ?? 'a whole-library read', jobs.length, bytes);
-  const accepted = await prefetchReadings(library, pool, jobs, options.cancellation ? { cancellation: options.cancellation } : {});
+  const { minBytes: _minBytes, reason: _reason, ...rest } = options;
+  const accepted = await prefetchReadings(library, pool, jobs, { priority: 'background', ...rest });
   logged.end(accepted);
   return true;
 }
@@ -125,7 +211,10 @@ export async function prefetchPlan(
  * at once; then, from the relationships readings, the tables at the other
  * end of the Refs the members may own (`farEndReadPlan`). Nothing when the
  * pool is unavailable or fewer than `minBytes` are still to parse (the
- * open is fast in the host thread). Returns whether it used the pool.
+ * open is fast in the host thread). Its jobs go ahead of any background work
+ * queued in the pool. Returns whether it used the pool: false too when it
+ * stopped waiting because no job finished for `stallMs` (the open then reads
+ * what is left in the host thread, as without a pool).
  * `onProgress` is told each step's start and progress, in order: never a
  * smaller `done` within a step.
  */
@@ -133,7 +222,7 @@ export async function prefetchForOpen(
   library: PrefetchLibrary,
   pool: DbmlParsePool,
   members: ReadonlyArray<{ readonly name: string; readonly filePath?: string }>,
-  options: { cancellation?: ParseCancellation; minBytes?: number; onProgress?: (progress: PrefetchProgress) => void } = {},
+  options: { cancellation?: ParseCancellation; minBytes?: number; onProgress?: (progress: PrefetchProgress) => void } & StallOptions = {},
 ): Promise<boolean> {
   if (!pool.available() || members.length === 0) return false;
   const planStarted = performance.now();
@@ -144,13 +233,29 @@ export async function prefetchForOpen(
   const logged = prefetchSpan(pool, `a diagram of ${members.length} table(s)`, plan.tables.length + plan.relationships.length, bytes);
   logged.span.count('ms to plan', Math.round(performance.now() - planStarted));
   logged.span.step(`${plan.relationships.length} relationships file(s)`);
+  // Ended by the caller's cancellation, or by either step's stall: then every wait below resolves at once.
+  const waiting = new ParseCancellation();
+  cancellation?.onCancel(() => waiting.cancel());
+  let stalled = false;
+  const stall: StallOptions = {
+    ...(options.stallMs !== undefined ? { stallMs: options.stallMs } : {}),
+    ...(options.timers ? { timers: options.timers } : {}),
+    onStall: () => {
+      if (stalled) return;
+      stalled = true;
+      waiting.cancel();
+      options.onStall?.();
+    },
+  };
 
   // The relationships files first (the longest parses, and the far ends wait for them), then the members'
   // tables beside them; the tables are counted in the tables step.
   options.onProgress?.({ step: 'relationships', done: 0, total: plan.relationships.length });
   const relationships = prefetchReadings(library, pool, plan.relationships.map((item) => item.job), {
-    cancellation,
-    onDone: (done, total) => options.onProgress?.({ step: 'relationships', done, total }),
+    cancellation: waiting,
+    priority: 'open',
+    ...stall,
+    onDone: (done, total) => { if (!waiting.cancelled) options.onProgress?.({ step: 'relationships', done, total }); },
   });
   let tablesDone = 0;
   const tableJobs = new Map<string, DbmlParseJob>();
@@ -159,14 +264,19 @@ export async function prefetchForOpen(
   let tablesStep = false;
   const tableDone = (): void => {
     tablesDone++;
-    if (tablesStep) options.onProgress?.({ step: 'tables', done: tablesDone, total: tablesTotal });
+    if (tablesStep && !waiting.cancelled) options.onProgress?.({ step: 'tables', done: tablesDone, total: tablesTotal });
   };
-  const memberTables = prefetchReadings(library, pool, [...tableJobs.values()], { cancellation, onDone: tableDone });
+  const memberTables = prefetchReadings(library, pool, [...tableJobs.values()], { cancellation: waiting, priority: 'open', ...stall, onDone: tableDone });
 
   await relationships;
   if (cancellation?.cancelled) {
     logged.span.end('cancelled');
     return true;
+  }
+  if (stalled) {
+    await memberTables;
+    logged.span.end('stopped waiting: no file finished in time, the rest is read in the extension host');
+    return false;
   }
 
   logged.span.step('planning the tables at the other end of its Refs');
@@ -176,7 +286,7 @@ export async function prefetchForOpen(
   tablesStep = true;
   options.onProgress?.({ step: 'tables', done: tablesDone, total: tablesTotal });
   logged.span.step(`${tablesTotal} table file(s)`);
-  await Promise.all([memberTables, prefetchReadings(library, pool, farEnds, { cancellation, onDone: tableDone })]);
+  await Promise.all([memberTables, prefetchReadings(library, pool, farEnds, { cancellation: waiting, priority: 'open', ...stall, onDone: tableDone })]);
   logged.end();
-  return true;
+  return !stalled || cancellation?.cancelled === true;
 }

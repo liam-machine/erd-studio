@@ -18,6 +18,7 @@
  */
 
 import { TABLE_NAME_PATTERN, sameName } from '../types/naming';
+import { ADD_EXISTING_TABLES_LABEL } from '../types/canvasLabels';
 
 /** A domain file that references the duplicated name. */
 export interface SubjectAreaReference {
@@ -124,7 +125,7 @@ export function describeDuplicateFix(plan: DuplicateFixPlan, fromLabel: string, 
     lines.push('', `Repointed to ${plan.newName} (${plan.folder} diagrams):`);
     lines.push(...plan.repoint.map((r) => `  • ${r.layer}/${r.domain}`));
   } else {
-    lines.push('', `No diagram uses this copy yet: add ${plan.newName} to a diagram with "Add Existing Tables".`);
+    lines.push('', `No diagram uses this copy yet: add ${plan.newName} to a diagram with "${ADD_EXISTING_TABLES_LABEL}".`);
   }
   if (plan.keep.length > 0) {
     lines.push('', `Still using "${plan.name}":`);

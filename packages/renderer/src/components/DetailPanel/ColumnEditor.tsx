@@ -231,7 +231,7 @@ export function ColumnEditor({ modelName, columns, readOnly, modelRole, fields, 
   // New column template for when user clicks "Add Column"
   const newColumnTemplate: DisplayColumn = {
     name: '',
-    dataType: 'STRING',
+    dataType: fields?.dataTypes?.[0]?.type ?? 'STRING',
     description: '',
     isPrimaryKey: false,
     isForeignKey: false,

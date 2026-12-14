@@ -806,6 +806,10 @@ columns:
     type: yes-no
     filled_by: dbt
 left_out: [dimension, metrics]     # dbt meta: keys that are another tool's settings
+data_types:                        # optional: the data types a column can be given
+  short_string: varchar(10)        # a name the type list shows: the type written to the file
+  long_string: varchar(255)
+  money: decimal(18,2)
 ```
 
 | Key | Meaning |
@@ -821,6 +825,7 @@ left_out: [dimension, metrics]     # dbt meta: keys that are another tool's sett
 | `filled_by` | `anyone` (the default: people or the AI), `people` (an assistant writes only a value the user gives it) or `dbt` (copied from the dbt model's `meta:`, never typed in; with no value in dbt, nothing is written). A hint for people and assistants: the canvas edits every field the same way |
 | `show_for` | `all` (the default), `dimensions` or `facts`, read from the table's role (dimensions: `conformed-dim`, `domain-dim`, `gold-dim`, `reference`; facts: the five fact roles). A table with no role shows both. A field with a value always shows |
 | `left_out` | dbt `meta:` keys that are another tool's settings, never copied or offered. A table that has one still shows it |
+| `data_types` | Optional. The data types a column can be given: `<name>: <type>`, in the order the canvas lists them. With at least one, the column type list (on a table, in the Detail panel, in New Table) offers these **in place of** the built-in types; without the section it offers the built-in ones. Picking `short_string` writes `varchar(10)` to the table file, and the canvas shows `varchar(10)`: the name is only how the list offers it. A list works too, where an entry is a type on its own (`- decimal(18,2)`) or one `name: type` pair. The type list always has a box for any other type, and a column keeps whatever type its file already has. Quote a type that holds a colon and a space (`"struct<a: int>"`) or starts with a symbol, as YAML needs. Still read: a file without it, exactly as before; a release before `data_types` ignores the section |
 
 **The built-in fields** (`role`, `grain` and the column flags are the settings of the same names; the text fields are the YAML `rationale` keys):
 
@@ -846,6 +851,7 @@ left_out: [dimension, metrics]     # dbt meta: keys that are another tool's sett
 - **Where values live.** A `.dbml` table holds one quoted setting per field that has a value, `<key>: '<value>'`, on the `Table` line or on the column ([Table file](#table-file-layertablesschemanamedbml)); an empty field is not written. A YAML table keeps the built-in text fields in `rationale:` (camelCase keys) and every other field in `meta:` ([Metadata](#metadata-meta)).
 - **Reserved names** can never be a field's key: DBML's own settings (`note`, `headercolor`, `color`, `pk`, `primary key`, `unique`, `ref`, `not null`, `null`, `increment`, `default`, `name`, `type`, `check`, `update`, `delete`, …), ERD Studio's (`schema`, `alias`, `role`, `grain`, `foreign_key`, `natural_key`, `scd_type`, `additive_type`, `meta_json`, `linked_table`, `json`, `dbml`), `constructor` and `__proto__`, and anything starting `erd_`, `rationale_` or `meta_`.
 - **Nothing is hidden.** A field with a value always shows, on the list or not: a retired field marked **Retired**, any other setting or `meta` key under **Not in your list**. Removing a field from the list never deletes a value.
+- **On the canvas.** A mistake in the file is said in the strip above the diagram, with the line to open: a file that does not read (the canvas then shows the built-in fields and data types until it is fixed), or an entry that is skipped. Warnings are only in `doctor`.
 - **Checks.** `erd-studio doctor` reports the file's problems (`erd.fields`: a reserved, misspelt or duplicated key is an error, with the next step `fix-fields-file`; a name that is not a built-in is a warning naming the closest one) and the values' (a choice value outside its list, a field under two spellings, old spellings, retired fields, fields the list does not name). With a custom `erdStudio.semanticDir`, the file is `<that folder>/fields.yml`.
 - **Updates.** A new release never edits the file: a bare name picks up a built-in's improved wording, a reworded built-in keeps yours, and a new built-in is not added to your list. With no file, the current release's starting set applies, so writing the file pins your choice.
 

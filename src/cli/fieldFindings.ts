@@ -47,6 +47,7 @@ import {
   type MetaValue,
   type SemanticTable,
 } from '@erd-studio/core';
+import { quotedDataTypeHint } from '../services/fieldsFileHint';
 import { readFieldsFile, type FieldsReading } from '../services/fieldsService';
 import type { CliContext } from './context';
 
@@ -102,6 +103,8 @@ export interface FieldsSummary {
   columns: string[];
   /** The dbt meta keys the list never copies. */
   leftOut: string[];
+  /** The data types the list offers for a column (fields.yml's `data_types:`); absent when it lists none. */
+  dataTypes?: Array<{ name: string; type: string }>;
   problems: FieldFinding[];
 }
 
@@ -216,10 +219,12 @@ export function summariseFields(reading: FieldsReading, fieldsFile: string, tabl
 
   // ── fields.yml's own problems, in file order ───────────────────────────
   for (const p of reading.problems as readonly FieldsFileProblem[]) {
+    // The canvas's note gives the same hint for an unquoted `struct<a: int>` (#423).
+    const hint = p.code === 'fieldsYamlInvalid' && !p.mergeConflict ? quotedDataTypeHint(reading.text, p.line) : undefined;
     problems.push({
       code: p.code,
       severity: p.severity,
-      message: p.message,
+      message: hint === undefined ? p.message : `${p.message} ${hint}`,
       file: fieldsFile,
       ...(p.line !== undefined ? { line: p.line } : {}),
       ...(p.key !== undefined ? { key: p.key } : {}),
@@ -377,6 +382,7 @@ export function summariseFields(reading: FieldsReading, fieldsFile: string, tabl
     tables: list.tables.map((d) => d.key),
     columns: list.columns.map((d) => d.key),
     leftOut: [...list.leftOut],
+    ...(list.dataTypes ? { dataTypes: list.dataTypes.map((entry) => ({ ...entry })) } : {}),
     problems,
   };
 }

@@ -125,17 +125,30 @@ function orient(op: string, left: RefEnd, right: RefEnd): Oriented | null {
  * DBML parser unless a test passes another.
  */
 export function readRelationshipsDbml(rawText: string, parser: DbmlParserModule = PINNED_PARSER): DbmlRelationshipsReading {
+  return readRelationshipsParsed(rawText, parser).reading;
+}
+
+/**
+ * {@link readRelationshipsDbml}, with the syntax tree its one parse made
+ * (when the file parsed without a syntax error), so a writer that also
+ * needs the tree of the same text (`editRelationshipsDbml`) does not parse
+ * a large file a second time (#397). Internal to core: never exported from
+ * the package.
+ */
+export function readRelationshipsParsed(rawText: string, parser: DbmlParserModule = PINNED_PARSER): { reading: DbmlRelationshipsReading; parsed?: ReadFile } {
   const text = stripBom(rawText);
   const problems: DbmlProblem[] = [];
   const conflict = findConflictMarkers(text);
   if (conflict !== null) {
     return {
-      readable: false,
-      refs: [],
-      problems: [{
-        line: conflict, severity: 'error', mergeConflict: true, code: 'mergeConflict',
-        message: `The relationships file has unresolved git merge conflicts (first at line ${conflict}); resolve them in the file. No relationship is read from it until then.`,
-      }],
+      reading: {
+        readable: false,
+        refs: [],
+        problems: [{
+          line: conflict, severity: 'error', mergeConflict: true, code: 'mergeConflict',
+          message: `The relationships file has unresolved git merge conflicts (first at line ${conflict}); resolve them in the file. No relationship is read from it until then.`,
+        }],
+      },
     };
   }
   let compiled: ReadFile;
@@ -143,21 +156,25 @@ export function readRelationshipsDbml(rawText: string, parser: DbmlParserModule 
     compiled = parseSyntax(text, parser);
   } catch (err) {
     return {
-      readable: false,
-      refs: [],
-      problems: [{ severity: 'error', code: 1000, message: `The DBML parser stopped: ${err instanceof Error ? err.message : String(err)}` }],
+      reading: {
+        readable: false,
+        refs: [],
+        problems: [{ severity: 'error', code: 1000, message: `The DBML parser stopped: ${err instanceof Error ? err.message : String(err)}` }],
+      },
     };
   }
   const syntax = compiled.errors.filter((d) => d.errorClass === 'syntax').sort((a, b) => a.start - b.start);
   if (syntax.length > 0) {
     const d = syntax[0];
     return {
-      readable: false,
-      refs: [],
-      problems: [{
-        line: d.line, column: d.column, code: d.code, severity: 'error',
-        message: `Line ${d.line}, column ${d.column}: ${d.message} [${d.code}]. No relationship is read from the file until it is fixed.`,
-      }],
+      reading: {
+        readable: false,
+        refs: [],
+        problems: [{
+          line: d.line, column: d.column, code: d.code, severity: 'error',
+          message: `Line ${d.line}, column ${d.column}: ${d.message} [${d.code}]. No relationship is read from the file until it is fixed.`,
+        }],
+      },
     };
   }
 
@@ -167,13 +184,16 @@ export function readRelationshipsDbml(rawText: string, parser: DbmlParserModule 
   const uses = useImportsOf(compiled);
   const useTables = useTablesOf(compiled);
   return {
-    readable: true,
-    refs,
-    problems,
-    ...(pending.length > 0 ? { pending } : {}),
-    ...(otherElements.length > 0 ? { otherElements } : {}),
-    ...(uses.length > 0 ? { uses } : {}),
-    ...(useTables.length > 0 ? { useTables } : {}),
+    reading: {
+      readable: true,
+      refs,
+      problems,
+      ...(pending.length > 0 ? { pending } : {}),
+      ...(otherElements.length > 0 ? { otherElements } : {}),
+      ...(uses.length > 0 ? { uses } : {}),
+      ...(useTables.length > 0 ? { useTables } : {}),
+    },
+    parsed: compiled,
   };
 }
 

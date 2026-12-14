@@ -16,6 +16,9 @@
  * columns:
  *   - natural_key
  * left_out: [dimension, metrics]
+ * data_types:                  # optional: the column types the project offers
+ *   short_string: varchar(10)  # the name the drop-down lists: the type it writes
+ *   money: decimal(18,2)
  * ```
  *
  * Reading never fails: every problem is reported as a
@@ -24,7 +27,9 @@
  * missing `tables:` (or `columns:`) gives the starting set's fields for that
  * scope; `tables: []` (or a bare `tables:`) means none. No `version:` is 1;
  * a newer one is read for what this core understands. Unknown top-level keys
- * and unknown entry keys are ignored.
+ * and unknown entry keys are ignored. `data_types:` is a map of name to type
+ * (or a list whose entries are a type on its own, or a one-pair map), read
+ * in file order into `dataTypes`; with no entry that reads, there is none.
  *
  * Read from repositories ERD Studio does not control, so anchors and aliases
  * are followed one at a time against the optional `maxNodes` / `maxChars`
@@ -43,7 +48,9 @@ import {
   FIELD_TYPES,
   STARTING_FIELD_LIST,
   builtInField,
+  cleanDataTypeText,
   reservedFieldKeyReason,
+  type FieldDataType,
   type FieldDefinition,
   type FieldFilledBy,
   type FieldList,
@@ -78,6 +85,7 @@ export const FIELDS_FILE_VERSION = 1;
  * - `fieldsVersionNewer` (warning): `version:` newer than {@link FIELDS_FILE_VERSION}.
  * - `fieldsVersionInvalid` (warning): `version:` is not a whole number of at least 1 — read as 1.
  * - `fieldsPropertyInvalid` (warning): a `label` or `guidance` that is not text — ignored.
+ * - `fieldsDataTypeInvalid` (error): an entry under `data_types:` with no name, no type, a type that is not one line of text, or a name listed twice — skipped.
  */
 export type FieldsFileProblemCode =
   | 'fieldsYamlInvalid'
@@ -95,7 +103,8 @@ export type FieldsFileProblemCode =
   | 'fieldsRetiredListed'
   | 'fieldsVersionNewer'
   | 'fieldsVersionInvalid'
-  | 'fieldsPropertyInvalid';
+  | 'fieldsPropertyInvalid'
+  | 'fieldsDataTypeInvalid';
 
 /** Every {@link FieldsFileProblemCode}. */
 export const FIELDS_FILE_PROBLEM_CODES: readonly FieldsFileProblemCode[] = Object.freeze([
@@ -115,6 +124,7 @@ export const FIELDS_FILE_PROBLEM_CODES: readonly FieldsFileProblemCode[] = Objec
   'fieldsVersionNewer',
   'fieldsVersionInvalid',
   'fieldsPropertyInvalid',
+  'fieldsDataTypeInvalid',
 ] as FieldsFileProblemCode[]);
 
 /**
@@ -148,6 +158,7 @@ class BudgetExceeded extends Error {
 
 const SECTION_NAMES: Readonly<Record<FieldScope, string>> = { table: 'tables', column: 'columns' };
 const LEFT_OUT = 'left_out';
+const DATA_TYPES = 'data_types';
 const FIXED_BUILT_IN_PROPERTIES = ['type', 'values', 'show_for', 'home'] as const;
 
 /** Reading state: budgets, alias targets and where each node starts. */
@@ -480,6 +491,59 @@ function readLeftOut(reader: Reader, node: unknown): string[] {
   return out;
 }
 
+/**
+ * The `data_types:` section: a map of name to type, or a list whose entries
+ * are a type on its own (its own name) or a one-pair map. An entry that does
+ * not read is reported and skipped; the first of two entries with one name
+ * is used.
+ */
+function readDataTypes(reader: Reader, node: unknown): FieldDataType[] {
+  const value = reader.deref(node);
+  if (value === null || (isScalar(value) && (value.value === null || value.value === undefined))) return [];
+  const out: FieldDataType[] = [];
+  const names = new Set<string>();
+  const skip = (at: unknown, message: string, key?: string): void =>
+    reader.problem('fieldsDataTypeInvalid', 'error', at, message, key);
+  const add = (at: unknown, rawName: string | null | undefined, rawType: string | null | undefined): void => {
+    const name = typeof rawName === 'string' ? cleanDataTypeText(rawName) : undefined;
+    if (name === undefined) {
+      skip(at, `An entry under ${DATA_TYPES}: needs a name on one line. It is skipped.`);
+      return;
+    }
+    const type = typeof rawType === 'string' ? cleanDataTypeText(rawType) : undefined;
+    if (type === undefined) {
+      skip(at, `${name}: a data type must be one line of text, such as varchar(10). It is skipped.`, name);
+      return;
+    }
+    if (names.has(name)) {
+      skip(at, `${name} is listed twice under ${DATA_TYPES}:. The first one is used; remove the other.`, name);
+      return;
+    }
+    names.add(name);
+    out.push({ name, type });
+  };
+  const addPairs = (map: { items: readonly { key: unknown; value: unknown }[] }): void => {
+    for (const pair of map.items) add(pair.key, reader.text(pair.key), reader.text(pair.value));
+  };
+  if (isMap(value)) {
+    addPairs(value);
+  } else if (isSeq(value)) {
+    for (const item of value.items) {
+      const entry = reader.deref(item);
+      if (isMap(entry) && entry.items.length > 0) {
+        addPairs(entry);
+      } else {
+        const text = isMap(entry) ? undefined : reader.text(item);
+        add(item, text, text);
+      }
+    }
+  } else {
+    reader.problem('fieldsSectionInvalid', 'error', node,
+      `${DATA_TYPES}: must be a map of a name to a data type, such as short_string: varchar(10). It is ignored.`);
+  }
+  return out;
+}
+
 function readVersion(reader: Reader, root: unknown): void {
   const node = reader.get(root, 'version');
   if (node === undefined) return;
@@ -550,6 +614,11 @@ export function parseFieldsText(text: string, opts: ParseFieldsOptions = {}): { 
     }
     const leftOut = reader.get(root, LEFT_OUT);
     if (leftOut !== undefined) list.leftOut = readLeftOut(reader, leftOut);
+    const dataTypesNode = reader.get(root, DATA_TYPES);
+    if (dataTypesNode !== undefined) {
+      const dataTypes = readDataTypes(reader, dataTypesNode);
+      if (dataTypes.length > 0) list.dataTypes = dataTypes;
+    }
     return { list, problems: reader.problems };
   } catch (err) {
     if (err instanceof BudgetExceeded) {
@@ -592,6 +661,8 @@ export function renderFieldsText(list: FieldList): string {
     columns: section(list.columns, 'column'),
   };
   if (list.leftOut.length > 0) data[LEFT_OUT] = [...list.leftOut];
+  // As pairs, so a name that is all digits keeps its place.
+  if (list.dataTypes && list.dataTypes.length > 0) data[DATA_TYPES] = new Map(list.dataTypes.map((entry) => [entry.name, entry.type]));
   const doc = new Document(data);
   visit(doc, {
     Pair: (_key, pair) => {

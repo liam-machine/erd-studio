@@ -65,6 +65,15 @@ import { GETTING_STARTED_CUES, GETTING_STARTED_TRANSCRIPT } from '../types/getti
 import { LOGICAL_GETTING_STARTED_CUES, LOGICAL_GETTING_STARTED_TRANSCRIPT } from '../types/gettingStartedLogicalTranscript';
 import type { RecommendedInstallResult } from '../types/harness';
 import { describeSkippedAssistantHook } from '../services/assistantHooks';
+import { HARNESS_TARGETS } from '../services/harnessService';
+import {
+  SET_UP_HELPER_TITLE,
+  harnessFailureNotice,
+  launcherFailureNotice,
+  setupCrashNotice,
+  type HarnessAttempt,
+  type HarnessFailureNotice,
+} from '../services/harnessFailureMessages';
 import {
   AI_ASSISTANTS,
   detectAssistants,
@@ -72,7 +81,7 @@ import {
   type AiAssistantId,
   type SkillHarnessTarget,
 } from '../types/aiAssistants';
-import type { CliLauncherInstallResult, CliLauncherOptions } from '../services/cliLauncherService';
+import { launcherPaths, type CliLauncherInstallResult, type CliLauncherOptions } from '../services/cliLauncherService';
 import { telemetry } from '../services/telemetryService';
 import { harnessFailureKeys, hookSkippedFeatures, welcomeFailureCode } from '../services/runtimeTelemetry';
 import { closedBlankFeature, lateReadyFeatures, ReadyWatch } from '../services/readyWatch';
@@ -640,6 +649,12 @@ export interface SetupAiHelperDeps {
   logicalOnly?: boolean;
   /** The Replace / Keep mine modal; undefined when dismissed. */
   confirmReplace(unmanaged: string[], targets: SkillHarnessTarget[]): Promise<ReplaceChoice>;
+  /**
+   * Install only the checking tool: Try Again after it alone failed (#415).
+   * The AI helper files are already in place, so they are not written again
+   * (nor is the Replace / Keep mine question asked again).
+   */
+  launcherOnly?: boolean;
 }
 
 export const SETUP_CANCELLED_MESSAGE = 'Setup cancelled. Nothing was changed.';
@@ -675,6 +690,31 @@ export function displayLauncherPath(absolute: string, homeDir: string): string {
 }
 
 /**
+ * Set Up My AI Helper's words for a failed install (#388), built as Update
+ * All's are: the folders installed in full before the failure are named as
+ * installed, the one that failed as not (or only partly) installed.
+ */
+export function setupFailureNotice(root: string, result: RecommendedInstallResult): HarnessFailureNotice {
+  const targetOf = (id: SkillHarnessTarget) => HARNESS_TARGETS.find((t) => t.id === id);
+  const labelOf = (id: SkillHarnessTarget) => targetOf(id)?.label ?? id;
+  const failed = result.failedTarget ? targetOf(result.failedTarget) : undefined;
+  const attempts: HarnessAttempt[] = [
+    ...(result.installedTargets ?? []).map((id) => ({ label: labelOf(id), ok: true })),
+    {
+      label: result.failedTarget ? labelOf(result.failedTarget) : 'AI',
+      ok: false,
+      ...(result.partial ? { partial: true } : {}),
+      ...(result.failedPath ? { failedPath: result.failedPath } : {}),
+      ...(result.errno ? { errno: result.errno } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(failed ? { filePath: path.join(root, ...failed.relativePath.split('/')) } : {}),
+    },
+  ];
+  // A notice is always built: the last attempt failed.
+  return harnessFailureNotice(attempts, { workspaceRoot: root, verb: 'install', title: SET_UP_HELPER_TITLE })!;
+}
+
+/**
  * The `setupAiHelper` flow (spec C.4), shared by the command and the panel:
  * install the Claude harness target (asking before replacing a hand-written
  * SKILL.md), then the helper launcher in `~/.erd-studio-cli`. A launcher
@@ -684,36 +724,9 @@ export async function runSetupAiHelper(deps: SetupAiHelperDeps): Promise<SetupOu
   const filesWritten: string[] = [];
   const assistants = deps.assistants;
   try {
-    let result = deps.harness.installRecommended(deps.root, { replaceUnmanaged: false, assistants });
-    if (result.status === 'needs-confirmation') {
-      telemetry.feature('setupHelperConflict');
-      const choice = await deps.confirmReplace(result.unmanaged, recommendedSkillTargets(assistants));
-      if (choice === undefined) {
-        telemetry.feature('setupHelperCancelled');
-        return { ok: false, filesWritten: [], message: SETUP_CANCELLED_MESSAGE };
-      }
-      result = choice === 'replace'
-        ? deps.harness.installRecommended(deps.root, { replaceUnmanaged: true, assistants })
-        : deps.harness.installRecommended(deps.root, { replaceUnmanaged: false, keepUnmanaged: true, assistants });
-    }
-    // AI helper hooks left out on purpose: why, and for which tool (B16; presence flags).
-    for (const key of hookSkippedFeatures(result.skippedHooks)) telemetry.featureOnce(key);
-    if (result.status === 'failed' || result.status === 'needs-confirmation') {
-      telemetry.error('setupHarnessFailed');
-      if (result.status === 'failed') {
-        const keys = harnessFailureKeys(result.failedTarget, result.errno);
-        for (const code of keys.errors) telemetry.error(code);
-        for (const key of keys.features) telemetry.feature(key);
-      }
-      return {
-        ok: false,
-        filesWritten: result.filesWritten,
-        message: `Couldn't install the setup guide: ${result.error ?? 'a hand-written skill is in the way'}.`,
-      };
-    }
-    filesWritten.push(...result.filesWritten);
-    if (result.status !== 'unchanged' && result.targets.includes('claude')) telemetry.feature('harnessInstallClaude');
-    if (result.status !== 'unchanged' && result.targets.includes('agents')) telemetry.feature('harnessInstallAgents');
+    const result = deps.launcherOnly ? undefined : await installHelperFiles(deps);
+    if (result && 'ok' in result) return result;
+    if (result) filesWritten.push(...result.filesWritten);
 
     const launched = await deps.launcher.install(deps.launcherOptions);
     filesWritten.push(...launched.filesWritten.map((p) => displayLauncherPath(p, deps.launcherOptions.homeDir)));
@@ -722,18 +735,20 @@ export async function runSetupAiHelper(deps: SetupAiHelperDeps): Promise<SetupOu
     if (!launched.runtimeVerified) telemetry.error('launcherRuntimeUnverified');
     if (!launched.ok) {
       telemetry.error('launcherInstallFailed');
-      return {
-        ok: false,
-        filesWritten,
-        message: `The setup guide is installed, but the checking tool couldn't be (${launched.error ?? 'unknown error'}). ` +
-          'Your assistant can still check your data model through the canvas, just less exactly.',
-      };
+      log.error(`[GettingStarted] The checking tool could not be installed: ${launched.error ?? '(no message)'}`);
+      // In words (#415): the folder that refused the write, or that the failure is ours, never the raw error.
+      const launcherRoot = launcherPaths(deps.launcherOptions.homeDir).root;
+      const notice = launcherFailureNotice(launched, {
+        launcherRoot,
+        shownRoot: displayLauncherPath(launcherRoot, deps.launcherOptions.homeDir),
+      });
+      return { ok: false, filesWritten, message: notice.message, failure: { ...failureOf(notice), retry: 'launcher' } };
     }
     telemetry.feature('setupAiHelper');
     // A safety check left out on purpose (a commented settings file, a script of the user's own) is said once, in plain words.
-    const skipped = (result.skippedHooks ?? []).map(describeSkippedAssistantHook).join(' ');
+    const skipped = (result?.skippedHooks ?? []).map(describeSkippedAssistantHook).join(' ');
     const ready = setupReadyMessage(assistants, { logicalOnly: deps.logicalOnly });
-    const message = result.status === 'unchanged' && filesWritten.length === 0
+    const message = result?.status === 'unchanged' && filesWritten.length === 0
       ? `Everything was already up to date. ${ready}`
       : ready;
     return {
@@ -743,12 +758,61 @@ export async function runSetupAiHelper(deps: SetupAiHelperDeps): Promise<SetupOu
     };
   } catch (err) {
     telemetry.error('setupFailed');
-    return {
-      ok: false,
-      filesWritten,
-      message: `Setup failed: ${err instanceof Error ? err.message : String(err)}`,
-    };
+    log.error('[GettingStarted] Set Up My AI Helper failed:', err);
+    // Ours, in words (#415): the error goes to the log and Send Feedback's report, never the message.
+    const notice = setupCrashNotice(err);
+    return { ok: false, filesWritten, message: notice.message, failure: failureOf(notice) };
   }
+}
+
+/** A failure notice's buttons and what they act on, as `SetupOutcome.failure` carries them. */
+function failureOf(notice: HarnessFailureNotice): NonNullable<SetupOutcome['failure']> {
+  return {
+    buttons: notice.buttons,
+    ...(notice.folder ? { folder: notice.folder } : {}),
+    ...(notice.feedback ? { feedback: notice.feedback } : {}),
+  };
+}
+
+/**
+ * Set Up's first step: the AI helper files, asking before replacing a
+ * hand-written SKILL.md. The install's result, or the outcome to return when
+ * it stopped there (cancelled, refused or failed).
+ */
+async function installHelperFiles(deps: SetupAiHelperDeps): Promise<RecommendedInstallResult | SetupOutcome> {
+  const assistants = deps.assistants;
+  let result = deps.harness.installRecommended(deps.root, { replaceUnmanaged: false, assistants });
+  if (result.status === 'needs-confirmation') {
+    telemetry.feature('setupHelperConflict');
+    const choice = await deps.confirmReplace(result.unmanaged, recommendedSkillTargets(assistants));
+    if (choice === undefined) {
+      telemetry.feature('setupHelperCancelled');
+      return { ok: false, filesWritten: [], message: SETUP_CANCELLED_MESSAGE };
+    }
+    result = choice === 'replace'
+      ? deps.harness.installRecommended(deps.root, { replaceUnmanaged: true, assistants })
+      : deps.harness.installRecommended(deps.root, { replaceUnmanaged: false, keepUnmanaged: true, assistants });
+  }
+  // AI helper hooks left out on purpose: why, and for which tool (B16; presence flags).
+  for (const key of hookSkippedFeatures(result.skippedHooks)) telemetry.featureOnce(key);
+  if (result.status === 'failed' || result.status === 'needs-confirmation') {
+    telemetry.error('setupHarnessFailed');
+    if (result.status === 'failed') {
+      const keys = harnessFailureKeys(result.failedTarget, result.errno);
+      for (const code of keys.errors) telemetry.error(code);
+      for (const key of keys.features) telemetry.feature(key);
+    }
+    if (result.status === 'needs-confirmation') {
+      return { ok: false, filesWritten: result.filesWritten, message: "Couldn't install the setup guide: a hand-written skill is in the way." };
+    }
+    // Said as Update All and Install AI Helper Files… say it (#388): the
+    // folder that refused the write, or that the failure is ours, never the raw error.
+    const notice = setupFailureNotice(deps.root, result);
+    return { ok: false, filesWritten: result.filesWritten, message: notice.message, failure: failureOf(notice) };
+  }
+  if (result.status !== 'unchanged' && result.targets.includes('claude')) telemetry.feature('harnessInstallClaude');
+  if (result.status !== 'unchanged' && result.targets.includes('agents')) telemetry.feature('harnessInstallAgents');
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -984,7 +1048,9 @@ export class GettingStartedPanel {
   /** Show a setup outcome (from the panel's button or the palette command) and refresh the cards. */
   async postSetupResult(outcome: SetupOutcome): Promise<void> {
     const groups = describeWrittenFiles(outcome.filesWritten, { logicalOnly: this.deps.logicalOnly === true });
-    this.post({ type: 'setupResult', payload: { ...outcome, groups } });
+    // The toast's buttons stay on the host: their folder is an absolute path.
+    const { failure: _failure, ...shown } = outcome;
+    this.post({ type: 'setupResult', payload: { ...shown, groups } });
     await this.postStatus();
   }
 

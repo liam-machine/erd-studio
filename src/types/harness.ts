@@ -81,4 +81,10 @@ export interface RecommendedInstallResult {
   failedTarget?: 'claude' | 'agents';
   /** `failed`: the failure's errno (`EACCES`, …) when it had one; never a path. */
   errno?: string;
+  /** `failed`: the file or folder the write was refused at (absolute), when the error named one (#388). */
+  failedPath?: string;
+  /** `failed`: whether the failed folder's install had already written or removed some of its files (#388). */
+  partial?: boolean;
+  /** `failed`: the folders this call installed in full before the one that failed (#388). */
+  installedTargets?: Array<'claude' | 'agents'>;
 }

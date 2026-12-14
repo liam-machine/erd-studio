@@ -41,7 +41,7 @@ import {
   topLevel,
   type AstNode,
 } from './parser.js';
-import { readRelationshipsDbml } from './readRelationships.js';
+import { readRelationshipsParsed } from './readRelationships.js';
 import { applyTextEdits, applyTextEditsTracked, attachedStart, closeCutGaps, cutEdit, eolOf, headerEnd, leadingCommentEnd, lineEndOf, nextLineStart, refuseOverlaps, type TextEdit } from './splice.js';
 
 /** One relationship unit: a Ref line (a composite is one unit), canonical (`from` is the foreign-key table). */
@@ -620,7 +620,8 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
     return stored.relationships.map((r) => ({ ...r, fromModel: owner, toModel: target }));
   };
   if (oldText !== null) {
-    const reading = readRelationshipsDbml(text, parser);
+    // One parse of the old text: its reading, and the tree the splice below works on (#397).
+    const { reading, parsed } = readRelationshipsParsed(text, parser);
     if (edit.identify) {
       const identify = edit.identify;
       const folder = dirnamePosix(file);
@@ -674,9 +675,9 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
       const where = problem?.line !== undefined && !/^line \d/i.test(message) ? `line ${problem.line}: ` : '';
       refuse(file, `Fix the DBML in ${file} first (${where}${message}). ERD Studio never rewrites a file it cannot read.`, problem?.line);
     }
-    // The tree alone, as `readRelationshipsDbml` just read it (a lex and parse: binding a large file's
-    // `use` lines is most of a compile, and a compile would be kept in the compile cache).
-    ast = parseSyntax(text, parser).ast;
+    // The tree the reading was made from (a lex and parse, no binding: binding a large file's `use`
+    // lines is most of a compile, and a compile would be kept in the compile cache).
+    ast = (parsed ?? parseSyntax(text, parser)).ast;
     const refNodes = new Map<number, AstNode>();
     for (const node of topLevel(ast)) if (lower(elementType(node) ?? '') === 'ref') refNodes.set(node.start, node);
     for (const stored of reading.refs) {
@@ -748,7 +749,22 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
   type KeptInput = Omit<Kept, 'keyBefore'>;
   const touched = new Set<string>();
   const renamedEnd = (names: readonly string[]): boolean => names.some((n) => renamed.has(lower(n)) || isRequalified(n));
-  const unmatched = (test: (d: RefUnit) => boolean): RefUnit | undefined => desired.find((d) => !matched.has(d) && test(d));
+  // The desired units by their ends key and by their identity key, each list in `desired`'s order, so finding
+  // the first unmatched unit with a key is a lookup, not a scan of every desired unit with both keys worked
+  // out again for each of the file's Refs (#397: a Delete Table lists every owner of a Ref to the table, and
+  // a 30,000-Ref file made that seconds). The same unit as `desired.find` in order; `desired` gains units
+  // only after this loop (pending lines turning live), which do not use these.
+  const byEnds = new Map<string, RefUnit[]>();
+  const byIdentity = new Map<string, RefUnit[]>();
+  for (const d of desired) {
+    const ends = endsKey(d);
+    const identity = identityKey(d);
+    (byEnds.get(ends) ?? byEnds.set(ends, []).get(ends)!).push(d);
+    (byIdentity.get(identity) ?? byIdentity.set(identity, []).get(identity)!).push(d);
+  }
+  const firstUnmatched = (list: readonly RefUnit[] | undefined): RefUnit | undefined => list?.find((d) => !matched.has(d));
+  const unmatchedEnds = (unit: RefUnit): RefUnit | undefined => (byEnds.size === 0 ? undefined : firstUnmatched(byEnds.get(endsKey(unit))));
+  const unmatchedIdentity = (unit: RefUnit): RefUnit | undefined => (byIdentity.size === 0 ? undefined : firstUnmatched(byIdentity.get(identityKey(unit))));
 
   for (const entry of current) {
     // A bare `-` whose orientation is not settled reads the way a desired unit has it, if one does.
@@ -758,7 +774,7 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
     let unit = withRenamedColumns(read);
     if (entry.alt) {
       const altUnit = withRenamedColumns(entry.alt.unit);
-      if (!unmatched((d) => endsKey(d) === endsKey(unit)) && unmatched((d) => endsKey(d) === endsKey(altUnit))) {
+      if (!unmatchedEnds(unit) && unmatchedEnds(altUnit)) {
         read = entry.alt.unit;
         unit = altUnit;
         spelledNames = entry.alt.spelledNames;
@@ -769,7 +785,7 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
     const keyBefore = refUnitSortKey({ ...read, from: spelledNames[0], to: spelledNames[1] });
     const keep = (k: KeptInput): void => { kept.push({ ...k, keyBefore }); };
     const touch = (...names: string[]): void => { for (const n of [...c.spelledNames, ...names]) touched.add(lower(n)); };
-    const identical = unmatched((d) => identityKey(d) === identityKey(c.unit));
+    const identical = unmatchedIdentity(c.unit);
     if (identical) {
       // The same link, cardinality and role: its bytes stay (re-spelled only where an end was renamed).
       matched.add(identical);
@@ -777,7 +793,7 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
       if (respell) touch(c.unit.from, c.unit.to);
       continue;
     }
-    const same = unmatched((d) => endsKey(d) === endsKey(c.unit));
+    const same = unmatchedEnds(c.unit);
     if (same) {
       // Same ends and pairs, another cardinality or role: rewritten in place, in the file's own pair order.
       matched.add(same);
@@ -787,7 +803,7 @@ function editRelationships(oldText: string | null, edit: RelationshipsFileEdit):
       continue;
     }
     const hint = edit.columnChanges?.get(entry.line);
-    const becomes = hint ? unmatched((d) => identityKey(d) === identityKey({ ...hint, from: canonical(hint.from), to: canonical(hint.to) })) : undefined;
+    const becomes = hint ? unmatchedIdentity({ ...hint, from: canonical(hint.from), to: canonical(hint.to) }) : undefined;
     if (becomes) {
       // A column change the planner matched to this Ref: rewritten where it is, its settings and comment kept.
       matched.add(becomes);

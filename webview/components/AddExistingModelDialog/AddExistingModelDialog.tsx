@@ -33,6 +33,7 @@ import { useEditorStore } from '../../store/editorStore';
 import { useSend } from '../../hooks/useMessageBus';
 import type { ExistingTablePreview, ManifestModelPreview } from '../../../src/types/display';
 import { ADD_EXISTING_TABLES_LIMIT } from '../../../src/types/messages';
+import { ADD_EXISTING_TABLES_LABEL } from '../../../src/types/canvasLabels';
 import './AddExistingModelDialog.css';
 
 // ---------------------------------------------------------------------------
@@ -257,7 +258,7 @@ export function AddExistingTableDialog() {
     return (
       <Panel position="top-center" className="add-existing-model-dialog">
         <div className="add-existing-model-dialog__header">
-          <h3 className="add-existing-model-dialog__title">Add Existing Tables</h3>
+          <h3 className="add-existing-model-dialog__title">{ADD_EXISTING_TABLES_LABEL}</h3>
           <button
             className="add-existing-model-dialog__close"
             onClick={handleClose}
@@ -310,7 +311,7 @@ export function AddExistingTableDialog() {
     >
       {/* Header */}
       <div className="add-existing-model-dialog__header">
-        <h3 className="add-existing-model-dialog__title">Add Existing Tables</h3>
+        <h3 className="add-existing-model-dialog__title">{ADD_EXISTING_TABLES_LABEL}</h3>
         <button
           className="add-existing-model-dialog__close"
           onClick={handleClose}

@@ -287,12 +287,19 @@ export interface HandlerFailureContext {
   applied?: boolean;
   /** The project folder, to name a folder that may not be written. */
   workspaceRoot?: string;
+  /**
+   * A refusal that is ERD Studio's own bug (the sample-rows safety net,
+   * #409): its own words, with Send Feedback, and Open File on `openFile`
+   * when the host found the file (relative to the workspace folder).
+   */
+  ownRefusal?: { openFile?: { file: string; line?: number } };
 }
 
-/** A handler failure's toast: its words and, when the failure is ours, Send Feedback's prefill. */
+/** A handler failure's toast: its words and, when the failure is ours, Send Feedback's prefill (and Open File's file, #409). */
 export interface HandlerFailureToast {
   message: string;
   feedback?: FeedbackPrefill;
+  openFile?: { file: string; line?: number };
 }
 
 /** `while …` / `after …` for each stage of an edit that had not been applied. */
@@ -323,6 +330,16 @@ const STAGE_DOING: Readonly<Record<EditStage, string>> = {
 export function handlerFailureMessage(err: unknown, words: HandlerFailureWords, ctx: HandlerFailureContext): HandlerFailureToast {
   const raw = err instanceof Error ? err.message : String(err);
   const labelled = (text: string): string => (words.label ? `${words.label}: ${text}` : text);
+  if (ctx.ownRefusal) {
+    // Its words already say it is a bug in ERD Studio and how to make the edit by hand (#409).
+    const doing = ctx.stage !== undefined ? STAGE_DOING[ctx.stage] : (words.doing ?? 'while making the change');
+    const feedback = feedbackPrefill(words.title, doing, err);
+    return {
+      message: labelled(raw),
+      feedback: words.reportNote ? { ...feedback, description: `${feedback.description}\n\n${redactPaths(words.reportNote)}` } : feedback,
+      ...(ctx.ownRefusal.openFile ? { openFile: ctx.ownRefusal.openFile } : {}),
+    };
+  }
   if (ctx.explained) return { message: labelled(raw) };
   // Only while nothing had been applied: after that, what matters is that the change was made.
   const write = ctx.applied === true ? 'other' : classifyWriteFailure(err);

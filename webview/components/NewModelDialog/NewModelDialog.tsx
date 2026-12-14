@@ -25,6 +25,7 @@ import type { ColumnDef, DesignTable, TableRole, TableTemplate } from '../../../
 import { COLUMN_NAME_PATTERN, COLUMN_NAME_RULE, TABLE_NAME_PATTERN, findDuplicateNames, sameName } from '../../../src/types/naming';
 import { SCHEMA_FOLDER_RULE, isSchemaFolderName, newTablePathPreview } from '../../../src/types/schemaFolder';
 import type { DisplaySubjectArea } from '../../../src/types/display';
+import { ADD_EXISTING_TABLES_LABEL } from '../../../src/types/canvasLabels';
 import './NewModelDialog.css';
 
 // ---------------------------------------------------------------------------
@@ -96,7 +97,7 @@ function validateForm(
     // The model library (logical-models/) is shared across domains — a new
     // model must not overwrite one another domain already uses.
     const existing = libraryModelNames.find((n) => sameName(n, modelName));
-    errors.modelName = `Table "${existing}" already exists in the Table Library — use "Add Existing Tables" instead`;
+    errors.modelName = `Table "${existing}" already exists in the Table Library — use "${ADD_EXISTING_TABLES_LABEL}" instead`;
   }
 
   // Bridge entity validation (check for requiresLeftEntity/requiresRightEntity flags)
@@ -114,6 +115,20 @@ function validateForm(
   }
 
   return errors;
+}
+
+/**
+ * What is wrong with a custom column's name, in the words shown under the
+ * list and as its hover text (#419); undefined when nothing is (a blank name
+ * is fine while editing: it is dropped on submit). The same test decides the
+ * red border and whether Create Table is offered.
+ */
+export function customColumnNameProblem(name: string, duplicates: ReadonlySet<string>): string | undefined {
+  const trimmed = name.trim();
+  if (trimmed === '') return undefined;
+  if (!COLUMN_NAME_PATTERN.test(name)) return `Column "${trimmed}": ${COLUMN_NAME_RULE.charAt(0).toLowerCase()}${COLUMN_NAME_RULE.slice(1)}`;
+  if (duplicates.has(trimmed)) return `Duplicate column name "${trimmed}"`;
+  return undefined;
 }
 
 /** The template picker's label: a template only fills in columns to start from. */
@@ -175,6 +190,8 @@ export function NewTableDialog() {
   const setNewModelDialogOpen = useEditorStore((s) => s.setNewModelDialogOpen);
   const setAddExistingModelDialogOpen = useEditorStore((s) => s.setAddExistingModelDialogOpen);
   const domain = useEditorStore((s) => s.domain);
+  // The project's own data types (fields.yml's data_types:), offered instead of the dialog's list.
+  const projectDataTypes = domain?.fields?.dataTypes?.length ? domain.fields.dataTypes : undefined;
   const templates = useEditorStore((s) => s.templates);
   const existingModels = useEditorStore((s) => s.existingModels);
   const send = useSend();
@@ -252,15 +269,12 @@ export function NewTableDialog() {
 
   // Only flag columns that have been touched (non-empty name) but are invalid.
   // Empty columns are allowed while editing — they are filtered out on submit.
-  const hasInvalidColumns = useMemo(
-    () =>
-      customColumns.some(
-        (col) =>
-          col.name.trim() !== '' &&
-          (!COLUMN_NAME_PATTERN.test(col.name) || duplicateColumnNames.has(col.name.trim())),
-      ),
+  const columnNameProblems = useMemo(
+    () => customColumns.map((col) => customColumnNameProblem(col.name, duplicateColumnNames)),
     [customColumns, duplicateColumnNames]
   );
+  const firstColumnNameProblem = columnNameProblems.find((p) => p !== undefined);
+  const hasInvalidColumns = firstColumnNameProblem !== undefined;
 
   const isValid = Object.keys(errors).length === 0 && modelName.trim() !== '' && !hasInvalidColumns && !schemaField?.error;
 
@@ -347,9 +361,9 @@ export function NewTableDialog() {
   const handleAddColumn = useCallback(() => {
     setCustomColumns((prev) => [
       ...prev,
-      { name: '', dataType: 'VARCHAR', description: '' },
+      { name: '', dataType: projectDataTypes?.[0]?.type ?? 'VARCHAR', description: '' },
     ]);
-  }, []);
+  }, [projectDataTypes]);
 
   const handleRemoveColumn = useCallback((index: number) => {
     setCustomColumns((prev) => prev.filter((_, i) => i !== index));
@@ -602,15 +616,10 @@ export function NewTableDialog() {
                     <input
                       type="text"
                       className={`new-model-dialog__col-input new-model-dialog__col-input--name ${
-                        col.name && (!COLUMN_NAME_PATTERN.test(col.name) || duplicateColumnNames.has(col.name.trim()))
-                          ? 'new-model-dialog__col-input--error'
-                          : ''
+                        columnNameProblems[idx] ? 'new-model-dialog__col-input--error' : ''
                       }`}
-                      title={
-                        col.name && duplicateColumnNames.has(col.name.trim())
-                          ? `Duplicate column name "${col.name.trim()}"`
-                          : undefined
-                      }
+                      title={columnNameProblems[idx]}
+                      aria-invalid={columnNameProblems[idx] ? true : undefined}
                       value={col.name}
                       onChange={(e) => handleColumnChange(idx, 'name', e.target.value)}
                       placeholder="column_name"
@@ -620,13 +629,29 @@ export function NewTableDialog() {
                       value={col.dataType}
                       onChange={(e) => handleColumnChange(idx, 'dataType', e.target.value)}
                     >
-                      <option value="VARCHAR">VARCHAR</option>
-                      <option value="INTEGER">INTEGER</option>
-                      <option value="BOOLEAN">BOOLEAN</option>
-                      <option value="DATE">DATE</option>
-                      <option value="TIMESTAMP_NTZ">TIMESTAMP_NTZ</option>
-                      <option value="DECIMAL(18,2)">DECIMAL(18,2)</option>
-                      <option value="FLOAT">FLOAT</option>
+                      {projectDataTypes ? (
+                        <>
+                          {/* A template's column may hold a type the project does not list: keep it selectable. */}
+                          {!projectDataTypes.some((t) => t.type === col.dataType) && (
+                            <option value={col.dataType}>{col.dataType}</option>
+                          )}
+                          {projectDataTypes.map((t) => (
+                            <option key={t.name} value={t.type}>
+                              {t.name === t.type ? t.type : `${t.name} (${t.type})`}
+                            </option>
+                          ))}
+                        </>
+                      ) : (
+                        <>
+                          <option value="VARCHAR">VARCHAR</option>
+                          <option value="INTEGER">INTEGER</option>
+                          <option value="BOOLEAN">BOOLEAN</option>
+                          <option value="DATE">DATE</option>
+                          <option value="TIMESTAMP_NTZ">TIMESTAMP_NTZ</option>
+                          <option value="DECIMAL(18,2)">DECIMAL(18,2)</option>
+                          <option value="FLOAT">FLOAT</option>
+                        </>
+                      )}
                     </select>
                     <input
                       type="text"
@@ -654,6 +679,10 @@ export function NewTableDialog() {
                   <span className="new-model-dialog__add-row-text">+ add column</span>
                 </div>
               </div>
+              {/* Said under the list, as the table name's mistake is under its field: the border alone says nothing (#419). */}
+              {firstColumnNameProblem && (
+                <span className="new-model-dialog__error new-model-dialog__error--columns">{firstColumnNameProblem}</span>
+              )}
             </div>
           )}
 

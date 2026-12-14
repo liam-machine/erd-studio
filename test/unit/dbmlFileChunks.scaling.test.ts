@@ -104,7 +104,8 @@ describe('the compile builds one chunk at a time', () => {
 
   it('each chunk is built only when its compile is next, and the memo keys are hashes', () => {
     const files = project(200, 2_000);
-    const memo = new DbmlFileCompileMemo();
+    // Small chunks (24 Refs, the size before #396), so the file is many of them.
+    const memo = new DbmlFileCompileMemo(24);
     let relCompiles = 0;
     let checked = -1;
     compileDbmlFilesSeparately(files, Object.keys(files), (subset, entries) => {
@@ -124,7 +125,7 @@ describe('the compile builds one chunk at a time', () => {
 
   it('the asynchronous form yields while it builds chunks, not only between files', async () => {
     const files = project(200, 2_000);
-    const memo = new DbmlFileCompileMemo();
+    const memo = new DbmlFileCompileMemo(24);
     const builtAtPause: number[] = [];
     await compileDbmlFilesSeparatelyAsync(files, Object.keys(files), async () => { builtAtPause.push(memo.chunkStats.built); }, (_subset, entries) => {
       // A slow compile (2 ms), so a slice ends inside the file's chunks.
@@ -134,4 +135,19 @@ describe('the compile builds one chunk at a time', () => {
     const during = new Set(builtAtPause.filter((n) => n > 0 && n < memo.chunkStats.built));
     expect(during.size).toBeGreaterThan(1);
   });
+});
+
+describe('the diagnostics do not depend on the chunk size (#396)', () => {
+  it('the same list, in the same order, from chunks of 7, 24 and 120 Refs: each file\'s by position', () => {
+    // 40 tables, 400 Refs: Ref r and Ref r + 200 have the same endpoints, so the file has 200 duplicate pairs,
+    // some in one chunk (the compiler's own report) and some across chunks (the same-endpoints pass).
+    const files = project(40, 400);
+    const REL = 'core/relationships/core.dbml';
+    const runs = [7, 24, 120].map((size) => compileDbmlFilesSeparately(files, Object.keys(files), undefined, new DbmlFileCompileMemo(size)));
+    expect(runs[0][REL].length).toBeGreaterThanOrEqual(400);
+    expect(runs[1]).toEqual(runs[0]);
+    expect(runs[2]).toEqual(runs[0]);
+    const at = runs[2][REL].map((d) => [d.line, d.column]);
+    expect(at).toEqual([...at].sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+  }, 300_000);
 });

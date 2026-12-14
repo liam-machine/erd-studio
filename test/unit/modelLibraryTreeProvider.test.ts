@@ -672,6 +672,24 @@ describe('TableLibraryTreeProvider: native DBML storage, the layer-first tree (Â
     expect(String((item.tooltip as MarkdownString).value)).toContain('Double-click to open its file.');
   });
 
+  it('says a .dbml table file with no Table yet is waiting for one, and which to write (#416)', () => {
+    const provider = providerFor([dbmlEntry('fct_order', 'gold', 'sales'), dbmlEntry('fct_two')], 'dbml', undefined, undefined, {
+      fct_order: { kind: 'dbmlStructure', code: 'structure:notOneTable', noTable: true, schema: 'sales' },
+      fct_two: { kind: 'dbmlStructure', code: 'structure:notOneTable' },
+    });
+    const empty = provider.getTreeItem(tableNodes(provider).find((n) => n.name === 'fct_order')!);
+    expect(empty.description).toBe('(no Table yet)');
+    expect(String(empty.tooltip)).toContain('This file has no Table in it yet');
+    expect(String(empty.tooltip)).toContain(
+      'Tip: Write one as Table sales.fct_order { â€¦ }, named after its schema folder and file name, or delete the file.',
+    );
+    expect(String(empty.tooltip)).not.toContain('Move any other Table');
+    // Two Tables keep their wording.
+    const two = provider.getTreeItem(tableNodes(provider).find((n) => n.name === 'fct_two')!);
+    expect(two.description).toBe('(DBML error)');
+    expect(String(two.tooltip)).toContain('Move any other Table to its own file.');
+  });
+
   it('counts a DBML diagram\'s use lines as usage', () => {
     const provider = providerFor([dbmlEntry('fct_order'), dbmlEntry('dim_date', 'silver', 'calendar')], 'dbml');
     const nodes = tableNodes(provider);

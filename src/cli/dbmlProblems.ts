@@ -49,6 +49,7 @@ import { listSemanticFiles } from '../services/semanticFiles';
 import { outsideKnownFoldersHint, outsideKnownFoldersMessage } from '../services/unreadDbmlFile';
 import type { CliContext } from './context';
 import { unreadableHint } from './diff';
+import { noTableAdvice } from '../services/tableFileNoTable';
 import { isFieldProblemCode } from './fieldFindings';
 
 // The wording of a `.dbml` the tree has no place for is shared with the canvas's "not shown" notes.
@@ -432,7 +433,10 @@ export function collectDbmlProblems(ctx: CliContext, storage: ProjectStorage, si
         // ERD Studio cannot read the table.
         push({
           file: projectRel(f.rel), ...(err.line !== undefined ? { line: err.line } : {}), code, severity: 'error',
-          message: `${err.message} (${unreadableHint({ kind: err.kind, line: err.line, code: err.code })})`,
+          // A file with no Table yet (#416) is told which Table to write, not to move one.
+          message: err.noTable
+            ? `${stem}.dbml has no Table in it yet: ${noTableAdvice(stem, f.cls.schema)}.`
+            : `${err.message} (${unreadableHint({ kind: err.kind, line: err.line, code: err.code })})`,
         });
       }
     }

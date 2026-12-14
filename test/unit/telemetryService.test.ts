@@ -194,7 +194,7 @@ describe('TelemetryService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('drops a failed send silently, with no retry', async () => {
+  it('says nothing about a failed send, and tries the final again a bounded number of times (#420)', async () => {
     fetchMock.mockRejectedValue(new TypeError('fetch failed'));
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -202,8 +202,10 @@ describe('TelemetryService', () => {
     useToday();
     vi.setSystemTime(new Date('2026-09-25T01:00:00Z'));
     await vi.advanceTimersByTimeAsync(HOUR);
-    await vi.advanceTimersByTimeAsync(5 * HOUR);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(72 * HOUR);
+    // The first try and 11 more, further apart each time, then given up (issue420.finalHeartbeat.test.ts).
+    expect(fetchMock).toHaveBeenCalledTimes(12);
+    expect(new Set(sentBodies().map((b) => JSON.stringify(b))).size).toBe(1);
     expect(errors).not.toHaveBeenCalled();
     expect(warns).not.toHaveBeenCalled();
   });
@@ -306,7 +308,7 @@ describe('TelemetryService', () => {
     }
     vi.setSystemTime(new Date('2026-09-25T01:00:00Z'));
     await vi.advanceTimersByTimeAsync(HOUR);
-    const body = sentBodies().at(-1)!;
+    const body = sentBodies().filter((b) => b.day === '2026-09-24').at(-1)!;
     expect(body).toMatchObject({ day: '2026-09-24', activeDays28: '2-3', canvasDays28: '2-3', firstCanvas: '0' });
     // Earlier days' own heartbeats carry their day; this one never lists the others.
     expect(JSON.stringify(body)).not.toMatch(/2026-09-2[02]/);

@@ -338,8 +338,8 @@ describe('what it rests on', () => {
     // A file longer than the look reads: no number.
     const big = `CREATE TABLE a (id int);\n${' '.repeat(DETECT_SQL_CHARS)}`;
     expect((await detectImportFindings(io({ 'a.sql': big }), '.erd-studio', { countTables: true })).sqlTables).toBeUndefined();
-    // As many files as the look reads, all of them: the number.
-    const all = Object.fromEntries(Array.from({ length: DETECT_SQL_FILES }, (_, i) => [`${i}.sql`, 'CREATE TABLE a (id int);']));
+    // As many files as the look reads, all of them: the number (of distinct tables, #418: one table each here).
+    const all = Object.fromEntries(Array.from({ length: DETECT_SQL_FILES }, (_, i) => [`${i}.sql`, `CREATE TABLE t${i} (id int);`]));
     expect((await detectImportFindings(io(all), '.erd-studio', { countTables: true })).sqlTables).toBe(DETECT_SQL_FILES);
     // More files than the look reads: no number.
     const many = Object.fromEntries(Array.from({ length: DETECT_SQL_FILES + 1 }, (_, i) => [`${i}.sql`, 'CREATE TABLE a (id int);']));

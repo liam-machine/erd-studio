@@ -9,7 +9,7 @@
  *  - the stage tabs say "Logical · your design" and "Physical · read from dbt".
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 const mockPostMessage = vi.hoisted(() => vi.fn());
 vi.mock('../../webview/hooks/useVsCodeApi', () => ({
@@ -21,7 +21,7 @@ vi.mock('@xyflow/react', () => ({
 }));
 
 import { NewFkDialog } from '../../webview/components/NewFkDialog/NewFkDialog';
-import { NewTableDialog, STARTER_COLUMNS_LABEL, starterOptionText, starterOrder } from '../../webview/components/NewModelDialog/NewModelDialog';
+import { NewTableDialog, STARTER_COLUMNS_LABEL, customColumnNameProblem, starterOptionText, starterOrder } from '../../webview/components/NewModelDialog/NewModelDialog';
 import { StageTabs, STAGE_LABELS } from '../../webview/components/Toolbar/StageTabs';
 import { CARDINALITY_NAMES, HOW_MANY_LABEL, cardinalityChoice } from '../../webview/lib/relationshipDialog';
 import { useEditorStore } from '../../webview/store/editorStore';
@@ -91,6 +91,34 @@ describe('New Table dialog', () => {
     expect(select.options[0].textContent).toBe('Blank — no columns yet');
     expect(select.value).toBe('blank');
     expect(screen.queryByText('Template')).toBeNull();
+  });
+});
+
+describe('New Table dialog: a column name it may not hold is said in words (#419)', () => {
+  it('names the column and the rule under the list and as its hover text, not only a red border', () => {
+    act(() => { useEditorStore.getState().setNewModelDialogOpen(true); });
+    render(<NewTableDialog />);
+    fireEvent.change(screen.getByPlaceholderText('table_name'), { target: { value: 'shop' } });
+    fireEvent.click(screen.getByTitle('Add column'));
+    const input = screen.getByPlaceholderText('column_name') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'order-id' } });
+    const said = 'Column "order-id": use only letters, numbers, and underscores';
+    expect(document.querySelector('.new-model-dialog__error--columns')?.textContent).toBe(said);
+    expect(input.title).toBe(said);
+    expect(input.className).toContain('new-model-dialog__col-input--error');
+    expect((screen.getByRole('button', { name: 'Create Table' }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(input, { target: { value: 'order_id' } });
+    expect(document.querySelector('.new-model-dialog__error--columns')).toBeNull();
+    expect(input.title).toBe('');
+    expect((screen.getByRole('button', { name: 'Create Table' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a blank name is fine while editing; a duplicate says so', () => {
+    const dupes = new Set(['order_id']);
+    expect(customColumnNameProblem('   ', dupes)).toBeUndefined();
+    expect(customColumnNameProblem('order_id', dupes)).toBe('Duplicate column name "order_id"');
+    expect(customColumnNameProblem('order id', new Set())).toBe('Column "order id": use only letters, numbers, and underscores');
   });
 });
 

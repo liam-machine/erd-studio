@@ -1129,6 +1129,8 @@ describe('AI assistant detection (host inputs, never spawns)', () => {
 function setupDeps(overrides: Partial<SetupAiHelperDeps> & {
   results?: RecommendedInstallResult[];
   launcherOk?: boolean;
+  /** The launcher's failure (with `launcherOk: false`); default a refused write in `~/.erd-studio-cli`. */
+  launcherFailure?: { error?: string; errno?: string; failedPath?: string };
 } = {}) {
   const results = [...(overrides.results ?? [
     { status: 'installed', unmanaged: [], filesWritten: ['.claude/skills/erd-studio/SKILL.md'], targets: ['claude'] },
@@ -1138,7 +1140,7 @@ function setupDeps(overrides: Partial<SetupAiHelperDeps> & {
     _opts: { replaceUnmanaged: boolean; keepUnmanaged?: boolean; assistants?: readonly string[] },
   ) => results.shift()!);
   const launcherInstall = vi.fn(async () => overrides.launcherOk === false
-    ? { ok: false, binPath: '/h/.erd-studio-cli/bin/erd-studio', filesWritten: [], runtimeVerified: false, error: 'EACCES' }
+    ? { ok: false, binPath: '/h/.erd-studio-cli/bin/erd-studio', filesWritten: [], runtimeVerified: false, ...(overrides.launcherFailure ?? { error: 'EACCES' }) }
     : { ok: true, binPath: '/h/.erd-studio-cli/bin/erd-studio', filesWritten: ['/h/.erd-studio-cli/lib/cli.js'], runtimeVerified: true });
   const deps: SetupAiHelperDeps = {
     root: '/w',
@@ -1256,29 +1258,86 @@ describe('runSetupAiHelper', () => {
     expect(launcherInstall).not.toHaveBeenCalled();
   });
 
-  it('a launcher failure is reported but keeps the skill install', async () => {
-    const { deps } = setupDeps({ launcherOk: false });
+  it('a launcher failure is reported in words, keeps the skill install, and its Try Again installs only the launcher (#415)', async () => {
+    const failedPath = path.join('/h', '.erd-studio-cli', 'lib', 'cli.js.tmp-1');
+    const { deps } = setupDeps({
+      launcherOk: false,
+      launcherFailure: { errno: 'EACCES', failedPath, error: `EACCES: permission denied, open '${failedPath}'` },
+    });
     const outcome = await runSetupAiHelper(deps);
     expect(outcome.ok).toBe(false);
     expect(outcome.filesWritten).toEqual(['.claude/skills/erd-studio/SKILL.md']);
-    expect(outcome.message).toContain('checking tool');
-    expect(outcome.message).toContain('EACCES');
+    expect(outcome.message).toBe(
+      "ERD Studio isn't allowed to write to ~/.erd-studio-cli, so the checking tool was not installed. " +
+        'Make sure you can write to that folder and the files in it, then try again. ' +
+        'The setup guide was installed, and your assistant can still check your data model through the canvas, just less exactly.',
+    );
+    expect(outcome.message).not.toMatch(/EACCES|permission denied/);
+    expect(outcome.failure).toEqual({ buttons: ['Show Folder', 'Try Again'], folder: path.join('/h', '.erd-studio-cli'), retry: 'launcher' });
+  });
+
+  it("a launcher failure that is ERD Studio's offers Send Feedback, never the raw error (#415)", async () => {
+    const { deps } = setupDeps({ launcherOk: false, launcherFailure: { error: 'boom at /h/.erd-studio-cli/lib' } });
+    const outcome = await runSetupAiHelper(deps);
+    expect(outcome.message).toMatch(/^Set Up My AI Helper hit a problem in ERD Studio while installing the checking tool/);
+    expect(outcome.message).not.toContain('boom');
+    expect(outcome.failure?.buttons).toEqual(['Send Feedback', 'Try Again']);
+    expect(outcome.failure?.retry).toBe('launcher');
+    expect(outcome.failure?.feedback?.description).toContain('boom at');
+  });
+
+  it('launcherOnly (Try Again after the launcher failed) installs the launcher without touching the AI helper files or asking again (#415)', async () => {
+    const { deps, installRecommended, launcherInstall } = setupDeps({
+      results: [{ status: 'needs-confirmation', unmanaged: ['.claude/skills/erd-studio-setup/SKILL.md'], filesWritten: [], targets: ['claude'] }],
+    });
+    const outcome = await runSetupAiHelper({ ...deps, launcherOnly: true });
+    expect(installRecommended).not.toHaveBeenCalled();
+    expect(deps.confirmReplace).not.toHaveBeenCalled();
+    expect(launcherInstall).toHaveBeenCalledTimes(1);
+    expect(outcome).toEqual({ ok: true, filesWritten: ['~/.erd-studio-cli/lib/cli.js'], message: SETUP_READY_MESSAGE });
   });
 
   it('a harness failure stops before the launcher', async () => {
     const { deps, launcherInstall } = setupDeps({
-      results: [{ status: 'failed', unmanaged: [], filesWritten: [], targets: ['claude'], error: 'disk full' }],
+      results: [{ status: 'failed', unmanaged: [], filesWritten: [], targets: ['claude'], error: 'ENOSPC: no space left on device, write', errno: 'ENOSPC', failedTarget: 'claude' }],
     });
     const outcome = await runSetupAiHelper(deps);
     expect(outcome.ok).toBe(false);
-    expect(outcome.message).toContain('disk full');
+    // In words, never the raw error (#388).
+    expect(outcome.message).toBe('The disk is full, so the Claude Code helper files were not installed. Free up some space, then try again.');
+    expect(outcome.failure).toEqual({ buttons: ['Try Again'] });
     expect(launcherInstall).not.toHaveBeenCalled();
   });
 
-  it('never throws', async () => {
+  it('a harness failure of ours names the folders already installed and offers Send Feedback (#388)', async () => {
+    const { deps } = setupDeps({
+      assistants: [],
+      results: [{
+        status: 'failed', unmanaged: [], filesWritten: ['.agents/skills/erd-studio/SKILL.md'], targets: ['agents', 'claude'],
+        error: 'boom at /w/.claude/x', failedTarget: 'claude', installedTargets: ['agents'],
+      }],
+    });
+    const outcome = await runSetupAiHelper(deps);
+    expect(outcome.message).toBe(
+      'Set Up My AI Helper hit a problem in ERD Studio while writing the Claude Code helper files, so they were not installed. ' +
+        "This isn't something you did. Please send us a report. The Agent Skills helper files were installed.",
+    );
+    expect(outcome.failure?.buttons).toEqual(['Send Feedback', 'Try Again']);
+    expect(outcome.failure?.feedback?.description).toContain('boom at');
+  });
+
+  it("never throws: a failure in ERD Studio is said as ours, with Send Feedback and Try Again, never the error's text (#415)", async () => {
     const { deps } = setupDeps();
     deps.harness.installRecommended = () => { throw new Error('boom'); };
-    expect(await runSetupAiHelper(deps)).toMatchObject({ ok: false, message: 'Setup failed: boom' });
+    const outcome = await runSetupAiHelper(deps);
+    expect(outcome).toMatchObject({
+      ok: false,
+      message: 'Set Up My AI Helper hit a problem in ERD Studio while setting up your AI helper, so the setup may not have finished. ' +
+        "This isn't something you did. Please send us a report.",
+    });
+    expect(outcome.failure?.buttons).toEqual(['Send Feedback', 'Try Again']);
+    expect(outcome.failure?.retry).toBeUndefined();
+    expect(outcome.failure?.feedback?.description).toContain('boom');
   });
 });
 
@@ -1715,6 +1774,18 @@ describe('GettingStartedPanel', () => {
     expect(deps.runSetup).toHaveBeenCalledTimes(1);
     expect(opened).not.toHaveBeenCalled();
     expect(panel._postedMessages.some((m) => (m as { type: string }).type === 'setupResult')).toBe(true);
+  });
+
+  it('never posts a failed setup\'s toast buttons to the panel: their folder is an absolute path (#388)', async () => {
+    GettingStartedPanel.createOrShow(makeContext(), makeDeps());
+    const panel = vscode.window._webviewPanels.at(-1)!;
+    await GettingStartedPanel.currentPanel!.postSetupResult({
+      ok: false, filesWritten: [], message: 'words', failure: { buttons: ['Show Folder', 'Try Again'], folder: '/abs/project/.claude/skills' },
+    });
+    const posted = panel._postedMessages.find((m) => (m as { type: string }).type === 'setupResult') as { payload: Record<string, unknown> };
+    expect(posted.payload.message).toBe('words');
+    expect(posted.payload).not.toHaveProperty('failure');
+    expect(JSON.stringify(posted.payload)).not.toContain('/abs/project');
   });
 
   it('adds the project summary to status, and leaves it off when it fails or there is no project', async () => {

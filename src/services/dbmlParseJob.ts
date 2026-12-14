@@ -16,7 +16,7 @@
  */
 
 import * as fs from 'fs';
-import { parseTableDbml, readRelationshipsDbml } from '@erd-studio/core/dbml';
+import { isCanonicalDbml, parseTableDbml, readRelationshipsDbml } from '@erd-studio/core/dbml';
 import type { DbmlRelationshipsReading, DbmlTableReading } from '@erd-studio/core';
 import { fsCheck } from './trace';
 
@@ -68,7 +68,17 @@ export function unreadableRelationships(err: unknown): DbmlRelationshipsReading 
  */
 export type DbmlParseJob =
   | { readonly kind: 'table'; readonly filePath: string; readonly stem: string; readonly schemaFolder?: string; readonly generation?: number }
-  | { readonly kind: 'relationships'; readonly filePath: string; readonly generation?: number };
+  | { readonly kind: 'relationships'; readonly filePath: string; readonly generation?: number }
+  | DbmlLayoutJob;
+
+/**
+ * Whether a relationships file is in the canonical layout (`isCanonicalDbml`),
+ * not a reading: a relationship edit of a file it knows is canonical lays
+ * out only the lines it touched (`dbmlWriters.ts`), and on a 30,000-Ref file
+ * finding that out costs a whole-file format the first edit after an open
+ * would otherwise make in the host (#397).
+ */
+export interface DbmlLayoutJob { readonly kind: 'layout'; readonly filePath: string; readonly generation?: number }
 
 /**
  * What a job read: the signature taken before the read (null: the file is
@@ -79,7 +89,9 @@ export type DbmlParseJob =
  */
 export type DbmlParseResult =
   | { readonly kind: 'table'; readonly filePath: string; readonly signature: string | null; readonly generation?: number; readonly reading?: DbmlTableReading; readonly timing?: DbmlParseTiming }
-  | { readonly kind: 'relationships'; readonly filePath: string; readonly signature: string | null; readonly generation?: number; readonly readingJson?: string; readonly timing?: DbmlParseTiming };
+  | { readonly kind: 'relationships'; readonly filePath: string; readonly signature: string | null; readonly generation?: number; readonly readingJson?: string; readonly timing?: DbmlParseTiming }
+  /** `canonicalText`: the file's text when it is in the canonical layout (whether a text is canonical depends on the text alone); absent otherwise. */
+  | { readonly kind: 'layout'; readonly filePath: string; readonly signature: string | null; readonly generation?: number; readonly canonicalText?: string; readonly timing?: DbmlParseTiming };
 
 /** How long a job took where it ran, for the log (numbers only). */
 export interface DbmlParseTiming {
@@ -106,6 +118,16 @@ export function runDbmlParseJob(job: DbmlParseJob): DbmlParseResult {
     chars = text.length;
     return text;
   };
+  if (job.kind === 'layout') {
+    let canonicalText: string | undefined;
+    try {
+      const text = readText();
+      if (isCanonicalDbml(text)) canonicalText = text;
+    } catch {
+      // Not known canonical: an edit checks it as before.
+    }
+    return { kind: 'layout', filePath: job.filePath, signature, ...generation, ...(canonicalText !== undefined ? { canonicalText } : {}), timing: timing() };
+  }
   if (job.kind === 'table') {
     let reading: DbmlTableReading;
     try {

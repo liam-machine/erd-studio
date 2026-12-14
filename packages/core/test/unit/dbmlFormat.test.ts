@@ -18,7 +18,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { formatDbml, type DbmlFormatResult } from '../../src/dbml/index';
+import { formatDbml, isCanonicalDbml, type DbmlFormatResult } from '../../src/dbml/index';
 import { MAX_WIDTH } from '../../src/dbml/format';
 import type { DbmlParserModule } from '../../src/dbml/parserModule';
 import { PARSER_PINNED, PARSER_V10, PARSER_V9, STORAGE_PARSERS } from '../dbmlParsers';
@@ -489,6 +489,26 @@ function compileProject(parser: DbmlParserModule, files: Record<string, string>)
   return out;
 }
 
+describe('isCanonicalDbml', () => {
+  // formatDbml's answer to "would it change nothing?", without its self-check's second parse (#397).
+  const asFormatDbml = (text: string): boolean => {
+    const result = formatDbml(text);
+    return !result.skipped && result.text === text;
+  };
+  it.each([
+    ['canonical', 'Table a {\n  id int [pk]\n}\n'],
+    ['canonical with a BOM', '\uFEFFTable a {\n  id int [pk]\n}\n'],
+    ['not canonical: spacing', 'Table a {\n    id   int [pk]\n}\n'],
+    ['not canonical: CRLF', 'Table a {\r\n  id int [pk]\r\n}\r\n'],
+    ['a syntax error', 'Table a {\n  id int [pk\n}\n'],
+    ['Refs, canonical', 'Ref: a.b_id >? b.id\nRef: a.c_id >? c.id\n'],
+    ['Refs, not canonical', 'Ref:   a.b_id >? b.id\n\nRef: a.c_id    >? c.id\n'],
+    ['empty', ''],
+  ])('%s', (_name, text) => {
+    expect(isCanonicalDbml(text)).toBe(asFormatDbml(text));
+  });
+});
+
 describe('properties over every repository .dbml', () => {
   const projects = repositoryProjects();
   const results = new Map<string, DbmlFormatResult>();
@@ -518,6 +538,15 @@ describe('properties over every repository .dbml', () => {
         expect({ p, skipped: result.skipped }).toEqual({ p, skipped: result.skipped === 'parse-errors' ? 'parse-errors' : undefined });
         expect({ p, tokens: tokenSequence(after[p]) }).toEqual({ p, tokens: tokenSequence(text) });
         expect({ p, again: formatDbml(after[p]).text }).toEqual({ p, again: after[p] });
+      }
+    });
+
+    it('isCanonicalDbml answers as formatDbml does, for each file and its formatted text (#397)', () => {
+      const after = formatted(project);
+      for (const [p, text] of Object.entries(project.files)) {
+        const result = results.get(`${project.name}/${p}`)!;
+        expect({ p, canonical: isCanonicalDbml(text) }).toEqual({ p, canonical: !result.skipped && result.text === text });
+        expect({ p, formatted: isCanonicalDbml(after[p]) }).toEqual({ p, formatted: !result.skipped });
       }
     });
 

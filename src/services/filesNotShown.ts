@@ -16,7 +16,11 @@
  * - a relationships file that does not read: core's relationships reader
  *   (`readRelationshipsDbml`, `readable: false`);
  * - a `.dbml` where no file is read: core's classifier (`classifySemanticFile`)
- *   and `doctor`'s own hint (`outsideKnownFoldersHint`).
+ *   and `doctor`'s own hint (`outsideKnownFoldersHint`);
+ * - a mistake in the project's fields.yml (#423): core's field-list reader
+ *   (`parseFieldsText`'s `error` problems, read by `FieldsService`; `doctor`'s
+ *   `erd.fields`). Its warnings stay in the log and `doctor`: only an error
+ *   changes what the canvas offers.
  *
  * The words are the canvas's own: short sentences that name the file (the
  * strip lists several, each with a link to its line). `doctor` keeps its
@@ -29,9 +33,10 @@
  * writes.
  */
 
-import type { DbmlProblem, DbmlRelationshipsReading } from '@erd-studio/core';
+import type { DbmlProblem, DbmlRelationshipsReading, FieldsFileProblem } from '@erd-studio/core';
 
 import type { FileNote } from '../types/filesNotShown';
+import { quotedDataTypeHint } from './fieldsFileHint';
 import { outsideKnownFoldersNote } from './unreadDbmlFile';
 
 /** The table reader's codes for something written in a table file that is never drawn from there. */
@@ -58,8 +63,19 @@ export interface FilesNotShownInput {
   readonly relationshipsFiles: ReadonlyArray<{ readonly file: string; readonly reading: DbmlRelationshipsReading }>;
   /** `.dbml` files (relative to the semantic dir) saved this session where ERD Studio reads no file. */
   readonly unreadFiles: readonly string[];
+  /** The project's fields.yml, when it exists: its problems, and its text when it could be read (for the line's hint). */
+  readonly fieldsFile?: FieldsFileInput;
   /** A path relative to the semantic dir, as the note names it: relative to the workspace folder. */
   readonly shown: (semanticRelative: string) => string;
+}
+
+/** fields.yml as the notes read it (`FieldsService`'s reading). */
+export interface FieldsFileInput {
+  /** Its path relative to the semantic dir (`fields.yml`). */
+  readonly file: string;
+  readonly problems: readonly FieldsFileProblem[];
+  /** The file's text; absent when it could not be read (a folder by that name, too large): then there is nothing to open. */
+  readonly text?: string;
 }
 
 /** A sentence's end, when the reader's text has none. */
@@ -110,9 +126,56 @@ export function sampleDataNotReadMessage(file: string, line: number | undefined)
 }
 
 /**
+ * The note for a fields.yml that does not read at all (`fieldsYamlInvalid`):
+ * the project's own fields and data types are not in use, why, and, when the
+ * line is a data type with `: ` in it, how to write it. `shown` is the path
+ * as the note names it (`.erd-studio/fields.yml`).
+ */
+export function fieldsFileNotReadMessage(shown: string, problem: FieldsFileProblem, text?: string): string {
+  const lead = "so this project's own fields and data types are not in use";
+  if (problem.mergeConflict) return `${shown} has unresolved git merge conflicts, ${lead}. Keep one side of each.`;
+  // The reader ends with what the lead already says ("The starting set is used …"), and the YAML
+  // library's reason ends with the line and column the note already gives: both left out here.
+  const why = problem.message
+    .replace(/\s*The starting set is used[^.]*\.\s*$/, '')
+    .replace(/ at line \d+, column \d+:?(?=\))/, '')
+    .trim();
+  const hint = quotedDataTypeHint(text, problem.line);
+  const at = problem.line !== undefined ? ` on line ${problem.line}` : '';
+  return `${shown} has a mistake${at}, ${lead}: the built-in ones are shown until it is fixed.`
+    + `${why === '' ? '' : ` ${sentence(why)}`}${hint === undefined ? '' : ` ${hint}`}`;
+}
+
+/** The note for one other mistake in fields.yml: where, then the reader's own words (they say what is used instead). */
+export function fieldsFileProblemMessage(shown: string, problem: FieldsFileProblem): string {
+  return `${shown}${problem.line !== undefined ? `, line ${problem.line}` : ''}: ${sentence(problem.message)}`;
+}
+
+/**
+ * The notes for the project's fields.yml: one for a file that does not read
+ * (nothing else is said then: nothing else was read), else one per `error`
+ * problem, in file order. Warnings make no note.
+ */
+export function fieldsFileNotes(input: FieldsFileInput, shown: (semanticRelative: string) => string): FileNote[] {
+  const file = shown(input.file);
+  // Open goes to the file only when it is one ERD Studio could read (not a folder by that name).
+  const where = (line: number | undefined): Pick<FileNote, 'file' | 'line'> => (input.text === undefined
+    ? {}
+    : { file, ...(line !== undefined ? { line } : {}) });
+  const unreadable = input.problems.find((p) => p.code === 'fieldsYamlInvalid');
+  if (unreadable) {
+    return [{ code: 'fieldsFileNotRead', message: fieldsFileNotReadMessage(file, unreadable, input.text), ...where(unreadable.line) }];
+  }
+  return input.problems
+    .filter((p) => p.severity === 'error')
+    .map((p) => ({ code: 'fieldsFileProblem' as const, message: fieldsFileProblemMessage(file, p), ...where(p.line) }));
+}
+
+/**
  * Every note for one diagram, in the order the strip lists them: what stops
  * relationships being drawn first (the missing import, then a file that does
- * not read, then lines in a table file), then files that are not read at all.
+ * not read, then lines in a table file), then a mistake in fields.yml, then
+ * files that are not read at all.
  */
 export function collectFilesNotShown(input: FilesNotShownInput): FileNote[] {
   const notes: FileNote[] = [];
@@ -165,6 +228,10 @@ export function collectFilesNotShown(input: FilesNotShownInput): FileNote[] {
         ...(problem.line !== undefined ? { line: problem.line } : {}),
       });
     }
+  }
+
+  if (input.fieldsFile) {
+    for (const note of fieldsFileNotes(input.fieldsFile, input.shown)) push(note);
   }
 
   for (const file of [...input.unreadFiles].sort()) {

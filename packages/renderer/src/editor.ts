@@ -44,7 +44,7 @@ export {
 export { StatusBar, statusBarStats, type StatusBarStats, type StatusBarLayer } from './components/StatusBar/StatusBar';
 export { KeyBadge } from './components/common/KeyBadge';
 export { KeyBadgeGroup } from './components/common/KeyBadgeGroup';
-export { DataTypeSelect } from './components/common/DataTypeSelect';
+export { DataTypeSelect, useDataTypeOptions } from './components/common/DataTypeSelect';
 export { ColumnRowEditor, type ColumnFieldVisibility } from './components/common/ColumnRowEditor';
 
 // Hooks

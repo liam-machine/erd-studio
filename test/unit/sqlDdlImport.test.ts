@@ -512,8 +512,10 @@ describe('problems', () => {
       { name: 'b.sql', text: '-- again\nCREATE TABLE SALES.Customer (id int, name text);' },
     ]);
     expect(result.problems).toEqual([{
-      file: 'b.sql', line: 2, message: 'Table SALES.Customer is defined twice (also in a.sql, line 1); the first definition is kept.',
-      kind: 'duplicateTable', cause: 'duplicate', table: 'SALES.Customer',
+      file: 'b.sql', line: 2,
+      message: 'Table SALES.Customer is defined twice with different columns: the one at a.sql, line 1, is kept and this one is left out (this one adds name). '
+        + 'If they are two tables, or to use this one, import its file on its own.',
+      kind: 'duplicateTable', cause: 'duplicate', table: 'SALES.Customer', keptAt: { file: 'a.sql', line: 1 },
       // Telemetry only (#358): a second column, and a schema that is not public.
       duplicate: { same: false, defaultSchema: false },
     }]);
@@ -522,7 +524,8 @@ describe('problems', () => {
   });
 
   it('public.t and t are the same Postgres table', () => {
-    expect(partialProblemsOf('postgres', [{ name: 'a.sql', text: 'CREATE TABLE public.t (id int);\nCREATE TABLE t (id int);' }])[0].message).toMatch(/defined twice/);
+    // Another statement (the schema written once), so a problem rather than a copy (#418), with the same columns.
+    expect(partialProblemsOf('postgres', [{ name: 'a.sql', text: 'CREATE TABLE public.t (id int);\nCREATE TABLE t (id int);' }])[0].message).toMatch(/defined twice: .*The columns match/);
   });
 
   it('no CREATE TABLE at all is a problem', () => {

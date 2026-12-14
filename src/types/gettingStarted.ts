@@ -14,6 +14,7 @@
  */
 
 import type { FileState } from './harness';
+import type { FeedbackKind } from './feedback';
 import {
   AI_ASSISTANTS,
   assistantInfo,
@@ -246,6 +247,19 @@ export interface SetupOutcome {
   /** Workspace-relative paths, plus `~/.erd-studio-cli/…` for the launcher. */
   filesWritten: string[];
   message: string;
+  /**
+   * The AI helper files or the checking tool could not be written, or Set
+   * Up failed in ERD Studio (#388, #415): the toast's buttons
+   * (Show Folder, Send Feedback, Try Again) and what they act on. Host-only:
+   * never posted to the panel (the folder is an absolute path).
+   */
+  failure?: {
+    buttons: string[];
+    folder?: string;
+    feedback?: { kind: FeedbackKind; title: string; description: string };
+    /** Try Again installs only the checking tool: the AI helper files are in place (#415). Absent: the whole setup. */
+    retry?: 'launcher';
+  };
 }
 
 /**

@@ -52,7 +52,7 @@ describe('a table that does not read never stops the rest', () => {
     const result = convert('postgres', files as SqlDdlFile[]);
     expect(result.tableCount).toBe(1);
     expect(result.dbml).not.toContain('extra');
-    expect(result.problems).toEqual([expect.objectContaining({ kind: 'duplicateTable', cause: 'duplicate', message: expect.stringMatching(/defined twice .*the first definition is kept/) })]);
+    expect(result.problems).toEqual([expect.objectContaining({ kind: 'duplicateTable', cause: 'duplicate', message: expect.stringMatching(/defined twice with different columns: the one at a\.sql, line 1, is kept and this one is left out \(this one adds extra\)/) })]);
   });
 });
 

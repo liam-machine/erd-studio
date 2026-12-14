@@ -27,7 +27,9 @@ import type { LayerService } from '../services/layerService';
 import { createLogger, log, plural } from '../services/logger';
 import { took } from '../services/trace';
 import { layersFailure, writeFailure } from '../services/diagramCommandErrors';
-import { isRefusedWrite } from '../services/newSubjectAreaWriter';
+import { isRefusedWrite, isSampleRowsRefusal, refusalLocation } from '../services/newSubjectAreaWriter';
+import { showErrorWithActions } from '../services/commandErrors';
+import { refusalActions } from '../commands/openModelFile';
 import { showCommandFailure } from '../commands/commandFailure';
 import type { DbmlFileIconResolver } from './dbmlFileKinds';
 import { ADD_EXISTING_TABLES_LIMIT, TABLE_LIBRARY_DRAG_MIME, TABLE_LIBRARY_NAMES_MIME } from '../types/messages';
@@ -482,7 +484,14 @@ export class SubjectAreaTreeProvider
       const domain = target.summary.domain;
       // A refusal written for the user keeps its words.
       if (isRefusedWrite(err)) {
-        void vscode.window.showErrorMessage(`ERD Studio: The tables weren't added to ${domain}. ${err.message}`);
+        // ERD Studio's own bug (#409): Send Feedback and Open File. Any other refusal keeps its words alone, as before.
+        const location = isSampleRowsRefusal(err) ? refusalLocation(err, path.join(this.projectPath, this.semanticDir)) : undefined;
+        showErrorWithActions(
+          (message, ...items) => vscode.window.showErrorMessage(message, ...items),
+          `ERD Studio: The tables weren't added to ${domain}. ${err.message}`,
+          refusalActions(ADD_TO_DIAGRAM_TITLE, err, location),
+          (choice, failure) => log.error(`[DomainTreeProvider] "${choice}" failed:`, failure),
+        );
         return;
       }
       // A folder ERD Studio may not write, or a full disk, in words; anything else is ours (#335), never the exception's text.
