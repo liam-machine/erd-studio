@@ -573,6 +573,28 @@ describe('Select All over a list shown a page at a time (Show more)', () => {
     expect(selectedIds(win)).toEqual(['tables:t0', 'tables:t1', 'tables:t2', 'tables:t3']);
   });
 
+  it('says how many rows are selected in the section\'s header while more than one is (#396)', () => {
+    const { win } = load();
+    const chip = () => win.document.querySelector('.gs-section[data-key="tables"] > .gs-section__header .gs-section__selected');
+    sendState(win, paged(5, 999));
+    click(win, rowEl(win, 'tables:t1')!);
+    // One row: its own highlight says so.
+    expect(chip()).toBeNull();
+    key(win, rowEl(win, 'tables:t1')!, 'a', { ctrlKey: true });
+    sendState(win, paged(1004, 0));
+    shownAll(win);
+    expect(chip()?.textContent).toBe('1,004 selected');
+    // Out of the toggle: the header's button keeps its own name.
+    expect(chip()!.closest('.gs-section__toggle')).toBeNull();
+    // Kept across a new state, and gone once one row is selected again.
+    sendState(win, paged(1004, 0));
+    expect(chip()?.textContent).toBe('1,004 selected');
+    click(win, rowEl(win, 'tables:t3')!, { ctrlKey: true });
+    expect(chip()?.textContent).toBe('1,003 selected');
+    click(win, rowEl(win, 'tables:t5')!);
+    expect(chip()).toBeNull();
+  });
+
   it('a click while the rows are listed wins: the late answer selects nothing', () => {
     const { win } = load();
     sendState(win, paged(5, 3));

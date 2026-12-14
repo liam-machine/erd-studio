@@ -450,6 +450,11 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     section.subscriptions = [];
     section.onlyWhileShown = options.onlyWhileShown === true;
     section.tree = tree as BridgedTree;
+    // This tree has not been listed yet. The page can be ready before activation gets here (the
+    // glass view resolves while activation carries on): the section was then "listed" with no
+    // tree, as empty, and a Relationships card opened later said "No relationships yet" for the
+    // whole of its first listing (#396) instead of "Loading…".
+    section.walked = false;
     section.dragAndDrop = dragAndDrop as BridgedDragAndDrop | undefined;
     if (tree.onDidChangeTreeData) section.subscriptions.push(tree.onDidChangeTreeData(() => this.invalidate(section)));
     // The bridged trees fire onDidFilter from inside their own root getChildren()
@@ -466,6 +471,9 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
       }));
     }
     this.invalidate(section);
+    // A folded section is not listed now (invalidate leaves it dirty): the page still gets its
+    // "Loading…", so the card says so the moment it is opened.
+    this.schedulePost();
   }
 
   /**
@@ -1096,6 +1104,9 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
           entry: index,
           paragraphs: parseWelcomeContents(contents).paragraphs,
         }));
+      // Not listed yet, it also says so in words, with a spinner, above the loading rows: the rows alone are
+      // a faint shimmer that reads as an empty card (#396), and its first listing takes seconds in a large library.
+      const status = this.status.get(key)?.status ?? (pending ? pendingStatus(contribution?.name ?? key) : undefined);
       const found = filter && filter.trim() !== '' ? this.found(section, filter) : undefined;
       return {
         key,
@@ -1110,7 +1121,7 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
         ...(section.multiSelect ? { multiSelect: true } : {}),
         ...(section.collapseAll ? { collapseAll: true } : {}),
         ...(this.busy.has(key) || (section.onlyWhileShown && section.inflight) ? { busy: true } : {}),
-        ...(this.status.has(key) ? { status: this.status.get(key)!.status } : {}),
+        ...(status ? { status } : {}),
         welcome,
         nodes: decorate(section.nodes),
       };
@@ -1501,6 +1512,19 @@ class RowPacking {
  * {@link MAX_ROWS_SENT}) is why it was refused; else undefined. Reads only
  * the array's length: the message itself is never acted on.
  */
+/**
+ * What a section listed only while shown says until its first listing is in
+ * (`Loading relationships…`, with a spinner): above its loading rows, so the
+ * open card says what it is doing from the first frame (#396).
+ */
+export function pendingStatus(viewName: string): GlassSectionStatus {
+  return {
+    title: `Loading ${viewName.toLowerCase()}…`,
+    detail: 'This reads every table file, so a large library takes a few seconds.',
+    working: true,
+  };
+}
+
 function oversizedRowCount(raw: unknown): number | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const m = raw as Record<string, unknown>;

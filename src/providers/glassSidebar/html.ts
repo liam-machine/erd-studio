@@ -363,6 +363,8 @@ body.vscode-high-contrast-light .gs-search__keys:hover {
   min-height: 36px;
   margin-top: var(--space-4);
   padding: 0 var(--space-3) 0 var(--space-2);
+  /* Controls, as the rows are: Cmd/Ctrl+A (VS Code's Select All on the page too) never highlights the titles. */
+  user-select: none;
   border: 1px solid var(--glass-border);
   border-bottom-color: transparent;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -495,6 +497,22 @@ body.vscode-light .gs-section__header.is-stuck {
 
 .gs-section__filter svg.gs-icon { width: 10px; height: 10px; }
 .gs-section__filter span { overflow: hidden; text-overflow: ellipsis; }
+
+/* How many rows are selected, while more than one is (Select All selects rows
+   far out of sight): drawn as a selected row is, beside the title. */
+.gs-section__selected {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--control-border-selected);
+  border-radius: var(--radius-pill);
+  background: var(--control-fill-selected);
+  color: var(--text-primary);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  white-space: nowrap;
+}
 
 /* Work under way for the section (the native view's progress): along the
    header's foot, inset from its rounded corners, a short accent glint slides
@@ -1939,6 +1957,7 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     }
     if (heldOpen(section)) toggle.setAttribute('aria-disabled', 'true');
     header.appendChild(toggle);
+    paintSelectedCount(header, section.key);
 
     // The section's own filter, when the field cannot show it (the sections' filters differ).
     if (section.filter && filtersDiffer()) {
@@ -2620,6 +2639,32 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     for (var t = 0; t < trees.length; t++) {
       var many = selectedCount(trees[t].dataset.section) > 1;
       if (trees[t].classList.contains('gs-tree--many') !== many) trees[t].classList.toggle('gs-tree--many', many);
+    }
+    var headers = sectionsEl.querySelectorAll('.gs-section > .gs-section__header');
+    for (var h = 0; h < headers.length; h++) paintSelectedCount(headers[h], headers[h].parentNode.dataset.key);
+  }
+
+  /**
+   * The header's "N selected", while more than one of the section's rows is
+   * selected (most of a Select All is out of sight; the live region alone
+   * said how many). Beside the title, before the header's buttons.
+   */
+  function paintSelectedCount(header, key) {
+    var n = selectedCount(key);
+    var chip = header.querySelector('.gs-section__selected');
+    if (n < 2) {
+      if (chip) chip.remove();
+      return;
+    }
+    var text = n.toLocaleString('en-US') + ' selected';
+    if (!chip) {
+      chip = el('span', 'gs-section__selected');
+      var toggle = header.querySelector('.gs-section__toggle');
+      header.insertBefore(chip, toggle ? toggle.nextSibling : header.firstChild);
+    }
+    if (chip.textContent !== text) {
+      chip.textContent = text;
+      chip.title = n.toLocaleString('en-US') + ' rows selected';
     }
   }
 
