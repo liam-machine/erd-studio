@@ -640,10 +640,18 @@ describe('Import SQL DDL… — why it did not import (telemetry, fixed keys onl
 
   it('a table defined twice records its kind (no clause: nothing was rejected by the grammar); the first definition imports', async () => {
     const file = path.join(tmp, 'twice.sql');
-    fs.writeFileSync(file, 'CREATE TABLE a (id int);\nCREATE TABLE a (id int);\n');
+    fs.writeFileSync(file, 'CREATE TABLE a (id int);\nCREATE TABLE a (id int, b int);\n');
     const result = await importSqlDdl(deps(sqlUi({ files: [file] }, 'mysql'), importUi()));
     expect(result?.plan.newTables.map((t) => t.name)).toEqual(['a']);
     expect(features()).toEqual(['importSqlDialectMysql', 'importSqlDdlInvalid', 'importSqlInvalidDuplicateTable', 'importSqlFailMysql', 'importSqlDdl']);
+  });
+
+  it('the same statement twice is read once (#418): no problem, so none of the invalid keys', async () => {
+    const file = path.join(tmp, 'twice.sql');
+    fs.writeFileSync(file, 'CREATE TABLE a (id int);\nCREATE TABLE a (id int);\n');
+    const result = await importSqlDdl(deps(sqlUi({ files: [file] }, 'mysql'), importUi()));
+    expect(result?.plan.newTables.map((t) => t.name)).toEqual(['a']);
+    expect(features()).toEqual(['importSqlDialectMysql', 'importSqlDdl']);
   });
 
   it('a file too big to read records importLimitFileTooBig beside the message', async () => {

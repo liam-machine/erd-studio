@@ -1111,7 +1111,7 @@ A day whose activation threw before it recorded its outcome is still sent (it wo
 
 - `importSqlInvalidParse` — Import SQL DDL: a statement could not be parsed (the user SQL).
 - `importSqlInvalidStructure` — Import SQL DDL: the SQL parsed but its structure could not be converted.
-- `importSqlInvalidDuplicateTable` — Import SQL DDL: a table was defined twice.
+- `importSqlInvalidDuplicateTable` — Import SQL DDL: a table was defined twice. From the release after 2.0.17 (#418), only a second definition that differs from the kept one: the same statement again is read once and is no problem, so it no longer counts here (nor `importSqlDdlInvalid`).
 - `importSqlInvalidNoCreateTable` — Import SQL DDL: no CREATE TABLE statement was found.
 - `importSqlRejectedCreateTable` — the first rejected SQL statement was a CREATE TABLE.
 - `importSqlRejectedCreateOrReplace` — the first rejected SQL statement was a CREATE OR REPLACE.
@@ -1995,7 +1995,11 @@ the window without that filter.
 **Reading `importCauseDuplicate`** (added after 2.0.12, #358). A SQL import
 that meets a second plain `CREATE TABLE` of a table it already read keeps the
 first definition and reports the second (a `problem`, so the import counts
-`Partial`). On its own, `importCauseDuplicate` could not say whether that was a
+`Partial`). From the release after 2.0.17 (#418), a second definition that is
+the same statement as the first (spacing aside) is read once instead: a
+`skipped` ledger entry with the `duplicate` cause, never a `problem`, so an
+import whose only repeats are such copies is `Clean` (or `Repaired`), not
+`Partial`; it still counts `importCauseDuplicate` and `importDuplicateSame`. On its own, `importCauseDuplicate` could not say whether that was a
 harmless copy, a different version of the table, or a second database's table
 of the same name. The converter decides it where both definitions are in hand
 (`sqlDdlImport.ts`, `sameColumns` in `sqlDdlModel.ts`), and the import's
@@ -2006,7 +2010,7 @@ the automatic draft:
 - `importDuplicateSame` — a second definition had the kept one's columns: the same names, type text (case and spaces aside), primary key and NOT NULL (a key column counts as NOT NULL), in any order.
 - `importDuplicateDiffers` — a second definition did not have the kept one's columns.
 - `importDuplicateDiffersDefaultSchema` — one that differed, with both definitions in the dialect's default schema (no schema, or `public`, `dbo`, `main`…), where a second database's table of the same name lands too.
-- `importPartialDuplicateOnly` — the import was `Partial` and every `problem` it had was a table defined twice: every table read, and the only loss is the second definitions.
+- `importPartialDuplicateOnly` — the import was `Partial` and every `problem` it had was a table defined twice: every table read, and the only loss is the second definitions. From the release after 2.0.17 (#418) those are second definitions that differ from the kept one (a copy of the statement is no problem), so expect fewer, and compare releases on either side of it apart.
 
 How to read them:
 
@@ -2016,7 +2020,7 @@ How to read them:
 - **`Differs` is an upper bound.** Type text is compared, not types: `int4` and `integer`, or `int` and `integer`, read as different. A key column with and without an explicit `NOT NULL` does not.
 - **`DiffersDefaultSchema` is the one key for "two different tables merged"** (H3 in #358), so it cannot be paired with the wrong duplicate over a day. For SQL Server and Snowflake, a `USE <database>` picks a database, not a schema, so two dumps of two databases (`USE db1` / `USE db2`, each with `[dbo].[orders]`) land here; for MySQL a `USE db` is the schema, and both tables are kept with no duplicate at all. A three-part name drops its database part the same way. pg_dump's `public.orders` in two dumps is the default schema too.
 - **Not counted:** a `CREATE TABLE IF NOT EXISTS` of a table already read is skipped silently (no problem, no key), and a stopped reading (`Cancelled`, `TimedOut`) carries no problems, so its `importCauseDuplicate` has no class key beside it.
-- **`importPartialDuplicateOnly` sets duplicate-only `Partial` imports apart** from ones that left something unread. What `Partial` means does not change.
+- **`importPartialDuplicateOnly` sets duplicate-only `Partial` imports apart** from ones that left something unread. What `Partial` means did not change with #358; with #418 a copy of the statement stopped being a `problem`, so copies-only imports moved from `Partial` to `Clean` (`importOutcomeSqlDdlPartial` drops by them, `importDuplicateSame` stays).
 
 ```bash
 # What the tables defined twice were, on releases that carry the keys (installs and imports, finished final days)
@@ -2026,7 +2030,9 @@ npx wrangler d1 execute erd-studio-telemetry --remote --command \
 
 Filter `h.ext_version` to the first release that carries the keys (compare it
 numerically). Mostly `importDuplicateSame`: copies (H1), so a copy could be a
-note rather than a `problem`. `importDuplicateDiffers` without
+note rather than a `problem` (done in #418 for the same statement again; a
+second definition with the same columns but another statement, such as a
+foreign key only one has, is still a `problem` and still counts `Same`). `importDuplicateDiffers` without
 `importDuplicateDiffersDefaultSchema` on 2 or more installs: versions (H2),
 a product question about which definition to keep.
 `importDuplicateDiffersDefaultSchema` on 2 or more installs: two different
