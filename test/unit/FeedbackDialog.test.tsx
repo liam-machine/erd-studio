@@ -442,10 +442,16 @@ describe('the analysis panel', () => {
     resetStore({
       feedbackCapabilities: withModel(),
       feedbackAnalysisState: 'error',
-      feedbackError: 'The analysis could not be completed.',
+      feedbackError: 'The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.',
     });
     render(<FeedbackDialog />);
-    expect(text('.feedback__error')).toBe('The analysis could not be completed.');
+    expect(text('.feedback__error')).toBe('The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.');
+  });
+
+  it('a failure with no words of its own still says it is not the user\'s doing and what to do next (#419)', () => {
+    resetStore({ feedbackCapabilities: withModel(), feedbackAnalysisState: 'error', feedbackError: null });
+    render(<FeedbackDialog />);
+    expect(text('.feedback__error')).toBe('The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.');
   });
 
   it('leaves the kind control in the header and shows only a hint beside the verdict', () => {
@@ -776,7 +782,7 @@ describe('the first-run primer', () => {
           payload: {
             requestId: analyses()[0].payload.requestId,
             analysis: null,
-            error: 'The analysis could not be completed.',
+            error: 'The analysis could not be completed. Nothing you wrote caused this, and you can still send the report as it is.',
           },
         });
       }

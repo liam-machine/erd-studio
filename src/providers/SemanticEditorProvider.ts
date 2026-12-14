@@ -193,7 +193,7 @@ import { saveDocument, saveDocumentByUri, saveWithoutFormatting } from './docume
 import { dirtyFiles } from './dirtyDocuments';
 import { subjectAreaLoadErrorCode, subjectAreaLoadStepCode, layoutFeature, saveFailureCodes, slowestLoadStep, utcDay, type SaveFailure, type SubjectAreaLoadFailure, type SubjectAreaLoadStep, type TelemetryFeature } from '../services/telemetryPayload';
 import { openTableFileAt } from '../commands/openModelFile';
-import { redactPaths } from '../types/feedback';
+import { ANALYSIS_FAILED_MESSAGE, redactPaths } from '../types/feedback';
 import {
   buildDbtDraft,
   dbtTestsOf,
@@ -911,6 +911,25 @@ export function afterDragLands(
   if (now < pending.at || now - pending.at > PENDING_LIBRARY_DRAG_MS) return false;
   return pending.onScreen?.has(panelKey) === true;
 }
+
+/**
+ * Compare with dbt → Apply Changes when the chosen sides change nothing
+ * (#419): keeping a table only the design has, say, or a choice whose
+ * difference has gone since. Nobody's mistake, so it says what would change
+ * something.
+ */
+export const SYNC_NOTHING_TO_CHANGE_MESSAGE =
+  'Nothing to change: each side you chose keeps things as they are. To change a difference, choose the other side for it, or close the dialog.';
+
+/**
+ * Apply Changes when the host no longer holds the comparison the dialog
+ * shows (#419): the stage changed, or Compare was stopped or re-run, while
+ * the dialog was open. Stop comparing clears the choices (editorStore's
+ * `setDiscrepancyVisible`), so it says they must be made again.
+ */
+export const SYNC_COMPARISON_GONE_MESSAGE =
+  'The comparison behind this dialog is no longer loaded, so nothing was applied. ' +
+  'Close the dialog, click Stop comparing, then compare again; you will need to choose each side again.';
 
 /** The answer to a drop on the canvas that names no table. */
 export const DROP_TABLES_NOTHING_MESSAGE =
@@ -3844,7 +3863,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
                 payload: {
                   requestId: payload.requestId,
                   analysis: null,
-                  error: 'The analysis could not be completed.',
+                  error: ANALYSIS_FAILED_MESSAGE,
                 },
               });
             }
@@ -11669,7 +11688,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       if (!panel?.lastDiscrepancyReport) {
         webview.postMessage({
           type: 'error',
-          payload: { message: 'No discrepancy report available. Run a comparison first.' },
+          payload: { message: SYNC_COMPARISON_GONE_MESSAGE },
         });
         return;
       }
@@ -11711,7 +11730,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           payload: {
             message: unreadable.length > 0
               ? `Nothing to sync yet: ${unreadable.join(', ')} could not be read. Fix the file, then compare again.`
-              : 'No actionable resolutions selected.',
+              : SYNC_NOTHING_TO_CHANGE_MESSAGE,
           },
         });
         return;

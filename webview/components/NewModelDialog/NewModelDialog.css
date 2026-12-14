@@ -245,6 +245,12 @@
   color: var(--error-fg);
 }
 
+/* A custom column's name problem, under the column list (#419). */
+.new-model-dialog__error--columns {
+  display: block;
+  margin: var(--space-2) 0 0 var(--space-1);
+}
+
 /* "Add <name> from the Table Library": swaps to Add Existing Table. */
 .new-model-dialog__add-existing {
   align-self: flex-start;

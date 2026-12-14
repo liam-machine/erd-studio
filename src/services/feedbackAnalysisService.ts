@@ -48,6 +48,8 @@ import * as vscode from 'vscode';
 import { getErdStudioSetting } from './configService';
 import { GITHUB_REPO, hostErrorLog, openFixedLink } from './feedbackService';
 import {
+  ANALYSIS_FAILED_MESSAGE,
+  ANALYSIS_UNREADABLE_MESSAGE,
   FEEDBACK_AI_PROVIDER_CHOICES,
   isFeedbackAiProviderChoice,
   isFeedbackKind,
@@ -1176,9 +1178,9 @@ export async function analyzeFeedback(
     raw = await requestForTier(context, tier, prompt, deps.fetch);
   } catch (err) {
     hostErrorLog.record('feedbackAnalysis.request', err);
-    return { analysis: null, error: 'The analysis could not be completed.' };
+    return { analysis: null, error: ANALYSIS_FAILED_MESSAGE };
   }
-  if (raw === null) return { analysis: null, error: 'The analysis could not be completed.' };
+  if (raw === null) return { analysis: null, error: ANALYSIS_FAILED_MESSAGE };
 
   // One tier-1 request has now gone all the way through VS Code's dialog, so
   // the debounce may run unattended from here on — in this report and every
@@ -1189,7 +1191,7 @@ export async function analyzeFeedback(
   const analysis = parseAnalysisResponse(raw, request.kind, issues);
   if (!analysis) {
     hostErrorLog.record('feedbackAnalysis.parse', 'The reply was not JSON.');
-    return { analysis: null, error: 'The analysis reply could not be read.' };
+    return { analysis: null, error: ANALYSIS_UNREADABLE_MESSAGE };
   }
   return { analysis };
 }
