@@ -265,14 +265,16 @@ describe('the dialect ranking', () => {
 
 describe('what the import says', () => {
   it('a table defined twice is not a table that could not be read', () => {
-    const result = okResult('CREATE TABLE a (id int PRIMARY KEY); CREATE TABLE b (id int); CREATE TABLE a (id int PRIMARY KEY);', 'postgres');
+    const result = okResult('CREATE TABLE a (id int PRIMARY KEY); CREATE TABLE b (id int); CREATE TABLE a (id int PRIMARY KEY, x int);', 'postgres');
     expect(result.tableCount).toBe(2);
-    expect(sqlPartialNotice(result)).toBe('1 table is defined twice (the first definition is kept); Show details lists it.');
+    expect(sqlPartialNotice(result)).toBe('1 table is defined twice with different columns (the first definition is kept; to use the other, import its file on its own); Show details lists it.');
+    // The same statement again is read once, no problem and no banner (#418).
+    expect(sqlPartialNotice(okResult('CREATE TABLE a (id int PRIMARY KEY); CREATE TABLE b (id int); CREATE TABLE a (id int PRIMARY KEY);', 'postgres'))).toBeUndefined();
   });
 
   it('counts unread tables out of the distinct tables', () => {
-    const result = okResult('CREATE TABLE a (id int PRIMARY KEY);\nCREATE TABLE a (id int PRIMARY KEY);\nCREATE TABLE b (id int,, x int);\nCREATE TABLE c (id int);', 'postgres');
-    expect(sqlPartialNotice(result)).toBe('1 of 3 tables could not be read; 1 table is defined twice (the first definition is kept); Show details lists them.');
+    const result = okResult('CREATE TABLE a (id int PRIMARY KEY);\nCREATE TABLE a (id int PRIMARY KEY, x int);\nCREATE TABLE b (id int,, x int);\nCREATE TABLE c (id int);', 'postgres');
+    expect(sqlPartialNotice(result)).toBe('1 of 3 tables could not be read; 1 table is defined twice with different columns (the first definition is kept; to use the other, import its file on its own); Show details lists them.');
   });
 
   it('a column named like a keyword is not "quoted so it reads" when quoting was not the fix', () => {
