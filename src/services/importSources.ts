@@ -13,7 +13,7 @@
 import type { DetectedImportSource } from '../types/startActions';
 import { ERD_STUDIO_DBML_HEADER_PREFIX } from '@erd-studio/core';
 
-import { countCreateTablesWithColumns } from './sqlDdlImport';
+import { countCreateTablesWithColumns, createTableKeysWithColumns } from './sqlDdlImport';
 
 /**
  * The sources Import… offers, in the order shown when the folder suggests none.
@@ -85,6 +85,17 @@ export function isUnofferedSqlFile(filePath: string, text: string): boolean {
  */
 export function sqlScriptTableCount(filePath: string, text: string): number {
   return isUnofferedSqlFile(filePath, text) ? 0 : countSqlCreateTables(text);
+}
+
+/**
+ * The tables those statements create ({@link sqlScriptTableCount}), one key
+ * per statement, as the importer tells one table from another
+ * (`createTableKeysWithColumns`: schema-qualified, case aside). The start
+ * suggestion counts the distinct keys across files, so a backup copy of a
+ * script or a second version of a table is not another table (#418).
+ */
+export function sqlScriptTableKeys(filePath: string, text: string): string[] {
+  return isUnofferedSqlFile(filePath, text) ? [] : createTableKeysWithColumns(text);
 }
 
 /**

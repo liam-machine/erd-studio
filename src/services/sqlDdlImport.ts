@@ -63,6 +63,7 @@
  */
 
 import { TABLE_NAME_PATTERN } from '../types/naming';
+import { normaliseName } from './nameUtils';
 import { createLedger, ledgerText, type ImportLedger, type LedgerCause, type LedgerEntry } from './importLedger';
 import { noteText, readColumnSources, toField, COLUMN_CONSTRAINT_WORDS } from './sqlDdlColumns';
 import {
@@ -689,13 +690,32 @@ const MAY_CREATE_TABLE = /\bcreate\b[^;]*?\btable\b/i;
  * detected one, else Postgres). Never parses a column.
  */
 export function countCreateTablesWithColumns(text: string, dialect?: SqlDialect): number {
-  if (!MAY_CREATE_TABLE.test(text)) return 0;
+  return createTableKeysWithColumns(text, dialect).length;
+}
+
+/**
+ * The table each of those statements ({@link countCreateTablesWithColumns})
+ * creates, one key per statement in file order, as the converter tells two
+ * definitions of one table apart (#418): `schema.name`, the dialect's
+ * default schema for a name written without one (`t` and `public.t` are one
+ * Postgres table), case aside (`normaliseName`). Read from the same tokens,
+ * so it costs no second reading. A `USE` or `SET search_path` before a
+ * statement is not followed here, so two databases' tables of one bare name
+ * are one key (the converter keeps MySQL's apart).
+ */
+export function createTableKeysWithColumns(text: string, dialect?: SqlDialect): string[] {
+  if (!MAY_CREATE_TABLE.test(text)) return [];
   const d = dialect ?? detectSqlDialect(text) ?? 'postgres';
-  let count = 0;
+  const keys: string[] = [];
   for (const st of splitStatements(prepareText(text, d).text, d)) {
-    if (isCreateTableWithColumns(st.tokens)) count++;
+    if (!isCreateTableWithColumns(st.tokens)) continue;
+    const head = createTableName(st.tokens);
+    const parts = (head && readName(st.tokens, head.at)?.parts) ?? [];
+    const name = parts[parts.length - 1] ?? '';
+    const schema = parts.length >= 2 ? parts[parts.length - 2] : DEFAULT_SCHEMA[d] ?? '';
+    keys.push(`${normaliseName(schema)}.${normaliseName(name)}`);
   }
-  return count;
+  return keys;
 }
 
 /** Where a `CREATE … TABLE` statement's name starts (after any `IF NOT EXISTS`), or undefined when it is not one. */
