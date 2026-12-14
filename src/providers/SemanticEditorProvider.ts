@@ -246,7 +246,7 @@ import {
 } from '../services/relationshipSuggestionReview';
 import { tableHomesOf } from '../services/tableHomes';
 import { buildCanvasContext } from '../services/canvasContext';
-import { collectFilesNotShown } from '../services/filesNotShown';
+import { collectFilesNotShown, type FieldsFileInput } from '../services/filesNotShown';
 import type { FileNote } from '../types/filesNotShown';
 import type { RefreshKind } from '../services/runtimeTelemetry';
 import type { CodeOwnersReader } from '../services/codeOwners';
@@ -1990,7 +1990,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         });
       });
       if (!current()) return;
-      this.post(webview, { type: 'canvasContext', payload: context });
+      this.post(webview, { type: 'canvasContext', payload: this.fieldsFileHasMistake() ? { ...context, fieldsFileHasMistake: true } : context });
     } catch (err) {
       // The canvas works without it: no File line, no "Not on this diagram" list.
       log.warn(`[SemanticEditorProvider] Canvas context failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -2044,13 +2044,21 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  /** The notes of one diagram, from its files as they are on disk now. A YAML/JSON diagram of a YAML project has none. */
+  /**
+   * The notes of one diagram, from its files as they are on disk now. A
+   * YAML/JSON diagram of a YAML project has only fields.yml's (#423): the
+   * DBML readings are not looked at there.
+   */
   private collectFileNotes(document: vscode.TextDocument, members: readonly string[]): FileNote[] {
     const fsPath = document.uri.fsPath;
     const library = this.tableLibraryService;
     const semanticRoot = this.semanticRootDir();
     const dbmlDiagram = subjectAreaStorageOf(fsPath) === 'dbml';
-    if (!dbmlDiagram && !this.libraryHoldsDbml()) return [];
+    const shown = (rel: string): string => projectRelative(this.workspaceRoot, path.join(semanticRoot, ...rel.split('/')));
+    const fieldsFile = this.fieldsFileForNotes();
+    if (!dbmlDiagram && !this.libraryHoldsDbml()) {
+      return collectFilesNotShown({ importDrift: [], canAddImports: false, memberTables: [], relationshipsFiles: [], unreadFiles: [], fieldsFile, shown });
+    }
     const semanticRelative = (filePath: string): string => path.relative(semanticRoot, filePath).split(path.sep).join('/');
     return library.withIndexSnapshot(() => {
       let canAddImports = false;
@@ -2084,9 +2092,30 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         memberTables,
         relationshipsFiles,
         unreadFiles: this.currentUnreadFiles(),
-        shown: (rel) => projectRelative(this.workspaceRoot, path.join(semanticRoot, ...rel.split('/'))),
+        fieldsFile,
+        shown,
       });
     });
+  }
+
+  /**
+   * fields.yml as the notes read it: undefined without the file (or when it
+   * cannot even be looked at). From the reader's cache, so a redraw costs a
+   * stat. Reads only.
+   */
+  private fieldsFileForNotes(): FieldsFileInput | undefined {
+    try {
+      const reading = this.fieldsService().read();
+      if (!reading.exists) return undefined;
+      return { file: FIELDS_FILE_NAME, problems: reading.problems, ...(reading.text !== undefined ? { text: reading.text } : {}) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Whether fields.yml has a mistake that leaves out part of the list (an `error` problem): the Detail panel then says so (#423). */
+  private fieldsFileHasMistake(): boolean {
+    return this.fieldsFileForNotes()?.problems.some((p) => p.severity === 'error') ?? false;
   }
 
   /** {@link unreadFiles} that are still there and still unread; the others are forgotten. */
