@@ -11,25 +11,33 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 ## Unreleased
 
 ### Added
+
 - **Your own data types in the column type list** (#421). List them in `.erd-studio/fields.yml` under `data_types:` as a name and the type it stands for, such as `short_string: varchar(10)` or `money: decimal(18,2)`, and the type list on a table, in the Detail panel and in New Table offers those in place of the built-in ones. Picking `short_string` gives the column `varchar(10)`, which is what the table file holds and the canvas shows. **Customise Fields…** has an example to start from, and `doctor` reports an entry it cannot read.
 - **Type any data type.** The column type list now opens on a box holding the column's type: type any other, such as `decimal(18,2)` or `double precision`, and press Enter.
 
 ### Fixed
 
 - **When ERD Studio can't write your AI helper files, it now says why and what to do, instead of showing the system's error.** If a folder or file is read-only (a read-only checkout, files owned by another account), **Update All**, **Update AI Helper Files**, **Install AI Helper Files…** and **Set Up My AI Helper** name the folder, say that only some of an assistant's files were updated when that is so, and offer **Show Folder** and **Try Again**; a full disk says so, and anything else says it is a problem in ERD Studio and offers **Send Feedback**. Assistants are named as the picker names them (Claude Code, not `claude`), and with several assistants the message says which were updated. **Try Again** finishes only the ones that failed. (#388)
-- **Diagrams no longer freeze VS Code when a DBML language extension is installed and your ERD Studio folder is not called `.erd-studio`.** ERD Studio gives its diagram, table and relationships files their own languages (**DBML Diagram**, **DBML Table**, **DBML Relationships**), so an extension that checks every `.dbml` file you open leaves them alone. That only worked inside a folder called `.erd-studio`: with `erdStudio.semanticDir` set to another folder, such an extension checked each file ERD Studio opened, and on a large diagram VS Code could stop answering for half a minute. The languages now follow the shape of an ERD Studio folder wherever it is, with nothing to set. A `.dbml` file elsewhere that only looks like one (in a folder called `diagrams` or `tables`, say) opens as plain DBML as before.
 - **Five messages now name the right control and say what to do next.** (#409)
   - A dbt draft's **Not drawn** list said a relationship would be drawn when you add the other model with "Add Existing Model", a control that no longer exists. It now reads "click Keep as Diagram, then use + Add → Add Existing Tables on the canvas". The import report says the same for a model left out to keep the diagram readable.
   - A YAML table left out of a DBML diagram (in the draft and in Import from dbt's notice) now names the command: "Convert the project to DBML first (ERD Studio: Convert Project to DBML), then run ERD Studio: Import from dbt… again".
   - A catalog export in which no row gives both a table and a column now names the file and the headings it read as the table and column names, says they are blank on every row, and says to export it again with them filled in.
   - When ERD Studio stops its own edit of a table with sample rows (its check that the rows stay in step with the columns), the message now says it is a bug in ERD Studio, not something in your file, and how to make the edit by hand. The canvas offers **Send Feedback** and **Open File** (at the sample rows' line), and the commands that write table files (moving or renaming a table or diagram, New Table, Import from dbt, Import DBML, dropping tables on a diagram) offer **Send Feedback** beside their usual buttons. One case of this, a row whose values continue on the next line after a leading comma, used to show only a general "hit a problem" message. The sample row values are never in the message or the report.
-
 - **Editing relationships in a very large table library holds VS Code up for much less time.** In a project with thousands of DBML tables and one large relationships file, adding a relationship on a small diagram held VS Code's extension host for 6 to 12 seconds. The first relationship edit or Delete Table after opening a diagram no longer reads the rest of the library in one go: it reads it in a background thread, or a slice at a time, and an Undo pressed on the canvas meanwhile undoes that edit once it lands, as before. Writing the relationships file no longer reads it twice, no longer re-checks the layout of a file ERD Studio has just written, and lays out only the lines it changed. The file is read back after the save in a background thread. On a 2,000-table, 30,000-Ref project, the longest hold during the first relationship added went from about 8 seconds to about 3; during later adds, changes, removals and renames from about 4 seconds to under 2; and during Delete Table from about 5 seconds to under 4. The files written are unchanged. (#397)
-
 
 ### Changed
 
 - **The Columns menu has no "All columns" tick any more: type `*` in Name matches to show every column.** The tick showed the same columns as `*` by a second route, and greyed out the rest of the menu while it was on. A diagram showing every column now opens the menu with `*` in the box; clear it to go back to the keys you had ticked. The button still reads **All**. (#408)
+
+## 2.0.17 — 2026-12-03
+
+### Fixed
+
+- **Diagrams no longer freeze VS Code when a DBML language extension is installed and your ERD Studio folder is not called `.erd-studio`.** ERD Studio gives its diagram, table and relationships files their own languages (**DBML Diagram**, **DBML Table**, **DBML Relationships**), so an extension that checks every `.dbml` file you open leaves them alone. That only worked inside a folder called `.erd-studio`: with `erdStudio.semanticDir` set to another folder, such an extension checked each file ERD Studio opened, and on a large diagram VS Code could stop answering for half a minute. The languages now follow the shape of an ERD Studio folder wherever it is, with nothing to set. A `.dbml` file elsewhere that only looks like one (in a folder called `diagrams` or `tables`, say) opens as plain DBML as before.
+
+
+### Changed
+
 - **The log's "extension host was blocked" line now names more of what ERD Studio was doing.** Reading your dbt project's schema `.yml` files, `catalog.json` and `manifest.json`, building a diagram's Physical tab, checking whether `selectors.yml` is up to date, building the glass side panel, and every action on the canvas (switching to Physical, comparing with dbt, adding tables from dbt…) are now timed. So when the line says no ERD Studio work was running, the hold came from another extension or the computer, and when it was ERD Studio, it says which work. Any of these that takes a second or more gets its own line, with how many files it read.
 - **A plain, calmer background.** The blue, violet and teal shading behind the canvas, the glass side panel and ERD Studio's other pages is gone: they sit on your theme's own plain background, with the dot grid on the canvas as before.
 
