@@ -140,7 +140,8 @@ describe('Import SQL DDL… — its outcome', () => {
     const preview = fakeDraftPreview(['discard']);
     await quickImportSqlDdl(sqlDeps(sqlUi(undefined), { draft: { preview, trigger: 'sidebar', quiet: true, quietDrop: () => {} } }));
     expect(preview.drafts).toHaveLength(1);
-    expect(outcomes().filter((k) => /^import(Cause|Duplicate|PartialDuplicate)/.test(k))).toEqual(['importCauseDuplicate', 'importDuplicateSame', 'importPartialDuplicateOnly']);
+    // The same statement twice is read once (#418): Same, and no longer Partial.
+    expect(outcomes().filter((k) => /^import(Cause|Duplicate|PartialDuplicate)/.test(k))).toEqual(['importCauseDuplicate', 'importDuplicateSame']);
   });
 
   it('no table reads: failed, by dialect, with the ledger\'s cause classes', async () => {

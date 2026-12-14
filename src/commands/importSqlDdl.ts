@@ -679,32 +679,45 @@ function logProblems(problems: readonly SqlDdlProblem[], dialect: SqlDialect): v
  * The draft's banner for a conversion that left something out: `3 of 71
  * tables could not be read; Show details lists them.` A table defined twice
  * was read (its first definition is kept), so it is said apart, never counted
- * as a table that could not be read.
+ * as a table that could not be read: how its other definition differs (#418),
+ * once per table however many definitions it has. A second definition that
+ * was the same statement is read once and is no problem: on its own it puts
+ * up no banner, beside one it is counted as a copy.
  */
 export function sqlPartialNotice(result: Extract<SqlDdlToDbmlResult, { ok: true }>): string | undefined {
   const problems = result.problems ?? [];
   const stop = result.stopped;
   if (!problems.length && !stop) return undefined;
   const fmt = (n: number): string => n.toLocaleString('en-US');
-  const twice = problems.filter((p) => p.kind === 'duplicateTable').length;
+  const duplicates = problems.filter((p) => p.kind === 'duplicateTable');
+  const twice = duplicates.length;
+  const copies = result.copies ?? 0;
   const unread = problems.filter((p) => p.table !== undefined && p.kind !== 'duplicateTable').length;
   const statements = problems.length - twice - unread;
-  // Each second definition is a CREATE TABLE counted in tablesFound, not another table; tables
+  // Each second definition (and each copy) is a CREATE TABLE counted in tablesFound, not another table; tables
   // the import stopped before are said apart (they were never tried).
-  const distinct = Math.max(result.tablesFound - twice - (stop?.tablesUnread ?? 0), unread);
+  const found = result.tablesFound - twice - copies;
+  const distinct = Math.max(found - (stop?.tablesUnread ?? 0), unread);
   const parts: string[] = [];
   if (stop) {
     const why = stop.reason === 'cancelled' ? 'The import was cancelled' : 'The import reached its time limit';
     const others = stop.statementsUnread - stop.tablesUnread;
     const rest = stop.tablesUnread > 0
-      ? `${fmt(stop.tablesUnread)} of ${fmt(result.tablesFound - twice)} tables were not read`
+      ? `${fmt(stop.tablesUnread)} of ${fmt(found)} tables were not read`
       : `${fmt(others)} ${others === 1 ? 'statement was' : 'statements were'} not read`;
     parts.push(`${why} at ${stop.at.file} line ${fmt(stop.at.line)}: ${rest}`);
   }
   if (unread > 0) parts.push(`${fmt(unread)} of ${fmt(distinct)} tables could not be read`);
-  if (twice > 0) parts.push(`${fmt(twice)} ${twice === 1 ? 'table is' : 'tables are'} defined twice (the first definition is kept)`);
+  if (twice > 0) {
+    // One table, however many definitions it has: they are counted by the definition kept.
+    const tables = new Set(duplicates.map((p, i) => (p.keptAt ? `${p.keptAt.file}\u0000${p.keptAt.line}` : `#${i}`))).size;
+    const columns = duplicates.every((p) => p.duplicate?.same === false);
+    const how = `defined ${tables === twice ? 'twice' : 'more than once'} ${columns ? 'with different columns' : 'differently'}`;
+    parts.push(`${fmt(tables)} ${tables === 1 ? 'table is' : 'tables are'} ${how} (the first definition is kept; to use ${twice === 1 ? 'the other' : 'another'}, import its file on its own)`);
+  }
+  if (copies > 0 && parts.length > 0) parts.push(`${fmt(copies)} repeated ${copies === 1 ? 'definition is' : 'definitions are'} the same statement as the first (read once)`);
   if (statements > 0) parts.push(`${fmt(statements)} ${statements === 1 ? 'statement' : 'statements'} could not be read`);
-  const many = problems.length + (stop ? 2 : 0) > 1;
+  const many = problems.length + (parts.length > 0 ? copies : 0) + (stop ? 2 : 0) > 1;
   return `${parts.join('; ')}; Show details lists ${many ? 'them' : 'it'}.`;
 }
 
@@ -1039,7 +1052,7 @@ function importConvertedSql(
   const ledger = result.ledger ?? [];
   for (const line of ledgerLogLinesWithoutProblems(ledger)) log.info(`[ERD Studio] ${line}`);
   const dialectLabel = SQL_DIALECT_LABELS[dialect];
-  const duplicates = sqlDuplicateClasses(result.problems);
+  const duplicates = sqlDuplicateClasses(result.problems, result.copies);
   // The name Import DBML suggests for the diagram: not `database` for a database/ folder.
   // The quick path names it after the tables' common schema first, else the folder.
   const stem = resume.quick ? 'import.dbml' : read.fileName;
@@ -1068,13 +1081,17 @@ function importConvertedSql(
 
 /**
  * What each table defined twice was (#358): the fixed flags the converter put
- * on its `duplicateTable` problems, for the import's outcome keys. A stopped
- * reading (`stoppedBeforeATable`) has no problems, so it has none. Telemetry
- * only: a result without a list of problems gives none, and never throws.
+ * on its `duplicateTable` problems, and one `same` for each second definition
+ * that was the same statement (#418: read once, no problem, so it has the
+ * kept one's columns), for the import's outcome keys. A stopped reading
+ * (`stoppedBeforeATable`) has no problems, so it has none. Telemetry only: a
+ * result without a list of problems gives none, and never throws.
  */
-function sqlDuplicateClasses(problems: readonly SqlDdlProblem[] | undefined): SqlDuplicateClass[] {
-  if (!Array.isArray(problems)) return [];
-  return problems.flatMap((p) => (p?.kind === 'duplicateTable' && p.duplicate ? [{ same: p.duplicate.same === true, defaultSchema: p.duplicate.defaultSchema === true }] : []));
+function sqlDuplicateClasses(problems: readonly SqlDdlProblem[] | undefined, copies?: unknown): SqlDuplicateClass[] {
+  const differing = Array.isArray(problems)
+    ? problems.flatMap((p) => (p?.kind === 'duplicateTable' && p.duplicate ? [{ same: p.duplicate.same === true, defaultSchema: p.duplicate.defaultSchema === true }] : []))
+    : [];
+  return typeof copies === 'number' && copies > 0 ? [...differing, { same: true, defaultSchema: false }] : differing;
 }
 
 /** Whether the files picked are catalog exports (`.csv` / `.tsv`): every one is, or none (`gatherSqlFiles` refuses a mix). */

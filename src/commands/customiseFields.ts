@@ -91,11 +91,13 @@ export const COLUMN_FIELD_EXAMPLES = [
 export const DATA_TYPE_EXAMPLES = [
   '# The data types a column can be given, in place of the built-in list: a name the',
   '# type list shows, then the type written to the table file. To use them, take out',
-  '# the # at the start of the lines below, and change them to suit.',
+  '# the "# " at the start of the lines below (the # and one space), and change them',
+  '# to suit. A type with a colon and a space in it needs quotes, as on the last line.',
   '# data_types:',
   '#   short_string: varchar(10)',
   '#   long_string: varchar(255)',
   '#   money: decimal(18,2)',
+  '#   address: "struct<street: string, city: string>"',
 ].join('\n');
 
 /**

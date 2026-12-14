@@ -176,6 +176,20 @@ describe('the canvas draws what core draws, for every DBML diagram', () => {
   });
 });
 
+describe('a member table file with no Table yet (#416): the canvas and core say so alike', () => {
+  it.each([['empty', ''], ['only a comment', '// bridge_empty: to be written\n']])('%s', async (_label, text) => {
+    fs.cpSync(NATIVE, root, { recursive: true });
+    fs.writeFileSync(path.join(root, SEMANTIC_DIR, 'gold', 'tables', 'gold', 'bridge_empty.dbml'), text);
+    const diagram = 'gold/diagrams/sales.dbml';
+    const core = drawn(await coreOf(diagram));
+    const canvas = drawn(await canvasOf(diagram));
+    const loadErrorOf = (area: Record<string, unknown>) =>
+      (area.models as Array<{ name: string; loadError?: unknown }>).find((m) => m.name === 'bridge_empty')?.loadError;
+    expect(loadErrorOf(core)).toEqual({ kind: 'dbmlStructure', code: 'structure:notOneTable', noTable: true });
+    expect(loadErrorOf(canvas)).toEqual(loadErrorOf(core));
+  });
+});
+
 describe('sample rows as 2.0.10 left them (twin sample-rows-2.0): the canvas draws core\'s golden', () => {
   // The golden is core's (loadDisplayDomain.sampleRows20.test.ts). 2.0.10 drew its stale records list
   // as a placeholder; the reader now loads such a table with its columns and without its rows (D37).

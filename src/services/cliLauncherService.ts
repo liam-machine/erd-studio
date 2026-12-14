@@ -67,6 +67,10 @@ export interface CliLauncherInstallResult {
   filesWritten: string[];
   runtimeVerified: boolean;
   error?: string;
+  /** The failure's errno (`EACCES`, `ENOSPC`, …), when it has one: Set Up says it in words (#415). */
+  errno?: string;
+  /** The file or folder the failure names (absolute), when it names one. */
+  failedPath?: string;
 }
 
 export type CliLauncherRefreshOutcome =
@@ -334,12 +338,15 @@ export class CliLauncherService {
       filesWritten.push(paths.record);
       return { ok: true, binPath: paths.shim, filesWritten, runtimeVerified };
     } catch (err) {
+      const fields = err && typeof err === 'object' ? (err as { code?: unknown; path?: unknown }) : {};
       return {
         ok: false,
         binPath: paths.shim,
         filesWritten,
         runtimeVerified: false,
         error: err instanceof Error ? err.message : String(err),
+        ...(typeof fields.code === 'string' ? { errno: fields.code } : {}),
+        ...(typeof fields.path === 'string' && fields.path ? { failedPath: fields.path } : {}),
       };
     }
   }

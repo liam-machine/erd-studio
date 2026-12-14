@@ -415,6 +415,13 @@ export interface TableLoadError {
    * Optional, and absent from older cores.
    */
   target?: DbmlMetadataTarget;
+  /**
+   * For `structure:notOneTable` only: the `.dbml` table file declares no
+   * Table at all (it is empty, or holds only comments or an Enum), rather
+   * than two or more (#416), so the message can say to write one. Optional,
+   * and absent from older cores, which is read as "several Tables".
+   */
+  noTable?: true;
 }
 
 /** What a `Metadata Table <name>` or `Metadata Column <table>.<name>` block targets (D25). */

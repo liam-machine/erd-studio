@@ -19,7 +19,7 @@
  *                         openFeedbackLink),
  *                         viewFile, requestReload,
  *                         dismissManifestHint, openGettingStarted, showLogs,
- *                         exportDiagram, closeEditor, openAnotherDomain,
+ *                         exportDiagram, closeEditor, openAnotherDomain, newDiagram,
  *                         requestExistingTables
  *   Extension → Webview:  loading (first answer to ready), domainLoaded,
  *                         existingTables, stageData (echoes switchStage
@@ -174,7 +174,7 @@ import type { GroundTruth } from '../types/syncPlan';
 import type { NodePosition, Relationship, SemanticTable, TableRelationship, UnifiedSubjectArea } from '../types/semantic';
 import { describeUnsupportedSubjectAreaFormat, detectSubjectAreaFormat } from '../types/semantic';
 import { telemetry } from '../services/telemetryService';
-import { handlerFailureKeys, handlerGroupOf, type HandlerGroup } from '../services/runtimeTelemetry';
+import { handlerFailureKeys, handlerGroupOf, writeFailureFeature, type HandlerGroup } from '../services/runtimeTelemetry';
 import { markRecorded, wasRecorded } from '../services/telemetryOnce';
 import { editFailureTag, newEditCursor, tagEditFailure, type EditCursor } from '../services/editFailureStage';
 import { AmbiguousTableName } from '../services/ambiguousTableName';
@@ -193,7 +193,7 @@ import { saveDocument, saveDocumentByUri, saveWithoutFormatting } from './docume
 import { dirtyFiles } from './dirtyDocuments';
 import { subjectAreaLoadErrorCode, subjectAreaLoadStepCode, layoutFeature, saveFailureCodes, slowestLoadStep, utcDay, type SaveFailure, type SubjectAreaLoadFailure, type SubjectAreaLoadStep, type TelemetryFeature } from '../services/telemetryPayload';
 import { openTableFileAt } from '../commands/openModelFile';
-import { redactPaths } from '../types/feedback';
+import { ANALYSIS_FAILED_MESSAGE, redactPaths } from '../types/feedback';
 import {
   buildDbtDraft,
   dbtTestsOf,
@@ -246,7 +246,7 @@ import {
 } from '../services/relationshipSuggestionReview';
 import { tableHomesOf } from '../services/tableHomes';
 import { buildCanvasContext } from '../services/canvasContext';
-import { collectFilesNotShown } from '../services/filesNotShown';
+import { collectFilesNotShown, type FieldsFileInput } from '../services/filesNotShown';
 import type { FileNote } from '../types/filesNotShown';
 import type { RefreshKind } from '../services/runtimeTelemetry';
 import type { CodeOwnersReader } from '../services/codeOwners';
@@ -737,21 +737,37 @@ function isDbmlWriteOverlap(err: unknown): boolean {
 }
 
 /**
+ * #417: the write class of a failure the user's environment caused (a folder
+ * ERD Studio may not write, a read-only file or mount, a full disk), by the
+ * same rule as the toast (`handlerFailureMessage`): only while the edit had
+ * not been applied. Undefined for anything else.
+ */
+function canvasWriteRefusal(err: unknown): 'writeFailedPermission' | 'writeFailedDiskFull' | undefined {
+  if (editFailureTag(err)?.applied === true) return undefined;
+  const feature = writeFailureFeature(err);
+  return feature === 'writeFailedPermission' || feature === 'writeFailedDiskFull' ? feature : undefined;
+}
+
+/**
  * Usage telemetry for a canvas handler that failed (B12), once per error
  * (`telemetryOnce`): the boundary and a handler's own catch may both see it.
- * Fixed keys from the message type's group; never the error's text.
+ * Fixed keys from the message type's group (and, for a model handler, the
+ * message type: #417); never the error's text.
  */
-function recordHandlerFailure(group: HandlerGroup, err: unknown): void {
+function recordHandlerFailure(group: HandlerGroup, err: unknown, type?: string): void {
   if (wasRecorded(err)) return;
   markRecorded(err);
   // Where the edit had got to (#319); none for a throw outside the edit pipeline.
   const tag = editFailureTag(err);
+  const write = canvasWriteRefusal(err);
   const keys = handlerFailureKeys(group, {
     // The sample-rows safety net is told in its own words, but it is ours: counted as a failure (#409).
     explained: isExplainedRefusal(err) && !isSampleRowsRefusal(err),
     overlap: isDbmlWriteOverlap(err),
     userFile: isUserFileProblem(err),
     ...(tag ? { stage: tag.stage, ...(tag.storage ? { storage: tag.storage } : {}) } : {}),
+    ...(write ? { write } : {}),
+    ...(type !== undefined ? { type } : {}),
   });
   for (const code of keys.errors) telemetry.error(code);
   for (const feature of keys.features) telemetry.feature(feature);
@@ -759,13 +775,14 @@ function recordHandlerFailure(group: HandlerGroup, err: unknown): void {
 
 /**
  * Log a canvas handler failure at the level its telemetry counts it: a
- * refusal the user was told about in plain words, or a diagram file the
- * user or an assistant broke, is a warning, so the B19 catch-all
- * (`loggedError*`) does not count it as ours either. Everything else,
- * including a DBML writer overlap, stays an error.
+ * refusal the user was told about in plain words, a diagram file the user
+ * or an assistant broke, or a write the environment refused (#417), is a
+ * warning, so the B19 catch-all (`loggedError*`) does not count it as ours
+ * either. Everything else, including a DBML writer overlap, stays an error.
  */
 function logHandlerFailure(line: string, err: unknown): void {
-  const theirs = !isDbmlWriteOverlap(err) && !isSampleRowsRefusal(err) && (isExplainedRefusal(err) || isUserFileProblem(err));
+  const theirs = !isDbmlWriteOverlap(err) && !isSampleRowsRefusal(err)
+    && (isExplainedRefusal(err) || isUserFileProblem(err) || canvasWriteRefusal(err) !== undefined);
   if (theirs) log.warn(line);
   else log.error(line);
 }
@@ -836,6 +853,7 @@ import { affectsLineStyle, readLineStyle, writeLineStyle } from './lineStyleSett
 import { TABLE_SUBTITLE_WORKSPACE_NOTE, affectsTableSubtitle, readTableSubtitle, writeTableSubtitle } from './tableSubtitleSetting';
 import { dropGridPositions, tableFilesOfDroppedUris, tablesOfDroppedUris } from '../services/tableDrop';
 import { isSampleRowsRefusal, refusalLocation } from '../services/newSubjectAreaWriter';
+import { isNoTableError } from '../services/tableFileNoTable';
 import { ADD_EXISTING_TABLES_LABEL } from '../types/canvasLabels';
 
 /** A parsed domain file's `logical.relationships`, as a list the rename helpers can rewrite in place. */
@@ -911,6 +929,25 @@ export function afterDragLands(
   if (now < pending.at || now - pending.at > PENDING_LIBRARY_DRAG_MS) return false;
   return pending.onScreen?.has(panelKey) === true;
 }
+
+/**
+ * Compare with dbt → Apply Changes when the chosen sides change nothing
+ * (#419): keeping a table only the design has, say, or a choice whose
+ * difference has gone since. Nobody's mistake, so it says what would change
+ * something.
+ */
+export const SYNC_NOTHING_TO_CHANGE_MESSAGE =
+  'Nothing to change: each side you chose keeps things as they are. To change a difference, choose the other side for it, or close the dialog.';
+
+/**
+ * Apply Changes when the host no longer holds the comparison the dialog
+ * shows (#419): the stage changed, or Compare was stopped or re-run, while
+ * the dialog was open. Stop comparing clears the choices (editorStore's
+ * `setDiscrepancyVisible`), so it says they must be made again.
+ */
+export const SYNC_COMPARISON_GONE_MESSAGE =
+  'The comparison behind this dialog is no longer loaded, so nothing was applied. ' +
+  'Close the dialog, click Stop comparing, then compare again; you will need to choose each side again.';
 
 /** The answer to a drop on the canvas that names no table. */
 export const DROP_TABLES_NOTHING_MESSAGE =
@@ -1549,7 +1586,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       } catch (err) {
         span.end('failed');
         const detail = err instanceof Error ? err.message : String(err);
-        recordHandlerFailure(handlerGroupOf(type), err);
+        recordHandlerFailure(handlerGroupOf(type), err, type);
         logHandlerFailure(`[SemanticEditorProvider] Message "${type}" failed: ${detail}`, err);
         // The message type is ours to read, not the user's: it goes in the log and the report, never the toast (#319).
         this.postHandlerFailure(webview, err, {
@@ -1990,7 +2027,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         });
       });
       if (!current()) return;
-      this.post(webview, { type: 'canvasContext', payload: context });
+      this.post(webview, { type: 'canvasContext', payload: this.fieldsFileHasMistake() ? { ...context, fieldsFileHasMistake: true } : context });
     } catch (err) {
       // The canvas works without it: no File line, no "Not on this diagram" list.
       log.warn(`[SemanticEditorProvider] Canvas context failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -2044,13 +2081,21 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  /** The notes of one diagram, from its files as they are on disk now. A YAML/JSON diagram of a YAML project has none. */
+  /**
+   * The notes of one diagram, from its files as they are on disk now. A
+   * YAML/JSON diagram of a YAML project has only fields.yml's (#423): the
+   * DBML readings are not looked at there.
+   */
   private collectFileNotes(document: vscode.TextDocument, members: readonly string[]): FileNote[] {
     const fsPath = document.uri.fsPath;
     const library = this.tableLibraryService;
     const semanticRoot = this.semanticRootDir();
     const dbmlDiagram = subjectAreaStorageOf(fsPath) === 'dbml';
-    if (!dbmlDiagram && !this.libraryHoldsDbml()) return [];
+    const shown = (rel: string): string => projectRelative(this.workspaceRoot, path.join(semanticRoot, ...rel.split('/')));
+    const fieldsFile = this.fieldsFileForNotes();
+    if (!dbmlDiagram && !this.libraryHoldsDbml()) {
+      return collectFilesNotShown({ importDrift: [], canAddImports: false, memberTables: [], relationshipsFiles: [], unreadFiles: [], fieldsFile, shown });
+    }
     const semanticRelative = (filePath: string): string => path.relative(semanticRoot, filePath).split(path.sep).join('/');
     return library.withIndexSnapshot(() => {
       let canAddImports = false;
@@ -2084,9 +2129,30 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         memberTables,
         relationshipsFiles,
         unreadFiles: this.currentUnreadFiles(),
-        shown: (rel) => projectRelative(this.workspaceRoot, path.join(semanticRoot, ...rel.split('/'))),
+        fieldsFile,
+        shown,
       });
     });
+  }
+
+  /**
+   * fields.yml as the notes read it: undefined without the file (or when it
+   * cannot even be looked at). From the reader's cache, so a redraw costs a
+   * stat. Reads only.
+   */
+  private fieldsFileForNotes(): FieldsFileInput | undefined {
+    try {
+      const reading = this.fieldsService().read();
+      if (!reading.exists) return undefined;
+      return { file: FIELDS_FILE_NAME, problems: reading.problems, ...(reading.text !== undefined ? { text: reading.text } : {}) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Whether fields.yml has a mistake that leaves out part of the list (an `error` problem): the Detail panel then says so (#423). */
+  private fieldsFileHasMistake(): boolean {
+    return this.fieldsFileForNotes()?.problems.some((p) => p.severity === 'error') ?? false;
   }
 
   /** {@link unreadFiles} that are still there and still unread; the others are forgotten. */
@@ -3098,7 +3164,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           'refreshManifest',
           'viewFile', 'generateSyncPlan', 'runDbtCompile', 'runDbtParse', 'launchClaudeSync',
           'addAnnotation', 'updateAnnotation', 'removeAnnotation', 'removeAnnotations',
-          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain',
+          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain', 'newDiagram',
           'requestFeedbackContext', 'analyzeFeedback', 'setFeedbackProvider',
           'submitFeedback', 'copyFeedbackReport', 'openFeedbackLink',
           'openModelFile', 'layoutFinished', 'exportDiagram', 'requestExistingTables', 'requestNewRelationshipFiles',
@@ -3244,6 +3310,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           case 'openAnotherDomain':
             await vscode.commands.executeCommand('erdStudio.openDomain');
             break;
+          case 'newDiagram': {
+            // The empty-diagram screen (#416): New Diagram… writes the file a hand-made one lacks,
+            // in this file's layer when it is one (else the command picks or asks, as it always does).
+            const layer = tableFolderForSubjectArea(document.uri.fsPath);
+            await vscode.commands.executeCommand('erdStudio.createDomain', ...(this.layerService.isCreatable(layer) ? [layer] : []));
+            break;
+          }
           case 'importEmbeddedTables': {
             // The banner over a DBML diagram that holds its own tables (§2.5):
             // Import DBML on this very file. The command asks before writing.
@@ -3815,7 +3888,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
                 payload: {
                   requestId: payload.requestId,
                   analysis: null,
-                  error: 'The analysis could not be completed.',
+                  error: ANALYSIS_FAILED_MESSAGE,
                 },
               });
             }
@@ -4728,6 +4801,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     if (error) {
       const where = error.line !== undefined ? ` on line ${error.line}` : '';
       if (error.kind === 'read') return `Can't edit "${modelName}": its file could not be read.`;
+      // A file started by hand (#416): nothing in it to edit yet.
+      if (isNoTableError(error)) return `Can't edit "${modelName}": its file has no Table in it yet.`;
       return error.mergeConflict
         ? `Can't edit "${modelName}": its file has an unresolved git merge conflict${where}.`
         : `Can't edit "${modelName}": its file has a ${error.kind.startsWith('dbml') ? 'DBML' : 'YAML'} error${where}.`;
@@ -8370,7 +8445,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Dropping tables failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'dropTables');
       this.postHandlerFailure(webview, err, { label: 'Failed to add the dropped tables', title: 'Adding the dropped tables' });
     } finally {
       this.dropTimer.settle(document.uri.fsPath);
@@ -8802,7 +8877,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'addModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to add table', title: 'Adding the table' });
     }
   }
@@ -9678,7 +9753,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Rename model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'renameModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to rename table', title: 'Renaming the table' });
     }
   }
@@ -9872,7 +9947,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${errorLabel} failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'removeModel');
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${errorLabel}`, title: isSingle ? 'Removing the table' : 'Removing the tables' });
     }
   }
@@ -10818,7 +10893,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add existing model failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      recordHandlerFailure('model', err, 'addExistingModel');
       this.postHandlerFailure(webview, err, { label: 'Failed to add table', title: 'Adding the table' });
     }
   }
@@ -10895,7 +10970,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       logHandlerFailure(`[SemanticEditorProvider] Add models from dbt failed: ${message}`, err);
       // A refusal the toast explains (a conflicted diagram, a model file
       // with unsaved edits) is not a breakage.
-      if (!isExplainedRefusal(err) || isSampleRowsRefusal(err)) telemetry.error('addFromDbtFailed');
+      // A write the environment refused is the user's folder or disk, not ours (#417).
+      const refused = canvasWriteRefusal(err);
+      if (refused) telemetry.feature(refused);
+      else if (!isExplainedRefusal(err) || isSampleRowsRefusal(err)) telemetry.error('addFromDbtFailed');
       // Counted (or a refusal): the boundary does not count it again.
       markRecorded(err);
       this.postHandlerFailure(webview, err, { label: 'Failed to add tables from dbt', title: 'Adding the tables from dbt' });
@@ -10947,7 +11025,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Add existing models failed: ${message}`, err);
-      recordHandlerFailure('model', err);
+      // A drop on the canvas comes through here too (#417: named as the drop).
+      recordHandlerFailure('model', err, options.dropAt !== undefined ? 'dropTables' : 'addExistingModels');
       this.postHandlerFailure(webview, err, { label: 'Failed to add tables', title: 'Adding the tables' });
     }
   }
@@ -11138,9 +11217,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       logHandlerFailure(`[SemanticEditorProvider] Add models${from} failed: ${message}`, err);
       // A refusal the toast explains (a conflicted diagram, a model file
       // with unsaved edits) is not a breakage.
-      if (fromDbt && (!isExplainedRefusal(err) || isSampleRowsRefusal(err))) telemetry.error('addFromDbtFailed');
+      const refused = fromDbt ? canvasWriteRefusal(err) : undefined;
+      if (refused) telemetry.feature(refused);
+      else if (fromDbt && (!isExplainedRefusal(err) || isSampleRowsRefusal(err))) telemetry.error('addFromDbtFailed');
       if (fromDbt) markRecorded(err);
-      else recordHandlerFailure('model', err);
+      else recordHandlerFailure('model', err, dropAt !== undefined ? 'dropTables' : 'addExistingModels');
       this.postHandlerFailure(webview, err, { label: `Failed to add tables${from}`, title: `Adding the tables${from}` });
     }
   }
@@ -11640,7 +11721,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       if (!panel?.lastDiscrepancyReport) {
         webview.postMessage({
           type: 'error',
-          payload: { message: 'No discrepancy report available. Run a comparison first.' },
+          payload: { message: SYNC_COMPARISON_GONE_MESSAGE },
         });
         return;
       }
@@ -11682,7 +11763,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           payload: {
             message: unreadable.length > 0
               ? `Nothing to sync yet: ${unreadable.join(', ')} could not be read. Fix the file, then compare again.`
-              : 'No actionable resolutions selected.',
+              : SYNC_NOTHING_TO_CHANGE_MESSAGE,
           },
         });
         return;

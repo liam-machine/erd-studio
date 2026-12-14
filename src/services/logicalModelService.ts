@@ -230,6 +230,10 @@ export interface TableFileError {
   mergeConflict?: true;
   /** A `.dbml` table's `Metadata` block whose table or column is missing (D25). */
   target?: DbmlMetadataTarget;
+  /** A `.dbml` table file that declares no Table yet (`structure:notOneTable`, #416): empty, or only comments. */
+  noTable?: true;
+  /** For `noTable`: the file's schema folder (`tables/<schema>/`), so the message names the Table to write. */
+  schema?: string;
   /**
    * The model was still read (#164): a key written twice, whose last value is
    * used. The file is refused for writing until one copy is removed.
@@ -373,7 +377,8 @@ function dbmlStem(fileName: string): string {
 /** The {@link TableDbmlError} for a reading that failed, so `classifyTableLoadError` classifies it as core's loader does. */
 function dbmlReadingError(error: Extract<DbmlTableReading, { ok: false }>['error']): Error {
   if (error.kind === 'read') {
-    // An empty file: a read failure, as the YAML reader's is.
+    // A file the parse worker could not read: a read failure, as the YAML reader's is. (An empty
+    // file is no longer one: core reads it as a file with no Table yet, #416.)
     return Object.assign(new Error(error.message), { code: 'EEMPTY' });
   }
   const code = error.code;
@@ -386,6 +391,7 @@ function dbmlReadingError(error: Extract<DbmlTableReading, { ok: false }>['error
     ...(error.column !== undefined ? { column: error.column } : {}),
     ...(error.mergeConflict ? { mergeConflict: true } : {}),
     ...(error.target !== undefined ? { target: error.target } : {}),
+    ...(error.noTable ? { noTable: true } : {}),
     ...(dbmlCode === undefined && rule === undefined && error.kind === 'dbmlSyntax' ? { dbmlCode: 1000 } : {}),
   });
 }
@@ -2821,9 +2827,20 @@ export class TableLibraryService {
       }
       return model;
     } catch (err) {
-      this.recordFailure(filePath, describeTableFileError(name, filePath, err), err);
+      this.recordFailure(filePath, this.describeFileError(name, filePath, err), err);
       return null;
     }
+  }
+
+  /**
+   * {@link describeTableFileError}, with the schema folder of a `.dbml` file
+   * that declares no Table yet (#416), so its message names the Table to write.
+   */
+  private describeFileError(name: string, filePath: string, err: unknown): TableFileError {
+    const error = describeTableFileError(name, filePath, err);
+    if (!error.noTable) return error;
+    const schema = dbmlTreePathOf(this.semanticRelative(filePath))?.schema;
+    return schema !== undefined ? { ...error, schema } : error;
   }
 
   /** Remember why `filePath` is broken, and report it once per session. */
@@ -2885,7 +2902,7 @@ export class TableLibraryService {
         this.failedPaths.delete(filePath);
       }
     } catch (err) {
-      this.recordFailure(filePath, describeTableFileError(name, filePath, err), err);
+      this.recordFailure(filePath, this.describeFileError(name, filePath, err), err);
     }
     return this.failedPaths.get(filePath) ?? null;
   }

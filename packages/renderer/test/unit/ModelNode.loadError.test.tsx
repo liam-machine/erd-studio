@@ -76,6 +76,14 @@ describe('TableNode load error', () => {
     expect(screen.getByText("YAML error — ERD Studio can't read this file.")).toBeTruthy();
   });
 
+  it('says a .dbml table file with no Table yet is waiting for one, and keeps the two-Tables line (#416)', () => {
+    const { unmount } = renderNode({ loadError: { kind: 'dbmlStructure', code: 'structure:notOneTable', noTable: true } });
+    expect(screen.getByText('No Table in this file yet — write one, named as the file.')).toBeTruthy();
+    unmount();
+    renderNode({ loadError: { kind: 'dbmlStructure', code: 'structure:notOneTable', line: 4 } });
+    expect(screen.getByText("DBML error on line 4 — ERD Studio can't read this file.")).toBeTruthy();
+  });
+
   it('names an unresolved git merge conflict, with the line of its first marker (#145)', () => {
     const { unmount } = renderNode({ loadError: { kind: 'yamlOther', line: 7, mergeConflict: true } });
     expect(screen.getByText("Unresolved git merge conflict on line 7 — ERD Studio can't read this file.")).toBeTruthy();

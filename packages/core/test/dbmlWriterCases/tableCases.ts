@@ -794,6 +794,16 @@ export const RECORDS_CASES: WriterCase[] = [
   rowsCase('sample rows: an empty-field row kept with two values stays a row of two empty fields',
     `${ROWS_SHAPES_HEAD}  records (id, name, amount) {\n    1, 'a', 1.5\n    , , 2.5\n  }\n}\n`, keepColumns('id', 'name'),
     `Table gold.t {\n  id int\n  name varchar\n\n  records (id, name) {\n    1, 'a'\n    ,\n  }\n}\n`),
+  // --- A row whose comma leads the next line (one row to the parser, #414) --------------------------------
+  rowsCase('sample rows: a row whose comma leads the next line loses its first value and is left on one line',
+    `${ROWS_SHAPES_HEAD}  records (id, name, amount) {\n    1\n    , 'a', 1.5\n    2, 'b', 2.5\n  }\n}\n`, keepColumns('name', 'amount'),
+    "Table gold.t {\n  name varchar\n  amount decimal\n\n  records (name, amount) {\n    'a', 1.5\n    'b', 2.5\n  }\n}\n"),
+  rowsCase('sample rows: …loses its middle value and keeps its layout',
+    `${ROWS_SHAPES_HEAD}  records (id, name, amount) {\n    1\n    , 'a', 1.5\n    2, 'b', 2.5\n  }\n}\n`, keepColumns('id', 'amount'),
+    'Table gold.t {\n  id int\n  amount decimal\n\n  records (id, amount) {\n    1\n    , 1.5\n    2, 2.5\n  }\n}\n'),
+  rowsCase('sample rows: …loses its last values and leaves no blank line',
+    `${ROWS_SHAPES_HEAD}  records (id, name, amount) {\n    1\n    , 'a', 1.5\n    2, 'b', 2.5\n  }\n}\n`, keepColumns('id'),
+    'Table gold.t {\n  id int\n\n  records (id) {\n    1\n    2\n  }\n}\n'),
   // --- Inline rows, ''' values, comments, a list over several lines, a list naming a column twice ---------
   rowsCase('sample rows: a row on the brace line loses its first value',
     "Table gold.t {\n  id int\n  name varchar\n  records (id, name) { 1, 'a'\n    2, 'b' }\n}\n", keepColumns('name'),

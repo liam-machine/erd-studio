@@ -560,6 +560,11 @@ function describeLoadError(error: TableLoadError): string {
       ? `Unresolved git merge conflict on line ${error.line} — ERD Studio can't read this file.`
       : "Unresolved git merge conflict — ERD Studio can't read this file.";
   }
+  // A `.dbml` table file that declares no Table yet (#416): nothing to fix, a Table
+  // to write. Read loosely: a core before the field never sets it.
+  if (error.code === 'structure:notOneTable' && (error as { noTable?: unknown }).noTable === true) {
+    return 'No Table in this file yet — write one, named as the file.';
+  }
   // A `.dbml` table file (native DBML storage); an older core never sends
   // these kinds, so its nodes read exactly as before.
   const format = typeof error.kind === 'string' && error.kind.startsWith('dbml') ? 'DBML' : 'YAML';
