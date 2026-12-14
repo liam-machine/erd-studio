@@ -27,7 +27,11 @@ export type FileNoteCode =
   /** A relationships file that does not read (a syntax error, conflict markers): none of its relationships are drawn. */
   | 'relationshipsFileNotRead'
   /** A `.dbml` file saved where ERD Studio reads no file. */
-  | 'fileNotRead';
+  | 'fileNotRead'
+  /** The project's fields.yml does not read (not YAML, conflict markers, not a file): its own fields and data types are not in use. */
+  | 'fieldsFileNotRead'
+  /** A mistake in one part of fields.yml (an entry skipped, a value read as its default): the reader's own words say what is used instead. */
+  | 'fieldsFileProblem';
 
 /** What a note's button does: both are requests to the host, which decides. */
 export type FileNoteAction =
@@ -62,6 +66,7 @@ export const FILE_NOTE_ACTION_LABELS: Readonly<Record<FileNoteAction, string>> =
 const CODES: ReadonlySet<string> = new Set<FileNoteCode>([
   'diagramNotRead', 'diagramUnsaved', 'refreshFailed', 'relationshipsNotImported',
   'notDrawnInTableFile', 'sampleDataNotRead', 'relationshipsFileNotRead', 'fileNotRead',
+  'fieldsFileNotRead', 'fieldsFileProblem',
 ]);
 
 const ACTIONS: ReadonlySet<string> = new Set<FileNoteAction>(['addRelationshipsImports', 'reloadFromDisk']);

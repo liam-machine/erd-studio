@@ -127,6 +127,7 @@ describe('Customise Fields…', () => {
       { name: 'short_string', type: 'varchar(10)' },
       { name: 'long_string', type: 'varchar(255)' },
       { name: 'money', type: 'decimal(18,2)' },
+      { name: 'address', type: 'struct<street: string, city: string>' },
     ]);
     expect(list.columns.map((d) => d.key)).toEqual(STARTING_FIELD_LIST.columns.map((d) => d.key));
   });

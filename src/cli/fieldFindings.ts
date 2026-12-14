@@ -47,6 +47,7 @@ import {
   type MetaValue,
   type SemanticTable,
 } from '@erd-studio/core';
+import { quotedDataTypeHint } from '../services/fieldsFileHint';
 import { readFieldsFile, type FieldsReading } from '../services/fieldsService';
 import type { CliContext } from './context';
 
@@ -218,10 +219,12 @@ export function summariseFields(reading: FieldsReading, fieldsFile: string, tabl
 
   // ── fields.yml's own problems, in file order ───────────────────────────
   for (const p of reading.problems as readonly FieldsFileProblem[]) {
+    // The canvas's note gives the same hint for an unquoted `struct<a: int>` (#423).
+    const hint = p.code === 'fieldsYamlInvalid' && !p.mergeConflict ? quotedDataTypeHint(reading.text, p.line) : undefined;
     problems.push({
       code: p.code,
       severity: p.severity,
-      message: p.message,
+      message: hint === undefined ? p.message : `${p.message} ${hint}`,
       file: fieldsFile,
       ...(p.line !== undefined ? { line: p.line } : {}),
       ...(p.key !== undefined ? { key: p.key } : {}),
