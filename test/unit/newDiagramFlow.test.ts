@@ -13,6 +13,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { activate, slugFromName, _resetFirstRunGuardForTests } from '../../src/extension';
+import { SemanticEditorProvider } from '../../src/providers/SemanticEditorProvider';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const FIXTURE_ROOT = path.join(REPO_ROOT, 'test', 'fixtures', 'dbt-project');
@@ -179,6 +180,27 @@ describe('New Layer', () => {
     expect(validate!('Templates')).toMatch(/reserved/);
     expect(validate!('9 lives')).toBe('Start the name with a letter');
     expect(validate!('Staging')).toEqual({ message: 'Its folder: .erd-studio/staging/', severity: vscode.InputBoxValidationSeverity.Info });
+  });
+
+  it('from a canvas whose folder is not a layer (#439): starts with that folder, and redraws every open canvas once added', async () => {
+    const input = vi.spyOn(vscode.window, 'showInputBox').mockImplementation((async (o: { value?: string }) => o.value) as never);
+    vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue(undefined as never);
+    // Our own write to layers.json is not a watcher event, so the command redraws the canvases itself.
+    const redraw = vi.spyOn(SemanticEditorProvider.prototype, 'refreshAllOpenSubjectAreas').mockResolvedValue(undefined);
+
+    const id = await vscode.commands.executeCommand('erdStudio.addLayer', { name: 'sales' });
+
+    expect(input.mock.calls[0][0]).toMatchObject({ value: 'sales', title: 'New Layer' });
+    expect(id).toBe('sales');
+    expect(layersFile().layers.find((l) => l.id === 'sales')).toMatchObject({ label: 'Sales' });
+    expect(redraw).toHaveBeenCalledTimes(1);
+  });
+
+  it('redraws nothing when New Layer… is cancelled', async () => {
+    vi.spyOn(vscode.window, 'showInputBox').mockResolvedValue(undefined as never);
+    const redraw = vi.spyOn(SemanticEditorProvider.prototype, 'refreshAllOpenSubjectAreas').mockResolvedValue(undefined);
+    expect(await vscode.commands.executeCommand('erdStudio.addLayer', { name: 'sales' })).toBeUndefined();
+    expect(redraw).not.toHaveBeenCalled();
   });
 
   it('New Diagram in It… on the toast starts a diagram in the new layer', async () => {

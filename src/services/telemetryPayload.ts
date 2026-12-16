@@ -1289,6 +1289,14 @@ export const ERROR_CODES = [
   'handlerFailedModelAddExisting',
   'handlerFailedModelFromDbt',
   'handlerFailedModelMove',
+  // #439: which refusal a domainLoadInvalid that kept a canvas from opening
+  // was, beside it (never summed with it), from core's fixed kind: the
+  // diagram's folder is not a configured layer; a JSON file that is not an
+  // object or has no numeric schemaVersion; a DBML erd_schema_version that is
+  // not a whole number. Never the folder, the layer or the message.
+  'domainLoadInvalidLayer',
+  'domainLoadInvalidShape',
+  'domainLoadInvalidVersion',
 ] as const;
 export type TelemetryErrorCode = (typeof ERROR_CODES)[number];
 

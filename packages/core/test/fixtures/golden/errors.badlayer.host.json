@@ -1,7 +1,10 @@
 {
   "type": "error",
   "payload": {
-    "message": "Subject area file .erd-studio/platinum/badlayer.json has invalid layer \"diamond\". Expected one of: silver, gold.",
-    "kind": "invalid"
+    "message": "This diagram's \"layer\" is \"diamond\", and neither it nor the diagram's folder .erd-studio/platinum/ is one of the project's layers (silver, gold). Change \"layer\" to one of them, add the layer, or move the diagram into one of those layers' folders.",
+    "kind": "invalid",
+    "layerProblem": {
+      "addable": true
+    }
   }
 }

@@ -254,6 +254,11 @@ export function subjectAreaLoadDetailCode(err: unknown): TelemetryErrorCode | un
       case 'newerSchema': return 'domainLoadNewerSchema';
       case 'notADiagram': return 'domainLoadNotADiagram';
       case 'legacyFormat': return 'domainLoadLegacyFormat';
+      // #439: the refusals that had no kind before.
+      case 'layerNotConfigured': return 'domainLoadInvalidLayer';
+      case 'notAnObject':
+      case 'noSchemaVersion': return 'domainLoadInvalidShape';
+      case 'schemaVersionText': return 'domainLoadInvalidVersion';
       default: return undefined;
     }
   }

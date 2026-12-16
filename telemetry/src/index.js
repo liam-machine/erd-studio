@@ -1293,6 +1293,10 @@ const ERROR_CODES = [
   'handlerFailedModelAddExisting',
   'handlerFailedModelFromDbt',
   'handlerFailedModelMove',
+  // #439: which refusal a blocking domainLoadInvalid was, beside it.
+  'domainLoadInvalidLayer',
+  'domainLoadInvalidShape',
+  'domainLoadInvalidVersion',
 ];
 
 /** Every event the trail may carry: a marker, a feature key, or an error code written `!code`. */

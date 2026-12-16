@@ -8,6 +8,16 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Fixed
+
+- **A diagram in a folder that isn't one of the project's layers now says so, and offers the fix.** It used to open to "ERD Studio can't read this diagram's file … invalid layer … Fix it and save", but the file was fine: a DBML diagram's layer is its folder, so no edit to it helped. The screen now reads "This diagram's folder is not one of the project's layers", names the folder and the layers that do open (or says the project has no `layers.json`), and offers **New Layer…**, already filled in with the folder's name, **Open layers.json** and **Retry**. Once the layer is added the diagram opens in the same tab. A `layers.json` with a mistake in it is named as the thing to fix, and a JSON diagram whose own `layer` is wrong is told to change that, add the layer or move the file. Exporting or renaming such a diagram says the same. (#439)
+
+### Changed
+
+- **Usage telemetry says which refusal kept a diagram from opening.** Beside `domainLoadInvalid`, one of `domainLoadInvalidLayer` (the folder is not a layer), `domainLoadInvalidShape` (a JSON diagram that is not an object or has no `schemaVersion`) or `domainLoadInvalidVersion` (a DBML `erd_schema_version` that is not a whole number). Fixed keys only, never the folder, layer or message. (#439)
+
 ## 2.0.19 — 2026-12-14
 
 ### Added

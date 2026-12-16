@@ -981,6 +981,17 @@ export function validateAddRelationshipsImportsPayload(value: unknown): string |
   return null;
 }
 
+/** `addDiagramLayer` (the "not one of the project's layers" screen's New Layer…, #439) carries nothing. */
+export function validateAddDiagramLayerPayload(value: unknown): string | null {
+  if (value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.keys(value).length > 0) {
+    return 'Adding the diagram\'s layer takes no payload.';
+  }
+  return null;
+}
+
 /** `reloadFromDisk` (a "not shown" note's Reload from disk) carries nothing. */
 export function validateReloadFromDiskPayload(value: unknown): string | null {
   if (value === undefined) {

@@ -468,7 +468,8 @@ describe('domainLoad telemetry carries a fixed reason', () => {
     panel._simulateMessage({ type: 'ready' });
 
     await vi.waitFor(() => expect(errors(panel)).toHaveLength(1), { timeout: 4000, interval: 10 });
-    expect(error.mock.calls.map((c) => c[0])).toEqual(['domainLoad', 'domainLoadInvalid']);
+    // #439: a blocking refusal also says which one it was (no schemaVersion: the file's shape).
+    expect(error.mock.calls.map((c) => c[0])).toEqual(['domainLoad', 'domainLoadInvalid', 'domainLoadInvalidShape']);
   });
 
   it('maps each reason to its own error code', () => {

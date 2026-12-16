@@ -269,7 +269,8 @@ export interface ErrorMessage {
      *   help; the screen offers Close and Open Another Diagram instead.
      * - `invalid` (#261) — the file parses, but ERD Studio can't accept it
      *   (a `SubjectAreaValidationError`: an unknown layer, a missing
-     *   `schemaVersion`, a legacy format, a newer schema). The file is the
+     *   `schemaVersion`, a legacy format, a newer schema; a folder that is
+     *   not a layer has its own screen, `layerProblem`, #439). The file is the
      *   user's to fix, so the screen says so and offers Open as Text and
      *   Retry, never Report a Bug. `message` is the reason, project-relative.
      * - `internal` (#261) — anything else: a problem in ERD Studio, not in the
@@ -284,6 +285,22 @@ export interface ErrorMessage {
      * ERD Studio instead of Open as Text.
      */
     newerSchema?: true;
+    /**
+     * With `kind: 'invalid'` (#439): the diagram's folder (for a JSON diagram,
+     * its own `layer` too) is not one of the project's layers. The file is
+     * fine, so the screen says so instead of "fix the file", and offers New
+     * Layer… (`addDiagramLayer`, when `addable`) and Open layers.json (an
+     * `openNotedFile` post of `layersFile`, when it exists) in place of Open
+     * as Text. `layersBroken`: layers.json does not read, so its default
+     * layers stand in; fixing it is the way on. Absent from older hosts:
+     * the generic `invalid` screen.
+     */
+    layerProblem?: {
+      addable: boolean;
+      /** layers.json relative to the workspace folder with `/`, when it exists. */
+      layersFile?: string;
+      layersBroken?: true;
+    };
     /**
      * With `kind: 'domain-file'`: the file holds unresolved git merge
      * conflicts (#145). Retrying cannot help — the screen drops Retry and
@@ -1375,6 +1392,19 @@ export interface NewDiagramMessage {
 }
 
 /**
+ * Run **New Layer…** (`erdStudio.addLayer`) with this diagram's folder as the
+ * name, so the layer it adds is the one the diagram needs. Sent by the "This
+ * diagram's folder is not one of the project's layers" screen (#439). No
+ * payload: the host takes the folder from the panel's own file. The command
+ * asks before it writes layers.json, and reloads every open canvas once it
+ * has, so this one opens. Writes nothing to the diagram, so it is allowed on
+ * the physical stage.
+ */
+export interface AddDiagramLayerMessage {
+  type: 'addDiagramLayer';
+}
+
+/**
  * Open the "Welcome to ERD Studio" panel (the getting-started video). Sent by
  * the empty-diagram card's "set it up in the Welcome panel" link; the host runs
  * `erdStudio.showGettingStarted`. No payload; allowed on the physical stage.
@@ -1615,6 +1645,7 @@ export type WebviewMessage =
   | ImportEmbeddedTablesMessage
   | OpenAnotherDomainMessage
   | NewDiagramMessage
+  | AddDiagramLayerMessage
   | OpenGettingStartedMessage
   | ShowLogsMessage
   | DropShownMessage

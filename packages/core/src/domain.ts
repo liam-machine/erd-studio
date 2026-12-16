@@ -317,8 +317,15 @@ export class SubjectAreaValidationError extends Error {
    * Which refusal this is, when it is one a host may treat apart: a newer
    * schema version than this core reads (`newerSchema` — a teammate on a
    * newer ERD Studio), a file that is not a diagram (`notADiagram`), or a
-   * legacy or hybrid layout no longer read (`legacyFormat`). Absent for every
-   * other refusal, and from cores older than 2.0's. Named `kind`, not
+   * legacy or hybrid layout no longer read (`legacyFormat`), a diagram whose
+   * folder (and, for JSON, whose own `layer` value) is no configured layer
+   * (`layerNotConfigured`: the project's layers are at fault, not the file), a
+   * JSON file that is not an object (`notAnObject`) or has no numeric
+   * `schemaVersion` (`noSchemaVersion`), or a DBML diagram whose
+   * `erd_schema_version` is not a whole number (`schemaVersionText`). Absent
+   * from cores older than 2.0's (and the last four from older than 0.5.6), and
+   * from a refusal core wraps around its own `TypeError` (`cause`). A host
+   * must treat a kind it does not know as no kind. Named `kind`, not
    * `reason`: `SubjectAreaFileError.reason` already means something else.
    */
   readonly kind?: SubjectAreaValidationKind;
@@ -330,7 +337,9 @@ export class SubjectAreaValidationError extends Error {
 }
 
 /** {@link SubjectAreaValidationError.kind}. */
-export type SubjectAreaValidationKind = 'newerSchema' | 'notADiagram' | 'legacyFormat';
+export type SubjectAreaValidationKind =
+  | 'newerSchema' | 'notADiagram' | 'legacyFormat'
+  | 'layerNotConfigured' | 'notAnObject' | 'noSchemaVersion' | 'schemaVersionText';
 
 export const VALID_CARDINALITIES: ReadonlySet<Cardinality> = new Set<Cardinality>([
   'many-to-one', 'one-to-one', 'one-to-many', 'many-to-many',
@@ -395,7 +404,7 @@ export function validateSubjectAreaDocument(
   filePath: string,
 ): { obj: Record<string, unknown>; format: SubjectAreaFormat } {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new SubjectAreaValidationError(`Subject area file ${filePath} does not contain a JSON object`);
+    throw new SubjectAreaValidationError(`Subject area file ${filePath} does not contain a JSON object`, 'notAnObject');
   }
 
   const obj = data as Record<string, unknown>;
@@ -403,7 +412,8 @@ export function validateSubjectAreaDocument(
   // Schema version check
   if (typeof obj.schemaVersion !== 'number') {
     throw new SubjectAreaValidationError(
-      `Subject area file ${filePath} is missing a valid "schemaVersion" field`
+      `Subject area file ${filePath} is missing a valid "schemaVersion" field`,
+      'noSchemaVersion',
     );
   }
 
@@ -561,6 +571,7 @@ export function resolveSubjectAreaLayer(
   throw new SubjectAreaValidationError(
     `Subject area file ${filePath} has invalid layer "${String(value)}". ` +
     `Expected one of: ${validLayers}`,
+    'layerNotConfigured',
   );
 }
 

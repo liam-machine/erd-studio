@@ -112,3 +112,60 @@ describe('the "can\'t read this diagram\'s file" screen', () => {
     expect(screen.queryByText('Update ERD Studio')).toBeNull();
   });
 });
+
+describe('the "not one of the project\'s layers" screen (#439)', () => {
+  const MESSAGE = "This diagram is in .erd-studio/sales/, and sales/ is not in layers.json (its layers are silver, gold). "
+    + "Add the layer, or move the diagram into one of those layers' diagrams/ folders. The diagram's file itself is fine.";
+
+  it('says the folder is at fault, not the file, and offers New Layer…, Open layers.json and Retry', () => {
+    render(<App />);
+    postFromHost({
+      type: 'error',
+      payload: { message: MESSAGE, kind: 'invalid', layerProblem: { addable: true, layersFile: '.erd-studio/layers.json' } },
+    });
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain("This diagram's folder is not one of the project's layers");
+    expect(alert.textContent).toContain(MESSAGE);
+    expect(alert.textContent).not.toMatch(/can't read this diagram's file|Fix it and save|Subject area file|invalid layer/);
+    // Nothing in the file sets its layer: opening it is not a way on.
+    expect(screen.queryByText('Open as Text')).toBeNull();
+
+    fireEvent.click(screen.getByText('New Layer…'));
+    expect(mockVsCode.postMessage).toHaveBeenLastCalledWith({ type: 'addDiagramLayer' });
+    fireEvent.click(screen.getByText('Open layers.json'));
+    expect(mockVsCode.postMessage).toHaveBeenLastCalledWith({ type: 'openNotedFile', payload: { file: '.erd-studio/layers.json' } });
+    fireEvent.click(screen.getByText('Retry'));
+    expect(mockVsCode.postMessage).toHaveBeenLastCalledWith({ type: 'ready' });
+  });
+
+  it('with no layers.json offers no Open layers.json, and a folder that cannot be a layer no New Layer…', () => {
+    render(<App />);
+    postFromHost({ type: 'error', payload: { message: 'no config', kind: 'invalid', layerProblem: { addable: true } } });
+    expect(screen.getByText('New Layer…')).toBeTruthy();
+    expect(screen.queryByText('Open layers.json')).toBeNull();
+
+    postFromHost({ type: 'error', payload: { message: 'tables', kind: 'invalid', layerProblem: { addable: false, layersFile: '.erd-studio/layers.json' } } });
+    expect(screen.queryByText('New Layer…')).toBeNull();
+    expect(screen.getByText('Open layers.json')).toBeTruthy();
+  });
+
+  it('names a broken layers.json as the thing to fix', () => {
+    render(<App />);
+    postFromHost({
+      type: 'error',
+      payload: { message: 'broken', kind: 'invalid', layerProblem: { addable: false, layersFile: '.erd-studio/layers.json', layersBroken: true } },
+    });
+    expect(screen.getByRole('alert').textContent).toContain("This project's layers.json has a mistake");
+    expect(screen.queryByText('New Layer…')).toBeNull();
+    expect(screen.getByText('Open layers.json')).toBeTruthy();
+  });
+
+  it('is forgotten once a later error has no layer problem', () => {
+    render(<App />);
+    postFromHost({ type: 'error', payload: { message: MESSAGE, kind: 'invalid', layerProblem: { addable: true } } });
+    postFromHost({ type: 'error', payload: { message: 'something else', kind: 'invalid' } });
+    expect(screen.getByRole('alert').textContent).toContain("ERD Studio can't read this diagram's file");
+    expect(screen.queryByText('New Layer…')).toBeNull();
+  });
+});

@@ -2292,6 +2292,16 @@ of these sits beside each `handlerFailedModel` from a handler the list names
 - `handlerFailedModelFromDbt` (error) — adding tables from dbt threw outside its own catch (which counts `addFromDbtFailed`).
 - `handlerFailedModelMove` (error) — Move Table, or importing the tables a DBML diagram holds itself, threw.
 
+A `domainLoadInvalid` that kept a canvas from opening (`domainLoadBlocking`)
+also says which refusal it was, from core's fixed `kind` (#439), never the
+folder, the layer or the message. At most one sits beside it (never sum them
+with it); none for a newer schema, a file that is not a diagram or a legacy
+format, which have their own codes, and none for a refusal over a live canvas:
+
+- `domainLoadInvalidLayer` (error) — the diagram's folder (and, for a JSON diagram, its own `layer`) is not one of the project's layers.
+- `domainLoadInvalidShape` (error) — a JSON diagram that is not an object, or has no numeric `schemaVersion`.
+- `domainLoadInvalidVersion` (error) — a DBML diagram's `erd_schema_version` is not a whole number.
+
 ```bash
 # Which model handler threw, and canvas days whose writes were refused (installs and install-days)
 npx wrangler d1 execute erd-studio-telemetry --remote --command \
