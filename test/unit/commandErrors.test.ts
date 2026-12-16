@@ -59,6 +59,23 @@ describe('projectRelative', () => {
 });
 
 describe('describeDiagramFileProblem', () => {
+  it('says a DBML diagram\'s folder is not a layer, the file is fine, and offers no Open File (#439)', () => {
+    const file = '/p/.erd-studio/sales/diagrams/orders.dbml';
+    const err = new SubjectAreaValidationError(`Subject area file ${file} has invalid layer "sales". Expected one of: silver, gold`, 'layerNotConfigured');
+    expect(describeDiagramFileProblem(err, file, '.erd-studio/sales/diagrams/orders.dbml')).toEqual({
+      reason: 'it is in sales/, which is not one of the project\'s layers, though the file itself is fine. '
+        + 'Add the layer (ERD Studio: New Layer…), or move the diagram into a layer\'s diagrams/ folder',
+      openable: false,
+    });
+    // A JSON diagram's own "layer" is part of the fix: core's sentence, which names it, stays.
+    const json = '/p/.erd-studio/platinum/x.json';
+    const jsonErr = new SubjectAreaValidationError(`Subject area file ${json} has invalid layer "diamond". Expected one of: silver, gold`, 'layerNotConfigured');
+    expect(describeDiagramFileProblem(jsonErr, json, '.erd-studio/platinum/x.json')).toEqual({
+      reason: 'Subject area file .erd-studio/platinum/x.json has invalid layer "diamond". Expected one of: silver, gold',
+      openable: true,
+    });
+  });
+
   it('says where a JSON mistake is, as the canvas does (#186)', () => {
     const err = new SubjectAreaFileError('invalid-json', '/p/a.json', 'Invalid JSON in /p/a.json', { line: 3, column: 7, syntaxProblem: 'missing-comma' });
     expect(describeDiagramFileProblem(err, '/p/a.json', 'a.json')).toEqual({

@@ -5513,12 +5513,17 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     registerCommand(
       'erdStudio.addLayer',
       // New Diagram's layer picker passes `{ thenNewDiagram: true }` and goes on
-      // with the id this returns; anywhere else, the toast offers that step.
+      // with the id this returns; anywhere else, the toast offers that step. The
+      // canvas's "not one of the project's layers" screen (#439) passes `{ name }`,
+      // its diagram's folder, so the box starts with the layer that diagram needs.
       async (options?: unknown): Promise<string | undefined> => {
         const thenNewDiagram = typeof options === 'object' && options !== null
           && (options as { thenNewDiagram?: unknown }).thenNewDiagram === true;
+        const suggested = typeof options === 'object' && options !== null
+          && typeof (options as { name?: unknown }).name === 'string' ? (options as { name: string }).name : undefined;
         // One question: the name people read. Its folder (the id) follows from it.
         const typed = await vscode.window.showInputBox({
+          ...(suggested ? { value: suggested } : {}),
           title: 'New Layer',
           prompt: `Name the layer. ${LAYER_DEFINITION}`,
           placeHolder: 'e.g. Staging, Marts, Platinum',
@@ -5562,6 +5567,9 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
           refreshContextKeys();
           treeProvider.refresh();
           decorationProvider.refresh();
+          // A canvas refused because its folder was not a layer (#439) opens now. The
+          // layers.json watcher skips this write (our own), so nothing else reloads them.
+          void editorProvider.refreshAllOpenSubjectAreas();
           if (thenNewDiagram) return layerId;
           // The next step is a diagram in it; renaming and recolouring are on the layer's right-click menu.
           const NEW_DIAGRAM = 'New Diagram in It…';

@@ -12,7 +12,7 @@
 
 import * as path from 'path';
 
-import { SubjectAreaFileError, SubjectAreaValidationError, type JsonSyntaxProblem } from '@erd-studio/core';
+import { SubjectAreaFileError, SubjectAreaValidationError, diagramPathOf, type JsonSyntaxProblem } from '@erd-studio/core';
 
 import { redactPaths, type FeedbackKind } from '../types/feedback';
 import { cutCrashDetail, type WebviewErrorArea } from '../types/webviewError';
@@ -573,6 +573,17 @@ export function describeDiagramFileProblem(err: unknown, filePath: string, shown
     // loadable subject area: Cannot read properties of …"): the raw exception
     // is no sentence for the user, and the gap is ERD Studio's, so it is ours.
     if ((err as { cause?: unknown }).cause instanceof TypeError) return undefined;
+    // A DBML diagram's layer is its folder (#439): nothing in the file sets it, so opening it can't
+    // help, and core's "invalid layer" wording sends people to the wrong file. A JSON diagram's
+    // own `layer` is part of the fix, so it keeps core's sentence, which names that value.
+    const dbmlPath = err.kind === 'layerNotConfigured' ? diagramPathOf(filePath) : undefined;
+    if (dbmlPath) {
+      return {
+        reason: `it is in ${dbmlPath.layer}/, which is not one of the project's layers, though the file itself is fine. `
+          + 'Add the layer (ERD Studio: New Layer…), or move the diagram into a layer\'s diagrams/ folder',
+        openable: false,
+      };
+    }
     // Core's sentence names the file by its absolute path.
     const reason = redactPaths(err.message.split(filePath).join(shown)).replace(/\.\s*$/, '');
     // A file from a newer ERD Studio is fine; editing it is not the fix.

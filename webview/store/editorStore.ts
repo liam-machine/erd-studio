@@ -116,6 +116,8 @@ export interface EditorState extends CanvasState {
   errorFeedback: NonNullable<ErrorMessage['payload']['feedback']> | null;
   /** The file a host error's toast offers to open (#409: Open File); null unless the host sent one. */
   errorOpenFile: NonNullable<ErrorMessage['payload']['openFile']> | null;
+  /** With `errorKind: 'invalid'` (#439): the diagram's folder is not one of the project's layers; null unless the host said so. */
+  errorLayerProblem: NonNullable<ErrorMessage['payload']['layerProblem']> | null;
   /** Available model templates loaded from semantic/templates/*.json. */
   templates: TableTemplate[];
   /** Manifest models available to add to this domain (not already in domain). @deprecated Use existingModels. */
@@ -317,6 +319,7 @@ export interface EditorActions extends CanvasActions {
     newerSchema?: boolean,
     feedback?: EditorState['errorFeedback'],
     openFile?: EditorState['errorOpenFile'],
+    layerProblem?: EditorState['errorLayerProblem'],
   ) => void;
   setTemplates: (templates: TableTemplate[]) => void;
   setManifestModels: (models: ManifestModelPreview[]) => void;
@@ -440,6 +443,7 @@ export const useEditorStore = create<EditorState & EditorActions>()((set) => ({
   errorNewerSchema: false,
   errorFeedback: null,
   errorOpenFile: null,
+  errorLayerProblem: null,
   templates: [],
   manifestModels: [],
   _searchFocusFn: null,
@@ -507,7 +511,7 @@ export const useEditorStore = create<EditorState & EditorActions>()((set) => ({
         }
       : { logicalOnly: false },
   ),
-  setError: (error, kind, mergeConflict, fileProblem, newerSchema, feedback, openFile) => set((state) => {
+  setError: (error, kind, mergeConflict, fileProblem, newerSchema, feedback, openFile, layerProblem) => set((state) => {
     // The "deleted or renamed" screen (#161) stands until a fresh domain
     // arrives: a later host error (a refused edit, a failed physical refresh)
     // would otherwise turn it back into a toast over the stale canvas.
@@ -520,6 +524,7 @@ export const useEditorStore = create<EditorState & EditorActions>()((set) => ({
       errorNewerSchema: error !== null && newerSchema === true,
       errorFeedback: error === null ? null : (feedback ?? null),
       errorOpenFile: error === null ? null : (openFile ?? null),
+      errorLayerProblem: error === null ? null : (layerProblem ?? null),
     };
   }),
   setTemplates: (templates) => set({ templates }),
@@ -658,6 +663,7 @@ export const useEditorStore = create<EditorState & EditorActions>()((set) => ({
     errorNewerSchema: false,
     errorFeedback: null,
     errorOpenFile: null,
+    errorLayerProblem: null,
     // The notice gets to speak again only when the artifacts behind the stage
     // actually changed. setDomain is NOT only a host payload — usePositionPersistence
     // calls it locally to merge optimistic positions after a drag — so resetting

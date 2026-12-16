@@ -38,6 +38,7 @@ import type { RecordsSpan } from '@erd-studio/core/dbml';
 import { listMisnamedTableFiles } from '../services/dbmlConversionFiles';
 import { sameName } from '../types/naming';
 import { compileDbmlFilesSeparately } from '../services/dbmlFileCompile';
+import { folderNotALayerClause } from '../services/layerProblems';
 import { relationshipsIndexOf } from '../services/dbmlLibraryWrites';
 import { refLinesNamingSpelling, sharedUseSpellingMessage, sharedUseSpellings } from '../services/sharedUseSpelling';
 import { relationshipsImportsFor } from '../services/dbmlRelationshipsIndex';
@@ -1223,15 +1224,17 @@ function treeShapeProblems(
   for (const layer of [...new Set([...(hasConfig ? libraryLayers : []), ...diagramLayers])].sort(byteOrder)) {
     if (configured.has(layer)) continue;
     const away = `Add the layer, or move the folder out of ${ctx.semanticDir} if it is a copy.`;
+    // The same clause the canvas's "not one of the project's layers" screen uses (#439).
+    const notALayer = folderNotALayerClause(layer, { configured: [...configured], hasConfig });
     let message: string;
     if (!hasConfig) {
-      message = `${layer}/ is not a layer: with no layers.json only the default layers (${[...configured].join(', ')}) open, so its diagrams do not. ${away}`;
+      message = `${notALayer}, so its diagrams do not. ${away}`;
     } else if (!diagramLayers.has(layer)) {
-      message = `${layer}/ is not in layers.json, but its tables and relationships are part of the project. ${away}`;
+      message = `${notALayer}, but its tables and relationships are part of the project. ${away}`;
     } else if (libraryLayers.has(layer)) {
-      message = `${layer}/ is not in layers.json: its tables and relationships are part of the project, but its diagrams do not open until the layer is added. ${away}`;
+      message = `${notALayer}: its tables and relationships are part of the project, but its diagrams do not open until the layer is added. ${away}`;
     } else {
-      message = `${layer}/ is not in layers.json, so its diagrams do not open. ${away}`;
+      message = `${notALayer}, so its diagrams do not open. ${away}`;
     }
     out.push({ file: projectRel(layer), code: 'dbmlLayerNotConfigured', message });
   }

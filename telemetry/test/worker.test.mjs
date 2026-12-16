@@ -841,13 +841,29 @@ describe('validation — acceptance and normalisation', () => {
     );
     assert.equal(params[17], '{}');
     assert.deepEqual(JSON.parse(params[18]), errors);
-    // The newest codes close the list.
+    // #417's codes follow #370's.
     assert.deepEqual(
-      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('projectPathInvalidAbsolute') + 1),
+      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('projectPathInvalidAbsolute') + 1, WORKER_ERROR_CODES.indexOf('handlerFailedModelMove') + 1),
       [
         'handlerFailedModelAdd', 'handlerFailedModelRename', 'handlerFailedModelRemove', 'handlerFailedModelDrop',
         'handlerFailedModelAddExisting', 'handlerFailedModelFromDbt', 'handlerFailedModelMove',
       ],
+    );
+  });
+
+  it('keeps which refusal a blocking domainLoadInvalid was (#439), after #417\'s codes, and drops a look-alike', async () => {
+    const errors = {
+      domainLoad: 3, domainLoadInvalid: 3,
+      domainLoadInvalidLayer: 1, domainLoadInvalidShape: 1, domainLoadInvalidVersion: 1,
+    };
+    const params = await storedParams(
+      heartbeat({ errors: { ...errors, domainLoadInvalidOurs: 1, domainLoadInvalidSales: 1 } }),
+    );
+    assert.deepEqual(JSON.parse(params[18]), errors);
+    // The newest codes close the list.
+    assert.deepEqual(
+      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('handlerFailedModelMove') + 1),
+      ['domainLoadInvalidLayer', 'domainLoadInvalidShape', 'domainLoadInvalidVersion'],
     );
   });
 

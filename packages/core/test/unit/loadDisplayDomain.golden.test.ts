@@ -209,7 +209,7 @@ describe('loadDisplaySubjectArea matches the extension host golden output', () =
   describe.each(Object.entries(ERROR_CASES))('errors/%s', (name, domainPath) => {
     it('rejects with the golden message and the matching error class', async () => {
       const golden = readGolden(`errors.${name}.host.json`).payload as {
-        message: string; kind?: string; fileProblem?: 'empty' | 'syntax'; line?: number; column?: number;
+        message: string; kind?: string; fileProblem?: 'empty' | 'syntax'; line?: number; column?: number; layerProblem?: unknown;
       };
       const isDbml = domainPath.endsWith('.dbml');
       let caught: unknown;
@@ -232,6 +232,12 @@ describe('loadDisplaySubjectArea matches the extension host golden output', () =
         const err = caught as SubjectAreaFileError;
         expect(err.reason).toBe(golden.fileProblem === 'empty' ? 'empty' : isDbml ? 'invalid-dbml' : 'invalid-json');
         expect({ line: err.line, column: err.column }).toEqual({ line: golden.line, column: golden.column });
+        return;
+      }
+      // A folder that is not a layer (#439): the host words its own screen from what its layer
+      // service knows, so core's kind is what must agree; core's sentence stays its own.
+      if (golden.layerProblem) {
+        expect((caught as SubjectAreaValidationError).kind).toBe('layerNotConfigured');
         return;
       }
       const message = (caught as Error).message.replace(LINE_COLUMN, '');

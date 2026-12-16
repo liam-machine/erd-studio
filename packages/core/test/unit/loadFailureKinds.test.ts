@@ -15,6 +15,7 @@ import {
   type LoaderWarningCode,
 } from '../../src/index';
 import { dbmlStorageReader, parseSubjectAreaDbml } from '../../src/dbml/index';
+import { resolveSubjectAreaLayer } from '../../src/domain';
 import type { DbmlParserModule } from '../../src/dbml/parserModule';
 
 const DIAGRAM = '/p/.erd-studio/gold/diagrams/sales.dbml';
@@ -73,11 +74,18 @@ describe('SubjectAreaValidationError.kind', () => {
     expect((err as SubjectAreaValidationError).kind).toBe('notADiagram');
   });
 
-  it('has no kind for any other refusal, and keeps the plain Error name', () => {
-    const err = thrown(() => validateSubjectAreaDocument({}, '/p/x.json')) as SubjectAreaValidationError;
-    expect(err).toBeInstanceOf(SubjectAreaValidationError);
-    expect(err.kind).toBeUndefined();
-    expect(err.name).toBe('Error');
+  it('names the four refusals that had no kind before (#439), and keeps the plain Error name', () => {
+    const noObject = thrown(() => validateSubjectAreaDocument([], '/p/x.json')) as SubjectAreaValidationError;
+    expect(noObject).toBeInstanceOf(SubjectAreaValidationError);
+    expect(noObject.kind).toBe('notAnObject');
+    expect(noObject.name).toBe('Error');
+    expect((thrown(() => validateSubjectAreaDocument({}, '/p/x.json')) as SubjectAreaValidationError).kind).toBe('noSchemaVersion');
+    expect((thrown(() => parseSubjectAreaDbml("Project p {\n  erd_schema_version: '7.5'\n}\n", DIAGRAM)) as SubjectAreaValidationError).kind).toBe('schemaVersionText');
+    const layers = { hasLayer: (id: string) => id === 'silver', getValidLayerIds: () => ['silver'] };
+    const layer = thrown(() => resolveSubjectAreaLayer('sales', '/p/.erd-studio/sales/diagrams/x.dbml', 'sales', layers)) as SubjectAreaValidationError;
+    expect(layer.kind).toBe('layerNotConfigured');
+    // The words stay core's: hosts that show them (a viewer, the CLI's codes) keep working.
+    expect(layer.message).toBe('Subject area file /p/.erd-studio/sales/diagrams/x.dbml has invalid layer "sales". Expected one of: silver');
   });
 });
 
