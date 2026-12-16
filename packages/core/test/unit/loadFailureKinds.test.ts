@@ -84,7 +84,7 @@ describe('SubjectAreaValidationError.kind', () => {
     const layers = { hasLayer: (id: string) => id === 'silver', getValidLayerIds: () => ['silver'] };
     const layer = thrown(() => resolveSubjectAreaLayer('sales', '/p/.erd-studio/sales/diagrams/x.dbml', 'sales', layers)) as SubjectAreaValidationError;
     expect(layer.kind).toBe('layerNotConfigured');
-    // The words stay core's: hosts that show them (the Confluence app, the CLI's codes) keep working.
+    // The words stay core's: hosts that show them (a viewer, the CLI's codes) keep working.
     expect(layer.message).toBe('Subject area file /p/.erd-studio/sales/diagrams/x.dbml has invalid layer "sales". Expected one of: silver');
   });
 });
