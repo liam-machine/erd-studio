@@ -749,6 +749,8 @@ describe('allowlists agree with the Worker', () => {
       // #417: which model handler threw.
       'handlerFailedModelAdd', 'handlerFailedModelRename', 'handlerFailedModelRemove', 'handlerFailedModelDrop',
       'handlerFailedModelAddExisting', 'handlerFailedModelFromDbt', 'handlerFailedModelMove',
+      // #439: which refusal a blocking domainLoadInvalid was.
+      'domainLoadInvalidLayer', 'domainLoadInvalidShape', 'domainLoadInvalidVersion',
     ]);
     // Liam's decision for B6: no table-count bucket is ever a key of a draft. A canvas open's
     // size is model_count, plus (#331) one fixed range past its 51+; the Table Library's
@@ -831,9 +833,10 @@ describe('allowlists agree with the Worker', () => {
     // The error codes appended after the 2.0.0 list (a failed layout's class, size, duration and fallbacks;
     // then why the host's dbt search failed, #304; then where a canvas handler failure came from, #319;
     // then which site a logged error came from, #354; then the scope and form of a projectPath that is
-    // not a folder, #370; then which model handler threw, #417), marked as errors.
+    // not a folder, #370; then which model handler threw, #417; then which refusal a blocking
+    // domainLoadInvalid was, #439), marked as errors.
     const addedErrors = ERROR_CODES.slice(ERROR_CODES.indexOf('domainLoadInternalOther') + 1);
-    expect(addedErrors).toHaveLength(53);
+    expect(addedErrors).toHaveLength(56);
     for (const code of addedErrors) expect(section, code).toMatch(new RegExp(`^- \`${code}\` \\(error\\) `, 'm'));
     // Import outcomes: a failure inside ERD Studio is an outcome key; one inside Fabric is a copy with no outcome.
     const outcomes = readme.slice(readme.indexOf('### Import outcomes (2.0)'), readme.indexOf('### Onboarding funnel'));

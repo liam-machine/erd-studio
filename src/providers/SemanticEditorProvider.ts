@@ -85,6 +85,7 @@ import { NO_DBT_MODELS_MESSAGE } from '../commands/drawFromDbt';
 import { IMPORT_DBML_COMMAND } from '../commands/importDbml';
 import { EXPORT_DIAGRAM_COMMAND } from '../commands/exportDiagram';
 import { SEND_FEEDBACK_BUTTON, crashFeedbackPrefill, noReadyFeedbackPrefill, describeDbmlMistake, describeDiagramFileProblem, describeJsonMistake, feedbackPrefill, handlerFailureMessage, oursMessage, projectRelative, reportNotOpenedMessage, showErrorWithActions, type FeedbackPrefill, type HandlerFailureWords } from '../services/commandErrors';
+import { diagramLayerProblemMessage, folderCanBecomeLayer, type ProjectLayers } from '../services/layerProblems';
 import { isCrashFallbackAction, type CrashFallbackAction } from '../types/webviewError';
 import { askNoReadyRecovery } from './noReadyRecovery';
 import { ManifestService } from '../services/manifestService';
@@ -829,6 +830,7 @@ import {
   validateRelationshipsFileChoice,
   validateDismissManifestHintPayload,
   validateImportEmbeddedTablesPayload,
+  validateAddDiagramLayerPayload,
   validateOpenNotedFilePayload,
   validateAddRelationshipsImportsPayload,
   validateReloadFromDiskPayload,
@@ -3185,7 +3187,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           'refreshManifest',
           'viewFile', 'generateSyncPlan', 'runDbtCompile', 'runDbtParse', 'launchClaudeSync',
           'addAnnotation', 'updateAnnotation', 'removeAnnotation', 'removeAnnotations',
-          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain', 'newDiagram',
+          'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain', 'newDiagram', 'addDiagramLayer',
           'requestFeedbackContext', 'analyzeFeedback', 'setFeedbackProvider',
           'submitFeedback', 'copyFeedbackReport', 'openFeedbackLink',
           'openModelFile', 'layoutFinished', 'exportDiagram', 'requestExistingTables', 'requestNewRelationshipFiles',
@@ -3336,6 +3338,17 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // in this file's layer when it is one (else the command picks or asks, as it always does).
             const layer = tableFolderForSubjectArea(document.uri.fsPath);
             await vscode.commands.executeCommand('erdStudio.createDomain', ...(this.layerService.isCreatable(layer) ? [layer] : []));
+            break;
+          }
+          case 'addDiagramLayer': {
+            // The "not one of the project's layers" screen (#439): New Layer… named for this
+            // diagram's folder. The command asks first, and reloads every open canvas once added.
+            const payloadError = validateAddDiagramLayerPayload((message as { payload?: unknown }).payload);
+            if (payloadError) {
+              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              break;
+            }
+            await vscode.commands.executeCommand('erdStudio.addLayer', { name: tableFolderForSubjectArea(document.uri.fsPath) });
             break;
           }
           case 'importEmbeddedTables': {
@@ -7560,6 +7573,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * "ours" case, so it gets the internal screen.
    */
   private subjectAreaLoadFailurePayload(err: unknown, fsPath: string): ErrorMessage['payload'] {
+    if (err instanceof SubjectAreaValidationError && err.kind === 'layerNotConfigured') {
+      return this.layerNotConfiguredPayload(fsPath);
+    }
     if (err instanceof SubjectAreaValidationError) {
       const problem = describeDiagramFileProblem(err, fsPath, this.shownSubjectAreaPath(fsPath));
       if (problem) {
@@ -7569,6 +7585,53 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
     const raw = err instanceof Error ? err.message : String(err);
     return { message: redactPaths(raw), kind: 'internal' };
+  }
+
+  /**
+   * The screen for a diagram whose folder is not one of the project's layers
+   * (#439): the file is fine, the project's layers are not, so the words name
+   * the folder and the layers that open (the sentence `doctor` shares), and
+   * the screen offers New Layer… (when the folder can be one) and Open
+   * layers.json (when it exists) in place of Open as Text.
+   */
+  private layerNotConfiguredPayload(fsPath: string): ErrorMessage['payload'] {
+    const dbmlPath = diagramPathOf(fsPath);
+    const folder = tableFolderForSubjectArea(fsPath);
+    const hasConfig = this.layerService.configFileExists();
+    const layers: ProjectLayers = {
+      configured: this.layerService.getValidLayerIds(),
+      hasConfig,
+      ...(hasConfig && this.layerService.getLoadError() !== null ? { configBroken: true } : {}),
+    };
+    let layerValue: string | undefined;
+    if (!dbmlPath) {
+      // A JSON diagram: its own "layer" (not a layer either, or core would have taken it) is a fix too.
+      try {
+        const value = (JSON.parse(fs.readFileSync(fsPath, 'utf8')) as { layer?: unknown }).layer;
+        if (typeof value === 'string' && value !== '') layerValue = value;
+      } catch {
+        // Read a moment ago; without it the sentence names the folder alone.
+      }
+    }
+    const semanticRoot = this.semanticRootDir();
+    const message = diagramLayerProblemMessage({
+      folder,
+      dbml: dbmlPath !== undefined,
+      semanticDir: projectRelative(this.workspaceRoot, semanticRoot),
+      ...(layerValue !== undefined ? { layerValue } : {}),
+      layers,
+    });
+    const layersFile = hasConfig ? projectRelative(this.workspaceRoot, this.layerService.getConfigPath()) : undefined;
+    const openableLayersFile = layersFile !== undefined && !path.isAbsolute(layersFile) && layersFile.includes('/');
+    return {
+      message,
+      kind: 'invalid',
+      layerProblem: {
+        addable: folderCanBecomeLayer(folder, layers),
+        ...(openableLayersFile ? { layersFile } : {}),
+        ...(layers.configBroken ? { layersBroken: true as const } : {}),
+      },
+    };
   }
 
   /**

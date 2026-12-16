@@ -406,6 +406,7 @@ export function parseSubjectAreaDbml(
     if (!/^\d+$/.test(trimmed)) {
       throw new SubjectAreaValidationError(
         `${filePath} has erd_schema_version '${rawVersion}', which is not a whole number`,
+        'schemaVersionText',
       );
     }
     schemaVersion = Number(trimmed);

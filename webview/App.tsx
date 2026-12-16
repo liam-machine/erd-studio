@@ -178,6 +178,7 @@ function EditorCanvas() {
   const errorMergeConflict = useEditorStore((s) => s.errorMergeConflict);
   const errorFileProblem = useEditorStore((s) => s.errorFileProblem);
   const errorNewerSchema = useEditorStore((s) => s.errorNewerSchema);
+  const errorLayerProblem = useEditorStore((s) => s.errorLayerProblem);
   const errorFeedback = useEditorStore((s) => s.errorFeedback);
   const errorOpenFile = useEditorStore((s) => s.errorOpenFile);
   const nodes = useEditorStore((s) => s.nodes);
@@ -406,6 +407,7 @@ function EditorCanvas() {
             msg.payload.newerSchema === true,
             msg.payload.feedback ?? null,
             msg.payload.openFile ?? null,
+            msg.payload.layerProblem ?? null,
           );
           break;
         case 'openFeedback':
@@ -540,6 +542,14 @@ function EditorCanvas() {
   }, [vscode]);
   const handleOpenAnotherDomain = useCallback(() => {
     vscode.postMessage({ type: 'openAnotherDomain' });
+  }, [vscode]);
+  // The "not one of the project's layers" screen (#439): New Layer…, named for this diagram's folder,
+  // and the layers file itself.
+  const handleAddDiagramLayer = useCallback(() => {
+    vscode.postMessage({ type: 'addDiagramLayer' });
+  }, [vscode]);
+  const handleOpenLayersFile = useCallback((file: string) => {
+    vscode.postMessage({ type: 'openNotedFile', payload: { file } });
   }, [vscode]);
   // The empty-diagram screen (#416): a diagram file started by hand is better made by New Diagram….
   const handleNewDiagram = useCallback(() => {
@@ -830,6 +840,33 @@ function EditorCanvas() {
         {problem !== 'syntax' ? (
           <button type="button" className="editor-message__button" onClick={handleNewDiagram}>
             New Diagram…
+          </button>
+        ) : null}
+        <button type="button" className="editor-message__button" onClick={handleRetryLoad}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  // A diagram whose folder is not one of the project's layers (#439): the file
+  // is fine, so it says so and offers the fixes that work, never Open as Text.
+  if (error && !domain && errorKind === 'invalid' && errorLayerProblem) {
+    const { addable, layersFile, layersBroken } = errorLayerProblem;
+    return (
+      <div className="editor-message editor-message--error" role="alert">
+        <p className="editor-message__title">
+          {layersBroken ? 'This project\'s layers.json has a mistake' : 'This diagram\'s folder is not one of the project\'s layers'}
+        </p>
+        <p className="editor-message__detail">{error}</p>
+        {addable ? (
+          <button type="button" className="editor-message__button" onClick={handleAddDiagramLayer}>
+            New Layer…
+          </button>
+        ) : null}
+        {layersFile ? (
+          <button type="button" className="editor-message__button" onClick={() => handleOpenLayersFile(layersFile)}>
+            Open layers.json
           </button>
         ) : null}
         <button type="button" className="editor-message__button" onClick={handleRetryLoad}>
