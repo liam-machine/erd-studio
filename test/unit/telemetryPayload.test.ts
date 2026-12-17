@@ -727,6 +727,8 @@ describe('allowlists agree with the Worker', () => {
       'tableFileNoTable',
       // #420: how a finished day's final fared.
       'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
+      // #442: the page the user's Reload made, and the "ERD Studio was updated" page.
+      'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
     ]);
     // #262's per-step load codes follow the logged-error ones and close the 2.0.0 error list;
     // what a failed layout was like (after 2.0.4) is appended after them, then #304's, #319's
@@ -751,6 +753,8 @@ describe('allowlists agree with the Worker', () => {
       'handlerFailedModelAddExisting', 'handlerFailedModelFromDbt', 'handlerFailedModelMove',
       // #439: which refusal a blocking domainLoadInvalid was.
       'domainLoadInvalidLayer', 'domainLoadInvalidShape', 'domainLoadInvalidVersion',
+      // #442: the page the user's Reload made did not say ready either.
+      'noReadyAfterReload',
     ]);
     // Liam's decision for B6: no table-count bucket is ever a key of a draft. A canvas open's
     // size is model_count, plus (#331) one fixed range past its 51+; the Table Library's
@@ -828,15 +832,17 @@ describe('allowlists agree with the Worker', () => {
       'tableFileNoTable',
       // #420: how a finished day's final fared.
       'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
+      // #442: the page the user's Reload made, and the "ERD Studio was updated" page.
+      'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
     ]);
     for (const key of added) expect(section, key).toMatch(new RegExp(`^- \`${key}\` `, 'm'));
     // The error codes appended after the 2.0.0 list (a failed layout's class, size, duration and fallbacks;
     // then why the host's dbt search failed, #304; then where a canvas handler failure came from, #319;
     // then which site a logged error came from, #354; then the scope and form of a projectPath that is
     // not a folder, #370; then which model handler threw, #417; then which refusal a blocking
-    // domainLoadInvalid was, #439), marked as errors.
+    // domainLoadInvalid was, #439; then the page a Reload made that stayed blank too, #442), marked as errors.
     const addedErrors = ERROR_CODES.slice(ERROR_CODES.indexOf('domainLoadInternalOther') + 1);
-    expect(addedErrors).toHaveLength(56);
+    expect(addedErrors).toHaveLength(57);
     for (const code of addedErrors) expect(section, code).toMatch(new RegExp(`^- \`${code}\` \\(error\\) `, 'm'));
     // Import outcomes: a failure inside ERD Studio is an outcome key; one inside Fabric is a copy with no outcome.
     const outcomes = readme.slice(readme.indexOf('### Import outcomes (2.0)'), readme.indexOf('### Onboarding funnel'));

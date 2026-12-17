@@ -585,6 +585,21 @@ export interface DraftPreviewEvents {
    * (optional, #364): it closed still blank, `range` after it was shown.
    */
   closedBlank?(source: DraftSource, range: LateReadyRange): void;
+  /** After a Reload that followed `noReady`, the new page said ready (optional, #442). */
+  reloadReady?(source: DraftSource): void;
+  /**
+   * After a Reload that followed `noReady`, the new page did not say ready in
+   * 30 s either (optional, #442). Once; the preview shows the second notice.
+   */
+  reloadNoReady?(source: DraftSource): void;
+  /** After a Reload that followed `noReady`, the tab closed before the new page said ready or timed out (optional, #442). */
+  reloadClosed?(source: DraftSource): void;
+  /**
+   * A button on the second notice (after `reloadNoReady`; optional, #442). The
+   * preview has already run Reload Window for `reloadWindow`; the wiring
+   * counts `feedback` with the crash screen's key and opens Send Feedback.
+   */
+  noReadyAgainChoice?(source: DraftSource, action: 'reloadWindow' | 'feedback'): void;
   /** ELK laid the draft out (optional, 2.0 B17). */
   layoutFinished?(source: DraftSource, layout: { ms: number; fitZoom: FitZoomBucket; fallback?: true; rung?: LayoutFallbackRung }): void;
   /** The page closed while the draft on show was still being laid out (optional, 2.0 B17). */

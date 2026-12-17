@@ -153,6 +153,9 @@ describe('the canvas crash screen (crashFallback)', () => {
       expect(noReadyMessage('canvas')).toContain('not in your files');
       expect(panel.webview.html).not.toBe(before);
       expect(featureKeys()).toContain('crashFallbackReload');
+      // The page Reload made opens (#442): counted as Reload working, and never asked about again.
+      await panel._simulateMessage({ type: 'ready' });
+      expect(featureKeys()).toContain('noReadyReloadReady');
 
       // The second canvas's user picks Send Feedback: the canvas-less flow, with the no-ready prefill.
       warn.mockResolvedValue('Send Feedback' as never);

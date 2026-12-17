@@ -924,6 +924,16 @@ export const FEATURES = [
   'heartbeatFinalUnconfirmed',
   'heartbeatFinalRetried',
   'heartbeatFinalDropped',
+  // #442: the page the user's Reload made after a webviewNoReady* (canvas or
+  // draft), watched apart from the first: it said ready (Reload worked), or
+  // the tab closed before it said ready or timed out. Its own timeout is the
+  // error noReadyAfterReload. Kept by the trim (NO_READY_RELOAD_FEATURES).
+  'noReadyReloadReady',
+  'noReadyReloadClosed',
+  // #442: a canvas drew the static "ERD Studio was updated" page (the running
+  // version's dist/webview.js is gone). It can never say ready, so it is not
+  // counted under webviewNoReadyCanvas.
+  'canvasUpdatedPage',
 ] as const;
 export type TelemetryFeature = (typeof FEATURES)[number];
 
@@ -1297,6 +1307,10 @@ export const ERROR_CODES = [
   'domainLoadInvalidLayer',
   'domainLoadInvalidShape',
   'domainLoadInvalidVersion',
+  // #442: the page the user's Reload made after a webviewNoReady* (canvas or
+  // draft) did not say ready in 30 s either. Never summed with the
+  // webviewNoReady* code it follows: it is the same tab's second page.
+  'noReadyAfterReload',
 ] as const;
 export type TelemetryErrorCode = (typeof ERROR_CODES)[number];
 
@@ -2547,6 +2561,12 @@ export const MODEL_SHARE_FEATURES = [
 export const NO_READY_FEATURES = ['noReadyHostHeld', 'noReadyClosed30to60s', 'noReadyClosedOver60s'] as const;
 
 /**
+ * #442: what the page the user's Reload made met, kept by the trim for the
+ * same reason as {@link NO_READY_FEATURES}.
+ */
+export const NO_READY_RELOAD_FEATURES = ['noReadyReloadReady', 'noReadyReloadClosed'] as const satisfies readonly TelemetryFeature[];
+
+/**
  * The host-lag monitor's keys (`hostWaitFeature`). Kept by the trim like
  * {@link NO_READY_FEATURES}: an oversized day is most likely a large
  * project's, the day a held host is most likely.
@@ -2607,6 +2627,7 @@ const UNTRIMMED_FEATURES: ReadonlySet<string> = new Set<string>([
   'heartbeatTrimmed',
   ...FINAL_DELIVERY_FEATURES,
   ...NO_READY_FEATURES,
+  ...NO_READY_RELOAD_FEATURES,
   ...HOST_WAIT_FEATURES,
   ...LIBRARY_TABLE_FEATURES,
   ...LARGE_DIAGRAM_FEATURES,

@@ -39,7 +39,7 @@ import {
 import { createLogger } from '../services/logger';
 import { layoutFailureLogLine } from '../services/telemetryCanvas';
 import { ReadyWatch } from '../services/readyWatch';
-import { askNoReadyRecovery } from './noReadyRecovery';
+import { askNoReadyAgain, askNoReadyRecovery, reloadWindow } from './noReadyRecovery';
 
 const log = createLogger('DraftPreviewPanel');
 
@@ -223,6 +223,19 @@ export class DraftPreviewPanel {
       lateReady: (range) => this.events.lateReady?.(this.view.source, range),
       noReadyHostHeld: () => this.events.noReadyHostHeld?.(this.view.source),
       closedBlank: (range) => this.events.closedBlank?.(this.view.source, range),
+      // #442: the page the user's Reload made gets one more watch of its own.
+      reloadReady: () => this.events.reloadReady?.(this.view.source),
+      reloadClosed: () => this.events.reloadClosed?.(this.view.source),
+      reloadNoReady: () => {
+        this.events.reloadNoReady?.(this.view.source);
+        void askNoReadyAgain('draft').then(async (action) => {
+          if (!action || this.disposed) return;
+          // The page opened since the notice: Reload Window would throw it away.
+          if (this.ready && !this.crashed && action === 'reloadWindow') return;
+          if (action === 'reloadWindow') await reloadWindow();
+          this.events.noReadyAgainChoice?.(this.view.source, action);
+        });
+      },
       noReady: () => {
         this.events.noReady?.(this.view.source);
         // The page never mounted, so its crash screen cannot show: the host
@@ -262,15 +275,17 @@ export class DraftPreviewPanel {
   }
 
   /**
-   * The crash screen's Reload: a new page for the same draft. Nothing the
+   * The crash screen's Reload, or the no-ready notice's: a new page for the
+   * same draft. Nothing the
    * flow waits on changes (the pending `ask` keeps waiting, a queued choice
    * stays queued); the new page says `ready` and is sent the draft and the
    * guide again.
    */
   private reloadPage(): void {
     if (this.disposed) return;
-    // A page reloaded before it ever said ready: the ready that follows is the new page's (#320).
-    this.readyWatch.reloaded();
+    // The user's Reload: the ready that follows is the new page's (#320), and
+    // the new page is watched for 30 s of its own (#442).
+    this.readyWatch.retried();
     this.ready = false;
     this.crashed = false;
     this.layingOut = undefined;

@@ -998,6 +998,12 @@ const FEATURES = [
   'heartbeatFinalUnconfirmed',
   'heartbeatFinalRetried',
   'heartbeatFinalDropped',
+  // #442: the page the user's Reload made after a webviewNoReady*: it said
+  // ready, or the tab closed first. A canvas drew the static "ERD Studio was
+  // updated" page (not counted under webviewNoReadyCanvas).
+  'noReadyReloadReady',
+  'noReadyReloadClosed',
+  'canvasUpdatedPage',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */
@@ -1297,6 +1303,8 @@ const ERROR_CODES = [
   'domainLoadInvalidLayer',
   'domainLoadInvalidShape',
   'domainLoadInvalidVersion',
+  // #442: the page the user's Reload made did not say ready either (never summed with webviewNoReady*).
+  'noReadyAfterReload',
 ];
 
 /** Every event the trail may carry: a marker, a feature key, or an error code written `!code`. */

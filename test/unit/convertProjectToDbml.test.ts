@@ -54,6 +54,7 @@ import { telemetry } from '../../src/services/telemetryService';
 import { clearLogBuffer, recentLogLines } from '../../src/services/logger';
 import { sameConvertedTable } from '../../src/services/dbmlConversion';
 import { SessionPromptGate } from '../../src/services/activationPrompts';
+import { builtExtensionRoot } from './helpers/builtExtension';
 
 const CORE_FIXTURES = path.resolve(__dirname, '../../packages/core/test/fixtures');
 const TWIN = path.join(CORE_FIXTURES, 'dbml', 'composite-and-self', '.erd-studio');
@@ -699,7 +700,7 @@ describe('the canvas offer (§6.4)', () => {
     const selectorsService = new SelectorsService(subjectAreaService, root, '.erd-studio');
     vi.spyOn(selectorsService, 'scheduleRegenerate').mockImplementation(() => undefined);
     const context = {
-      extensionUri: vscode.Uri.file(root),
+      extensionUri: vscode.Uri.file(builtExtensionRoot()),
       globalState: { get: () => true, update: async () => {} },
       workspaceState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
       secrets: vscode.createMockSecretStorage(),
@@ -1201,7 +1202,7 @@ describe('the canvas offer: cheap, and switched off by a setting', () => {
     const selectorsService = new SelectorsService(subjectAreaService, root, '.erd-studio');
     vi.spyOn(selectorsService, 'scheduleRegenerate').mockImplementation(() => undefined);
     const context = {
-      extensionUri: vscode.Uri.file(root),
+      extensionUri: vscode.Uri.file(builtExtensionRoot()),
       globalState: { get: () => true, update: async () => {} },
       workspaceState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
       secrets: vscode.createMockSecretStorage(),
