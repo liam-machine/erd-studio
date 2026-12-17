@@ -14,6 +14,7 @@ import {
   READY_SLOW_MS,
   READY_TIMEOUT_MS,
   ReadyWatch,
+  slowOpenFeatures,
 } from '../../src/services/readyWatch';
 
 let now = 0;
@@ -258,5 +259,151 @@ describe('ReadyWatch on a held host, and a tab closed while blank (#364)', () =>
   it('closedBlankFeature maps each range to its key', () => {
     expect(closedBlankFeature('30to60s')).toBe('noReadyClosed30to60s');
     expect(closedBlankFeature('over60s')).toBe('noReadyClosedOver60s');
+  });
+});
+
+describe('ReadyWatch after the user\'s Reload (#442)', () => {
+  function watch(visible = true) {
+    const hooks = {
+      noReady: vi.fn(),
+      closedBlank: vi.fn(),
+      lateReady: vi.fn(),
+      noReadyHostHeld: vi.fn(),
+      reloadReady: vi.fn(),
+      reloadNoReady: vi.fn(),
+      reloadClosed: vi.fn(),
+    };
+    return { hooks, w: new ReadyWatch(visible, hooks, clock) };
+  }
+
+  it('the new page that never says ready is reported once, and never again', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.retried();
+    advance(READY_TIMEOUT_MS - 1);
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+    advance(1);
+    expect(hooks.reloadNoReady).toHaveBeenCalledTimes(1);
+    // A further Reload, a hide and show, more time, a late ready, a close: nothing more.
+    w.retried();
+    w.visibility(false);
+    w.visibility(true);
+    advance(READY_TIMEOUT_MS * 4);
+    w.ready();
+    w.dispose();
+    expect(hooks.reloadNoReady).toHaveBeenCalledTimes(1);
+    expect(hooks.noReady).toHaveBeenCalledTimes(1);
+    for (const h of [hooks.reloadReady, hooks.reloadClosed, hooks.closedBlank, hooks.lateReady]) expect(h).not.toHaveBeenCalled();
+  });
+
+  it('the new page saying ready is reported as such, not as a late ready', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.retried();
+    advance(1_000);
+    w.ready();
+    advance(READY_TIMEOUT_MS * 2);
+    expect(hooks.reloadReady).toHaveBeenCalledTimes(1);
+    expect(hooks.lateReady).not.toHaveBeenCalled();
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+  });
+
+  it('a close while the second watch runs is reported once, and not as closed blank', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.retried();
+    advance(5_000);
+    w.dispose();
+    w.dispose();
+    expect(hooks.reloadClosed).toHaveBeenCalledTimes(1);
+    expect(hooks.closedBlank).not.toHaveBeenCalled();
+  });
+
+  it('times the second 30 s while visible only', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.visibility(false);
+    w.retried();
+    advance(READY_TIMEOUT_MS * 3);
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+    w.visibility(true);
+    advance(READY_TIMEOUT_MS);
+    expect(hooks.reloadNoReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('before the timeout, a Reload starts the first 30 s again for the new page', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS - 1_000);
+    w.retried();
+    advance(READY_TIMEOUT_MS - 1);
+    expect(hooks.noReady).not.toHaveBeenCalled();
+    advance(1);
+    expect(hooks.noReady).toHaveBeenCalledTimes(1);
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+  });
+
+  it('after a ready, a Reload changes nothing', () => {
+    const { hooks, w } = watch();
+    w.ready();
+    w.retried();
+    advance(READY_TIMEOUT_MS * 3);
+    w.dispose();
+    for (const h of Object.values(hooks)) expect(h).not.toHaveBeenCalled();
+  });
+
+  it('reloaded() (a Welcome page replaced on hide) never arms the second watch', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.reloaded();
+    advance(READY_TIMEOUT_MS * 3);
+    w.dispose();
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+    expect(hooks.reloadClosed).not.toHaveBeenCalled();
+  });
+
+  it('a scriptless page is never judged or reported, also when it comes during the second watch', () => {
+    const first = watch();
+    first.w.scriptless();
+    advance(READY_TIMEOUT_MS * 3);
+    first.w.dispose();
+    for (const h of Object.values(first.hooks)) expect(h).not.toHaveBeenCalled();
+
+    const second = watch();
+    advance(READY_TIMEOUT_MS);
+    second.w.retried();
+    second.w.scriptless();
+    advance(READY_TIMEOUT_MS * 3);
+    second.w.dispose();
+    expect(second.hooks.noReady).toHaveBeenCalledTimes(1);
+    expect(second.hooks.reloadNoReady).not.toHaveBeenCalled();
+    expect(second.hooks.reloadClosed).not.toHaveBeenCalled();
+  });
+});
+
+describe('slowOpenFeatures: where a slow open\'s time went (#442 follow-up)', () => {
+  it('counts each part over 10 s, from the page\'s clock and the host\'s', () => {
+    expect(slowOpenFeatures({ scriptMs: 300, readyMs: 900 }, 1_200)).toEqual([]);
+    expect(slowOpenFeatures({ scriptMs: 12_000, readyMs: 12_500 }, 13_000)).toEqual(['slowOpenScriptOver10s']);
+    expect(slowOpenFeatures({ scriptMs: 400, readyMs: 15_000 }, 15_200)).toEqual(['slowOpenMountOver10s']);
+    expect(slowOpenFeatures({ scriptMs: 400, readyMs: 900 }, 70_000)).toEqual(['slowOpenOutsidePageOver10s']);
+    expect(slowOpenFeatures({ scriptMs: 11_000, readyMs: 22_000 }, 45_000))
+      .toEqual(['slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s']);
+  });
+
+  it('exactly 10 s is not over; a hidden tab or a page older than the show says nothing outside the page', () => {
+    expect(slowOpenFeatures({ scriptMs: 10_000, readyMs: 20_000 }, 30_000)).toEqual([]);
+    expect(slowOpenFeatures({ scriptMs: 400, readyMs: 900 }, undefined)).toEqual([]);
+    expect(slowOpenFeatures({ scriptMs: 400, readyMs: 90_000 }, 2_000)).toEqual(['slowOpenMountOver10s']);
+  });
+
+  it('msSinceShown is the time since the last show, and undefined while hidden', () => {
+    const w = new ReadyWatch(true, { noReady: vi.fn() }, clock);
+    advance(4_000);
+    expect(w.msSinceShown()).toBe(4_000);
+    w.visibility(false);
+    expect(w.msSinceShown()).toBeUndefined();
+    w.visibility(true);
+    advance(1_000);
+    expect(w.msSinceShown()).toBe(1_000);
   });
 });

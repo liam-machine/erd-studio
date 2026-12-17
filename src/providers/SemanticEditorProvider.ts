@@ -87,7 +87,7 @@ import { EXPORT_DIAGRAM_COMMAND } from '../commands/exportDiagram';
 import { SEND_FEEDBACK_BUTTON, crashFeedbackPrefill, noReadyFeedbackPrefill, describeDbmlMistake, describeDiagramFileProblem, describeJsonMistake, feedbackPrefill, handlerFailureMessage, oursMessage, projectRelative, reportNotOpenedMessage, showErrorWithActions, type FeedbackPrefill, type HandlerFailureWords } from '../services/commandErrors';
 import { diagramLayerProblemMessage, folderCanBecomeLayer, type ProjectLayers } from '../services/layerProblems';
 import { isCrashFallbackAction, type CrashFallbackAction } from '../types/webviewError';
-import { askNoReadyRecovery } from './noReadyRecovery';
+import { askNoReadyAgain, askNoReadyRecovery, offerUpdatedPageReload, reloadWindow } from './noReadyRecovery';
 import { ManifestService } from '../services/manifestService';
 import { YmlParserService } from '../services/ymlParserService';
 import { TemplateService } from '../services/templateService';
@@ -189,7 +189,7 @@ import {
   subjectAreaLoadDetailCode,
   webviewErrorCodes,
 } from '../services/telemetryCanvas';
-import { closedBlankFeature, lateReadyFeatures, ReadyWatch } from '../services/readyWatch';
+import { closedBlankFeature, lateReadyFeatures, READY_SLOW_MS, ReadyWatch, slowOpenFeatures } from '../services/readyWatch';
 import { saveDocument, saveDocumentByUri, saveWithoutFormatting } from './documentSave';
 import { dirtyFiles } from './dirtyDocuments';
 import { subjectAreaLoadErrorCode, subjectAreaLoadStepCode, layoutFeature, saveFailureCodes, slowestLoadStep, utcDay, type SaveFailure, type SubjectAreaLoadFailure, type SubjectAreaLoadStep, type TelemetryFeature } from '../services/telemetryPayload';
@@ -813,6 +813,7 @@ import {
   validateCanvasFramePayload,
   validateDragReleasePayload,
   validateCanvasPaintedPayload,
+  validateReadyTiming,
   validateDropShownPayload,
   validateOpenModelFilePayload,
   validateGoToTablePayload,
@@ -2939,6 +2940,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     webviewPanel: vscode.WebviewPanel,
     document: vscode.TextDocument,
     prefill: FeedbackPrefill,
+    /** The new page is the static "ERD Studio was updated" page, which can never say ready (#442). */
+    onUpdatedPage?: () => void,
   ): Promise<void> {
     if (action === 'reload') {
       telemetry.feature('crashFallbackReload');
@@ -2946,7 +2949,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const entry = this.openPanels.get(panelKey);
       if (entry?.webview === webviewPanel.webview) entry.loaded = false;
       // A new page (a fresh nonce, so the html always changes): it says `ready` and loads again.
-      webviewPanel.webview.html = this.getHtmlForWebview(webviewPanel.webview);
+      if (this.drawPage(webviewPanel.webview)) onUpdatedPage?.();
       return;
     }
     telemetry.feature('crashFallbackFeedback');
@@ -3113,7 +3116,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     canvasLog.info(`Tab opened for ${document.uri.fsPath}; loading its page`);
     const openSpan = startSpan(canvasLog, `Open ${document.uri.fsPath}`);
     openSpan.step('waiting for the page to say ready');
-    webviewPanel.webview.html = this.getHtmlForWebview(webviewPanel.webview);
+    const updatedPage = this.drawPage(webviewPanel.webview);
     // A canvas is opening: the background read of the library waits.
     this.libraryWarmUp?.noteForegroundWork();
     // While the page loads, a parse worker starts, when the open may well use one.
@@ -3140,6 +3143,26 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       // blank. The closed key is recorded by readyWatch.dispose() in onDidDispose, before canvasClosed.
       noReadyHostHeld: () => telemetry.feature('noReadyHostHeld'),
       closedBlank: (range) => telemetry.feature(closedBlankFeature(range)),
+      // #442: the page the user's Reload made, watched apart from the first.
+      // Its close is recorded by readyWatch.dispose() too, before canvasClosed.
+      reloadReady: () => telemetry.feature('noReadyReloadReady'),
+      reloadClosed: () => telemetry.feature('noReadyReloadClosed'),
+      reloadNoReady: () => {
+        telemetry.error('noReadyAfterReload');
+        // A new page from this window did not open either: offer a new
+        // window. Once; a further Reload is not watched, so no third notice.
+        void askNoReadyAgain('canvas').then((action) => {
+          const entry = this.openPanels.get(panelKey);
+          if (!action || entry?.webview !== webviewPanel.webview) return undefined;
+          // The canvas opened since (#320): Reload Window would throw it away.
+          if (readyWatch.isReady && !entry.crashed) {
+            if (action === 'feedback') return vscode.commands.executeCommand('erdStudio.reportBug');
+            return undefined;
+          }
+          if (action === 'reloadWindow') return reloadWindow();
+          return this.crashChoice('feedback', panelKey, webviewPanel, document, noReadyFeedbackPrefill('canvas', true));
+        }).catch((err: unknown) => log.warn('[SemanticEditorProvider] The second blank-canvas recovery failed', err));
+      },
       noReady: () => {
         telemetry.error('webviewNoReadyCanvas');
         // The page never mounted, so its crash screen cannot show: the host
@@ -3156,11 +3179,22 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             if (action === 'feedback') return vscode.commands.executeCommand('erdStudio.reportBug');
             return undefined;
           }
-          if (action === 'reload') readyWatch.reloaded();
-          return this.crashChoice(action, panelKey, webviewPanel, document, noReadyFeedbackPrefill('canvas'));
+          // The user's Reload: the new page gets 30 s of its own (#442).
+          if (action === 'reload') readyWatch.retried();
+          return this.crashChoice(action, panelKey, webviewPanel, document, noReadyFeedbackPrefill('canvas'), onUpdatedPage);
         }).catch((err: unknown) => log.warn('[SemanticEditorProvider] The blank-canvas recovery failed', err));
       },
     });
+    // The static "ERD Studio was updated" page has no script, so it can never
+    // say ready (#442): not a failed open. The watch stops, and the host offers
+    // the page's fix as a button.
+    const onUpdatedPage = (): void => {
+      readyWatch.scriptless();
+      telemetry.feature('canvasUpdatedPage');
+      canvasLog.info(`The canvas of ${document.uri.fsPath} shows the "ERD Studio was updated" page`);
+      void offerUpdatedPageReload();
+    };
+    if (updatedPage) onUpdatedPage();
 
     // --- Subscriptions (disposed when the panel closes) ---------------------
 
@@ -3240,6 +3274,19 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // cleared its error, so a suppressed repeat would leave it showing
             // "Loading domain…" for ever.
             this.lastLoadError.delete(panelKey);
+            {
+              // Where a slow open's time went (#442 follow-up): the page's own start,
+              // sent with its first ready, against the host's wait since the tab was shown.
+              const timing = (message as { timing?: unknown }).timing;
+              if (!readyWatch.isReady && validateReadyTiming(timing)) {
+                const sinceShown = readyWatch.msSinceShown();
+                const keys = slowOpenFeatures(timing, sinceShown);
+                for (const key of keys) telemetry.feature(key);
+                if (keys.length > 0 || (sinceShown ?? 0) > READY_SLOW_MS) {
+                  canvasLog.info(`Slow open of ${document.uri.fsPath}: the page's script began ${Math.round(timing.scriptMs)} ms after it started loading, it said ready at ${Math.round(timing.readyMs)} ms, and the host heard it ${sinceShown === undefined ? '(tab hidden)' : `${Math.round(sinceShown)} ms`} after the tab was shown`);
+                }
+              }
+            }
             readyWatch.ready();
             {
               // A fresh page (first load, or the crash screen's Reload): not crashed.
@@ -3796,9 +3843,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               break;
             }
             if (payload !== raw) log.warn('[SemanticEditorProvider] Dropped a bad area or detail from a crashFallback');
-            // A page that crashed before it ever said ready: the ready after this Reload is the new page's (#320).
-            if (payload.action === 'reload') readyWatch.reloaded();
-            await this.crashChoice(payload.action, panelKey, webviewPanel, document, crashFeedbackPrefill('canvas', payload));
+            // A page that crashed before it ever said ready: the ready after this Reload is the new
+            // page's (#320), and the new page gets 30 s of its own (#442).
+            if (payload.action === 'reload') readyWatch.retried();
+            await this.crashChoice(payload.action, panelKey, webviewPanel, document, crashFeedbackPrefill('canvas', payload), onUpdatedPage);
             break;
           }
           case 'openFieldsFile': {
@@ -12034,16 +12082,29 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     terminal.sendText(launch.line);
   }
 
-  private getHtmlForWebview(webview: vscode.Webview): string {
-    const nonce = crypto.randomBytes(16).toString('base64');
-    const scriptOnDisk = vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview.js');
+  /**
+   * Give `webview` a new canvas page. Returns true when it is the static
+   * "ERD Studio was updated" page, which has no script and can never say
+   * ready (#442).
+   */
+  private drawPage(webview: vscode.Webview): boolean {
+    const updated = !fs.existsSync(this.webviewScriptOnDisk().fsPath);
+    webview.html = updated ? this.updatedPageHtml(webview) : this.getHtmlForWebview(webview);
+    return updated;
+  }
 
-    // Worst case: an extension update removed the previous version's directory
-    // before this panel was reattached. The cached <script src> would 404 and
-    // leave a blank canvas with no JS to surface the problem. Render a static
-    // fallback that prompts the user to reload.
-    if (!fs.existsSync(scriptOnDisk.fsPath)) {
-      return /* html */ `<!DOCTYPE html>
+  private webviewScriptOnDisk(): vscode.Uri {
+    return vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview.js');
+  }
+
+  /**
+   * Worst case: an extension update removed the previous version's directory
+   * before this panel was reattached. The cached <script src> would 404 and
+   * leave a blank canvas with no JS to surface the problem. A static page says
+   * so, and the host offers Reload Window beside it (#442).
+   */
+  private updatedPageHtml(webview: vscode.Webview): string {
+    return /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -12053,10 +12114,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 <body style="font-family: var(--vscode-font-family, sans-serif); padding: 24px; color: var(--vscode-foreground);">
   <h2 style="margin-top: 0;">ERD Studio was updated</h2>
   <p>This canvas can't render until the window reloads to pick up the new extension files.</p>
-  <p>Run <strong>Developer: Reload Window</strong> from the Command Palette (⌘⇧P / Ctrl+Shift+P).</p>
+  <p>Press <strong>Reload Window</strong> in the notification, or run <strong>Developer: Reload Window</strong> from the Command Palette (⌘⇧P / Ctrl+Shift+P).</p>
 </body>
 </html>`;
-    }
+  }
+
+  private getHtmlForWebview(webview: vscode.Webview): string {
+    const nonce = crypto.randomBytes(16).toString('base64');
+    const scriptOnDisk = this.webviewScriptOnDisk();
+    if (!fs.existsSync(scriptOnDisk.fsPath)) return this.updatedPageHtml(webview);
 
     const scriptUri = webview.asWebviewUri(scriptOnDisk);
     const styleUri = webview.asWebviewUri(

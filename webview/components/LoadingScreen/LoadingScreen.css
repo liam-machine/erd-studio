@@ -135,6 +135,26 @@
   visibility: hidden;
 }
 
+/* Still quiet after 10 s: the page's own HTML is on screen, and its script has
+   not taken over (React leaves the quiet state after 300 ms). Nothing can run
+   yet, so the stylesheet says it, from the page's start: a calm line well
+   before the host's 30 s "didn't open" notice (#442 follow-up). Never seen
+   once React has mounted. */
+.loading-screen--quiet .loading-screen__more {
+  animation: loading-screen-still-opening 0s linear 10s forwards;
+}
+
+.loading-screen--quiet .loading-screen__patience::before {
+  content: 'Still opening. VS Code may be busy starting up, which can take a minute.';
+}
+
+@keyframes loading-screen-still-opening {
+  to {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
 /* Reduced motion: nothing turns or slides. The spinner breathes instead (a
    slow change of opacity), and a step without a count is a still, half-
    filled bar. */

@@ -1018,7 +1018,9 @@ Investigate when:
 - **From 2.0:** any `convertToDbmlUnrestored` (a user's files left half
   converted: top priority); any `activationFailed` (its phase code says where);
   any `webviewCrash*` or `webviewNoReady*` (less the
-  `readyAfterNoReady` beside it: that panel opened late, it was not broken); `handlerFailed*`, `dbmlWriteOverlap`
+  `readyAfterNoReady` beside it: that panel opened late, it was not broken),
+  and any `noReadyAfterReload` (Reload did not open it either: read it on its
+  own, never in the `webviewNoReady*` sum); `handlerFailed*`, `dbmlWriteOverlap`
   or `refreshFailed*` on the new version but not the previous one;
   `importSqlEngineLoadFailed` or `importDbmlParserThrew` (the importer itself
   broke). `domainLoadDbml*` (other than `ParserThrew`), `modelFileDbml*` (other
@@ -1991,6 +1993,59 @@ npx wrangler d1 execute erd-studio-telemetry --remote --command \
 (H3). The query counts closes on `webviewNoReadyCanvas` days only, so a close
 after midnight UTC is missed: for the ledger, count each key per install over
 the window without that filter.
+
+**After Reload: the page Reload made** (added after 2.0.20, #442). Until
+2.0.20, once a `webviewNoReady*` had been recorded nothing watched the page
+that the notification's (or the crash screen's) **Reload** made, so
+`crashFallbackReload` could not say whether Reload worked. `ReadyWatch` now
+gives that page one 30 s watch of its own (canvas and draft page; the Welcome
+panel's hide is not a Reload and is not watched again), reported apart from
+the first so no key above is counted twice:
+
+- `noReadyReloadReady` — the page Reload made said ready: Reload worked.
+- `noReadyAfterReload` (error) — it stayed visible 30 s without a ready too.
+  The canvas or draft then asks once more ("… still didn't open … Reloading
+  the window usually fixes it.", **Reload Window** · **Send Feedback**); a
+  further Reload is not watched, so there is never a third notice. Named
+  outside `webviewNoReady*` on purpose: it is the same tab's second page, so
+  never add it to a `webviewNoReady*` sum or alert.
+- `noReadyReloadClosed` — the tab was closed after that Reload, before the
+  new page said ready or its 30 s were up: the user gave up or moved on.
+- `canvasUpdatedPage` — a canvas drew the static "ERD Studio was updated"
+  page (the running version's `dist/webview.js` is gone after an update). It
+  has no script, so it can never say ready: it is no longer counted as
+  `webviewNoReadyCanvas`, and the host offers **Reload Window** beside it.
+
+The sub-ledger, per install over a window: Reload on a no-ready notification
+or blank crash screen (`crashFallbackReload`) = `noReadyReloadReady` +
+`noReadyAfterReload` + `noReadyReloadClosed` + the tabs still loading when
+the window closed. A Reload before the first 30 s were up (the crash screen's)
+restarts the first watch instead and counts none of these. The #364 ledger
+above is unchanged: its Reload term is this `crashFallbackReload`. The two
+reload keys are kept by the trim (`NO_READY_RELOAD_FEATURES`), like the #364
+keys. Nothing is counted for that page after `noReadyAfterReload` (no late
+ready, no close, no held host), so `noReadyReloadReady` is a lower bound on
+Reload working. Second-notice **Send Feedback** counts `crashFallbackFeedback`;
+**Reload Window** counts nothing (the window goes away).
+
+**Where a slow open's time went** (added after 2.0.20, a #442 follow-up). Up
+to 2.0.20 a slow canvas could only say it was slow (`readySlowOver10s`,
+`readyAfterNoReady`). Every late ready seen since 2.0.0 came after a minute,
+while reading the diagram itself (`canvasLoad*`) took under a second, so the
+time goes before the page says ready. The page now sends its own start with
+its first ready (when its script bundle began to run, and when it said ready,
+on the page's clock), and the host compares it with how long after the tab
+was shown the ready reached it (`slowOpenFeatures` in
+`src/services/readyWatch.ts`). Each part over 10 s is one key, never a time
+(the ERD Studio output channel logs the times on a slow open):
+
+- `slowOpenScriptOver10s` — the bundle began to run more than 10 s after the page began loading: fetching or parsing `dist/webview.js` was slow (a busy machine, a slow disk, a cold start after an update).
+- `slowOpenMountOver10s` — from the bundle's start to ready took more than 10 s: React's first render or the page's own start-up code.
+- `slowOpenOutsidePageOver10s` — more than 10 s of the wait the user saw was outside the page: VS Code creating the webview, or the ready waiting for a busy extension host (read it beside `hostStarved`, `hostBusy*` and `activationOver10s`). Not counted when the tab was hidden at the ready or shown after the page had started.
+
+An open can count more than one. Kept by the trim (`SLOW_OPEN_FEATURES`).
+Read them per install over a window against `readySlowOver10s`: whichever key
+dominates says where to make opens faster.
 
 **Reading `importCauseDuplicate`** (added after 2.0.12, #358). A SQL import
 that meets a second plain `CREATE TABLE` of a table it already read keeps the

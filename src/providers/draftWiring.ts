@@ -231,6 +231,15 @@ export function draftPreviewEvents(
     // Beside it (#364): the host was busy at 30 s; the preview went away still blank.
     noReadyHostHeld: () => feature('noReadyHostHeld'),
     closedBlank: (_source, range) => feature(closedBlankFeature(range)),
+    // #442: the page the user's Reload made, watched apart from the first.
+    reloadReady: () => feature('noReadyReloadReady'),
+    reloadNoReady: () => error('noReadyAfterReload'),
+    reloadClosed: () => feature('noReadyReloadClosed'),
+    noReadyAgainChoice: (_source, action) => {
+      if (action !== 'feedback') return;
+      feature('crashFallbackFeedback');
+      void Promise.resolve(openFeedback?.(noReadyFeedbackPrefill('draft', true))).catch(() => undefined);
+    },
     // The page was slow, not broken (#320): it opened after the no-ready notification.
     lateReady: (_source, range) => {
       for (const key of lateReadyFeatures(range)) feature(key);
