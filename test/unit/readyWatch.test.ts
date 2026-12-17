@@ -14,6 +14,7 @@ import {
   READY_SLOW_MS,
   READY_TIMEOUT_MS,
   ReadyWatch,
+  slowOpenFeatures,
 } from '../../src/services/readyWatch';
 
 let now = 0;
@@ -376,5 +377,33 @@ describe('ReadyWatch after the user\'s Reload (#442)', () => {
     expect(second.hooks.noReady).toHaveBeenCalledTimes(1);
     expect(second.hooks.reloadNoReady).not.toHaveBeenCalled();
     expect(second.hooks.reloadClosed).not.toHaveBeenCalled();
+  });
+});
+
+describe('slowOpenFeatures: where a slow open\'s time went (#442 follow-up)', () => {
+  it('counts each part over 10 s, from the page\'s clock and the host\'s', () => {
+    expect(slowOpenFeatures({ scriptMs: 300, readyMs: 900 }, 1_200)).toEqual([]);
+    expect(slowOpenFeatures({ scriptMs: 12_000, readyMs: 12_500 }, 13_000)).toEqual(['slowOpenScriptOver10s']);
+    expect(slowOpenFeatures({ scriptMs: 400, readyMs: 15_000 }, 15_200)).toEqual(['slowOpenMountOver10s']);
+    expect(slowOpenFeatures({ scriptMs: 400, readyMs: 900 }, 70_000)).toEqual(['slowOpenOutsidePageOver10s']);
+    expect(slowOpenFeatures({ scriptMs: 11_000, readyMs: 22_000 }, 45_000))
+      .toEqual(['slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s']);
+  });
+
+  it('exactly 10 s is not over; a hidden tab or a page older than the show says nothing outside the page', () => {
+    expect(slowOpenFeatures({ scriptMs: 10_000, readyMs: 20_000 }, 30_000)).toEqual([]);
+    expect(slowOpenFeatures({ scriptMs: 400, readyMs: 900 }, undefined)).toEqual([]);
+    expect(slowOpenFeatures({ scriptMs: 400, readyMs: 90_000 }, 2_000)).toEqual(['slowOpenMountOver10s']);
+  });
+
+  it('msSinceShown is the time since the last show, and undefined while hidden', () => {
+    const w = new ReadyWatch(true, { noReady: vi.fn() }, clock);
+    advance(4_000);
+    expect(w.msSinceShown()).toBe(4_000);
+    w.visibility(false);
+    expect(w.msSinceShown()).toBeUndefined();
+    w.visibility(true);
+    advance(1_000);
+    expect(w.msSinceShown()).toBe(1_000);
   });
 });

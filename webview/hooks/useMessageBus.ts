@@ -43,6 +43,7 @@ export type {
 } from '../../src/types/messages';
 
 import type { ExtensionMessage, WebviewMessage } from '../../src/types/messages';
+import { pageTiming } from '../lib/pageTiming';
 
 // ---------------------------------------------------------------------------
 // Hook
@@ -84,7 +85,9 @@ export function useMessageBus(
 
     // Send ready *after* the listener is in place so we never miss the reply.
     if (sendReadyOnMount) {
-      vscode.postMessage({ type: 'ready' });
+      // With how long the page took to start (a slow open's telemetry, #442).
+      const timing = pageTiming();
+      vscode.postMessage(timing ? { type: 'ready', timing } : { type: 'ready' });
     }
 
     return () => window.removeEventListener('message', handleMessage);

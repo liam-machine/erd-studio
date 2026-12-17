@@ -1004,6 +1004,11 @@ const FEATURES = [
   'noReadyReloadReady',
   'noReadyReloadClosed',
   'canvasUpdatedPage',
+  // #442 follow-up: where a slow canvas open's time went, each part over 10 s:
+  // the bundle starting, the page mounting, the wait outside the page.
+  'slowOpenScriptOver10s',
+  'slowOpenMountOver10s',
+  'slowOpenOutsidePageOver10s',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */

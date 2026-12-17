@@ -89,6 +89,41 @@ export interface ReadyWatchHooks {
   reloadClosed?(): void;
 }
 
+/** A part of a slow open longer than this is counted ({@link slowOpenFeatures}). */
+export const SLOW_OPEN_PART_MS = 10_000;
+
+export type SlowOpenFeature = 'slowOpenScriptOver10s' | 'slowOpenMountOver10s' | 'slowOpenOutsidePageOver10s';
+
+/**
+ * Where a slow open's time went (#442 follow-up), from the page's own clock
+ * (`timing`: when its script began to run and when it said ready, in ms since
+ * the page began loading) and the host's (`sinceShownMs`: how long after the
+ * panel was last shown the ready reached the host). Each part over
+ * {@link SLOW_OPEN_PART_MS} is one key:
+ *
+ *  - `slowOpenScriptOver10s`: the bundle began to run more than 10 s after the
+ *    page began loading (fetching and parsing it);
+ *  - `slowOpenMountOver10s`: from then to ready (React's first render, our
+ *    own start-up code) took more than 10 s;
+ *  - `slowOpenOutsidePageOver10s`: the rest of the wait the user saw, outside
+ *    the page, was more than 10 s: VS Code creating the webview, or the ready
+ *    waiting for a busy extension host. Not counted when the panel was hidden
+ *    at the ready, or shown after the page had started (a tab restored behind
+ *    another): then the two clocks do not line up.
+ *
+ * Never a number; the log line holds the times.
+ */
+export function slowOpenFeatures(
+  timing: { scriptMs: number; readyMs: number },
+  sinceShownMs: number | undefined,
+): SlowOpenFeature[] {
+  const keys: SlowOpenFeature[] = [];
+  if (timing.scriptMs > SLOW_OPEN_PART_MS) keys.push('slowOpenScriptOver10s');
+  if (timing.readyMs - timing.scriptMs > SLOW_OPEN_PART_MS) keys.push('slowOpenMountOver10s');
+  if (sinceShownMs !== undefined && sinceShownMs - timing.readyMs > SLOW_OPEN_PART_MS) keys.push('slowOpenOutsidePageOver10s');
+  return keys;
+}
+
 /** The feature key a tab closed while still blank counts (#364): how long after it was shown. */
 export function closedBlankFeature(range: LateReadyRange): 'noReadyClosed30to60s' | 'noReadyClosedOver60s' {
   return range === 'over60s' ? 'noReadyClosedOver60s' : 'noReadyClosed30to60s';
@@ -200,6 +235,11 @@ export class ReadyWatch {
   scriptless(): void {
     this.silenced = true;
     this.clear();
+  }
+
+  /** How long ago the panel was last shown, on this watch's clock; undefined while it is hidden. */
+  msSinceShown(): number | undefined {
+    return this.visibleSince === undefined ? undefined : this.now() - this.visibleSince;
   }
 
   /** Whether the page has said `ready`. */

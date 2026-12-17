@@ -254,6 +254,29 @@ describe('the canvas ready watch (B13)', () => {
   });
 });
 
+describe('where a slow open\'s time went (#442 follow-up)', () => {
+  useFixture('yaml');
+
+  it('counts each part over 10 s from the page\'s timing on its first ready, never a Retry\'s or a bad one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { panel } = await open(diagramPath(root, 'yaml', 'silver', 'showcase'), { ready: false });
+    vi.advanceTimersByTime(25_000);
+    await panel._simulateMessage({ type: 'ready', timing: { scriptMs: 12_000, readyMs: 12_500 } });
+    expect(featureKeys()).toContain('slowOpenScriptOver10s');
+    expect(featureKeys()).toContain('slowOpenOutsidePageOver10s');
+    expect(featureKeys()).not.toContain('slowOpenMountOver10s');
+    feature.mockClear();
+    // The error screen's Retry is a second ready: never counted again.
+    await panel._simulateMessage({ type: 'ready', timing: { scriptMs: 20_000, readyMs: 40_000 } });
+    expect(featureKeys().filter((k) => String(k).startsWith('slowOpen'))).toEqual([]);
+
+    const second = await open(diagramPath(root, 'yaml', 'silver', 'showcase'), { ready: false });
+    vi.advanceTimersByTime(30_000);
+    await second.panel._simulateMessage({ type: 'ready', timing: { scriptMs: 'soon', readyMs: -1 } });
+    expect(featureKeys().filter((k) => String(k).startsWith('slowOpen'))).toEqual([]);
+  });
+});
+
 describe('why a DBML diagram did not load (B14)', () => {
   useFixture('dbml');
 

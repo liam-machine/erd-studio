@@ -878,12 +878,26 @@ describe('validation — acceptance and normalisation', () => {
     assert.deepEqual(JSON.parse(params[18]), errors);
     // The newest keys close the lists.
     assert.deepEqual(
-      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('heartbeatFinalDropped') + 1),
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('heartbeatFinalDropped') + 1, WORKER_FEATURES.indexOf('canvasUpdatedPage') + 1),
       ['noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage'],
     );
     assert.deepEqual(
       WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('domainLoadInvalidVersion') + 1),
       ['noReadyAfterReload'],
+    );
+  });
+
+  it('keeps where a slow open\'s time went (#442 follow-up), closing the features, and drops a look-alike or an error-side copy', async () => {
+    const features = { slowOpenScriptOver10s: 1, slowOpenMountOver10s: 2, slowOpenOutsidePageOver10s: 3 };
+    const params = await storedParams(heartbeat({
+      features: { ...features, slowOpenOver10s: 1, slowOpenPageOver10s: 1 },
+      errors: { slowOpenMountOver10s: 1 },
+    }));
+    assert.deepEqual(JSON.parse(params[17]), features);
+    assert.equal(params[18], '{}');
+    assert.deepEqual(
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('canvasUpdatedPage') + 1),
+      ['slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s'],
     );
   });
 

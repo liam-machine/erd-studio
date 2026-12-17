@@ -786,6 +786,22 @@ export type ExtensionMessage =
  */
 export interface ReadyMessage {
   type: 'ready';
+  /**
+   * How long the page took to start, on its own clock (optional; the first
+   * `ready` of a page only, never a Retry's). Timing only: the host turns it
+   * into fixed telemetry keys and a log line (`slowOpenFeatures`).
+   */
+  timing?: ReadyTiming;
+}
+
+/**
+ * A page's start, in milliseconds since the page began loading
+ * (`performance.now()`): when its script bundle began to run, and when it
+ * said ready (React had mounted).
+ */
+export interface ReadyTiming {
+  scriptMs: number;
+  readyMs: number;
 }
 
 /**

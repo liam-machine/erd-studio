@@ -2028,6 +2028,25 @@ ready, no close, no held host), so `noReadyReloadReady` is a lower bound on
 Reload working. Second-notice **Send Feedback** counts `crashFallbackFeedback`;
 **Reload Window** counts nothing (the window goes away).
 
+**Where a slow open's time went** (added after 2.0.20, a #442 follow-up). Up
+to 2.0.20 a slow canvas could only say it was slow (`readySlowOver10s`,
+`readyAfterNoReady`). Every late ready seen since 2.0.0 came after a minute,
+while reading the diagram itself (`canvasLoad*`) took under a second, so the
+time goes before the page says ready. The page now sends its own start with
+its first ready (when its script bundle began to run, and when it said ready,
+on the page's clock), and the host compares it with how long after the tab
+was shown the ready reached it (`slowOpenFeatures` in
+`src/services/readyWatch.ts`). Each part over 10 s is one key, never a time
+(the ERD Studio output channel logs the times on a slow open):
+
+- `slowOpenScriptOver10s` — the bundle began to run more than 10 s after the page began loading: fetching or parsing `dist/webview.js` was slow (a busy machine, a slow disk, a cold start after an update).
+- `slowOpenMountOver10s` — from the bundle's start to ready took more than 10 s: React's first render or the page's own start-up code.
+- `slowOpenOutsidePageOver10s` — more than 10 s of the wait the user saw was outside the page: VS Code creating the webview, or the ready waiting for a busy extension host (read it beside `hostStarved`, `hostBusy*` and `activationOver10s`). Not counted when the tab was hidden at the ready or shown after the page had started.
+
+An open can count more than one. Kept by the trim (`SLOW_OPEN_FEATURES`).
+Read them per install over a window against `readySlowOver10s`: whichever key
+dominates says where to make opens faster.
+
 **Reading `importCauseDuplicate`** (added after 2.0.12, #358). A SQL import
 that meets a second plain `CREATE TABLE` of a table it already read keeps the
 first definition and reports the second (a `problem`, so the import counts
