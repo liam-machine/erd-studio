@@ -23,6 +23,20 @@
  *    ready and no reload since (#364): the tab went away still blank, `range`
  *    after it was shown. Once, from {@link ReadyWatch.dispose}.
  *
+ * The user's Reload ({@link ReadyWatch.retried}, #442) gives the page one
+ * more watch of its own, reported apart from the first so nothing above is
+ * counted twice:
+ *
+ *  - `reloadReady()`: the new page said ready;
+ *  - `reloadNoReady()`: it stayed visible {@link READY_TIMEOUT_MS} without a
+ *    ready too. Once: a further Reload is not watched again, so there is never
+ *    a third notice, and nothing is reported for that page after it (no late
+ *    ready, no close, no held host);
+ *  - `reloadClosed()`: the panel was disposed while that watch ran.
+ *
+ * A page that can never say ready (the static "ERD Studio was updated" page)
+ * is not a failed open: {@link ReadyWatch.scriptless} stops the watch.
+ *
  * It never throws into its caller (a hook that throws is swallowed), holds
  * no `vscode` and keeps no process alive (the timer is unref'd). Dispose it
  * with the panel.
@@ -67,6 +81,12 @@ export interface ReadyWatchHooks {
   noReadyHostHeld?(): void;
   /** On dispose, when `noReady()` was reported and no ready or reload came since (#364). */
   closedBlank?(range: LateReadyRange): void;
+  /** After {@link ReadyWatch.retried} following `noReady()`: the new page said ready (#442). */
+  reloadReady?(): void;
+  /** After {@link ReadyWatch.retried} following `noReady()`: the new page did not say ready either (#442). Once. */
+  reloadNoReady?(): void;
+  /** After {@link ReadyWatch.retried} following `noReady()`: the panel closed before the new page said ready or timed out (#442). */
+  reloadClosed?(): void;
 }
 
 /** The feature key a tab closed while still blank counts (#364): how long after it was shown. */
@@ -88,6 +108,13 @@ export class ReadyWatch {
   private noReadyShownAt: number | undefined;
   /** The page `noReady()` was about has been replaced by a new one. */
   private replaced = false;
+  /**
+   * The second watch, on the page the user's Reload made after `noReady()`
+   * (#442): `off` until then, `armed` while it runs, `spent` once it reported.
+   */
+  private second: 'off' | 'armed' | 'spent' = 'off';
+  /** The page can never say ready ({@link ReadyWatch.scriptless}): nothing is judged or reported. */
+  private silenced = false;
   private disposed = false;
 
   constructor(
@@ -106,7 +133,7 @@ export class ReadyWatch {
 
   /** The panel's visibility changed (`onDidChangeViewState`). */
   visibility(visible: boolean): void {
-    if (this.disposed || this.readySeen) return;
+    if (this.disposed || this.readySeen || this.silenced) return;
     if (visible) {
       if (this.visibleSince === undefined) this.shown();
     } else {
@@ -117,11 +144,16 @@ export class ReadyWatch {
 
   /** The page said `ready` (only the first one counts). */
   ready(): void {
-    if (this.disposed || this.readySeen) return;
+    if (this.disposed || this.readySeen || this.silenced) return;
     this.readySeen = true;
     const slow = this.visibleSince !== undefined && this.now() - this.visibleSince > READY_SLOW_MS;
     this.clear();
     safely(() => this.hooks.ready?.(slow));
+    if (this.second === 'armed') {
+      this.second = 'spent';
+      safely(() => this.hooks.reloadReady?.());
+      return;
+    }
     if (this.noReadyShownAt === undefined || this.replaced) return;
     const sinceShown = this.now() - this.noReadyShownAt;
     const range: LateReadyRange = sinceShown >= READY_LATE_LONG_MS ? 'over60s' : '30to60s';
@@ -138,6 +170,38 @@ export class ReadyWatch {
     if (this.timedOut && !this.readySeen) this.replaced = true;
   }
 
+  /**
+   * The user pressed Reload (on the no-ready notification or the crash
+   * screen) and the panel got a new page (#442). Before `noReady()` the 30 s
+   * start again for the new page, so a page that just loaded is not reported
+   * for the old one's time. After it, the new page gets one watch of its own
+   * ({@link ReadyWatchHooks.reloadNoReady} and its siblings); once that has
+   * reported, a further Reload is not watched. Nothing after a ready.
+   */
+  retried(): void {
+    if (this.disposed || this.readySeen || this.silenced) return;
+    if (!this.timedOut) {
+      // The first watch, started again from now for the new page.
+      this.clear();
+      if (this.visibleSince !== undefined) this.shown();
+      return;
+    }
+    this.replaced = true;
+    if (this.second !== 'off') return;
+    this.second = 'armed';
+    if (this.visibleSince !== undefined) this.shown();
+  }
+
+  /**
+   * The panel shows a page that has no script and so can never say ready
+   * (the static "ERD Studio was updated" page, #442). It is not a failed open:
+   * the watch stops, and nothing is reported for this panel from now on.
+   */
+  scriptless(): void {
+    this.silenced = true;
+    this.clear();
+  }
+
   /** Whether the page has said `ready`. */
   get isReady(): boolean {
     return this.readySeen;
@@ -149,7 +213,9 @@ export class ReadyWatch {
    * with how long after the show that ran out.
    */
   dispose(): void {
-    if (!this.disposed && this.timedOut && !this.readySeen && !this.replaced) {
+    if (!this.disposed && !this.silenced && this.second === 'armed' && !this.readySeen) {
+      safely(() => this.hooks.reloadClosed?.());
+    } else if (!this.disposed && !this.silenced && this.timedOut && !this.readySeen && !this.replaced) {
       const sinceShown = this.now() - this.noReadyShownAt!;
       const range: LateReadyRange = sinceShown >= READY_LATE_LONG_MS ? 'over60s' : '30to60s';
       safely(() => this.hooks.closedBlank?.(range));
@@ -167,6 +233,11 @@ export class ReadyWatch {
     const shownAt = this.now();
     this.visibleSince = shownAt;
     this.clear();
+    if (this.silenced) return;
+    if (this.second === 'armed') {
+      this.armSecond();
+      return;
+    }
     if (this.timedOut) return;
     const armedAt = this.elapsed();
     const timer = setTimeout(() => {
@@ -177,6 +248,18 @@ export class ReadyWatch {
       if (this.elapsed() - armedAt >= READY_TIMEOUT_MS + NO_READY_HOST_HELD_MS) {
         safely(() => this.hooks.noReadyHostHeld?.());
       }
+    }, READY_TIMEOUT_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.timer = timer;
+  }
+
+  /** The second watch's 30 s, timed from this show like the first. */
+  private armSecond(): void {
+    const timer = setTimeout(() => {
+      this.timer = undefined;
+      if (this.disposed || this.readySeen || this.silenced || this.second !== 'armed') return;
+      this.second = 'spent';
+      safely(() => this.hooks.reloadNoReady?.());
     }, READY_TIMEOUT_MS);
     (timer as { unref?: () => void }).unref?.();
     this.timer = timer;

@@ -23,6 +23,7 @@ import { TemplateService } from '../../src/services/templateService';
 import { SelectorsService } from '../../src/services/selectorsService';
 import { projectNamingOf } from '../../src/services/projectNaming';
 import { runDoctor } from '../../src/cli/doctor';
+import { builtExtensionRoot } from './helpers/builtExtension';
 
 const FIXTURE_ROOT = path.resolve(__dirname, '../fixtures/dbt-project');
 
@@ -267,7 +268,7 @@ describe('the canvas offer (#182)', () => {
     const selectorsService = new SelectorsService(subjectAreaService, root, '.erd-studio');
     vi.spyOn(selectorsService, 'scheduleRegenerate').mockImplementation(() => undefined);
     const context = {
-      extensionUri: vscode.Uri.file(root),
+      extensionUri: vscode.Uri.file(builtExtensionRoot()),
       globalState: { get: () => true, update: async () => {} },
       workspaceState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
       secrets: vscode.createMockSecretStorage(),

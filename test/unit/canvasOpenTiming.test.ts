@@ -128,6 +128,7 @@ describe('the ranges (#333)', () => {
       'tableFileNoTable',
       // #420: how a finished day's final fared.
       'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
+      'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
     ]);
     // canvasLoadOver20s stays where 2.0.0 put it.
     expect(FEATURES.indexOf('canvasLoadOver20s')).toBeLessThan(FEATURES.indexOf('draftDropTimeLimit'));

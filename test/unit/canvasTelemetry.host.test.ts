@@ -24,7 +24,14 @@ import { clearLogBuffer, log, recentLogLines } from '../../src/services/logger';
 import { READY_TIMEOUT_MS } from '../../src/services/readyWatch';
 import { dbtFixtureRoot, diagramPath, type DbtStorage } from './helpers/dbtFixtures';
 
-const REPO_ROOT = path.resolve(__dirname, '../..');
+/**
+ * The extension's install folder. It holds a built page (an empty
+ * dist/webview.js): without one the canvas draws the static "ERD Studio was
+ * updated" page, which is never watched (#442), and CI runs the tests unbuilt.
+ */
+let extensionRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'erd-canvas-telemetry-ext-'));
+fs.mkdirSync(path.join(extensionRoot, 'dist'));
+fs.writeFileSync(path.join(extensionRoot, 'dist', 'webview.js'), '');
 
 type MockPanel = ReturnType<typeof vscode.createMockWebviewPanel>;
 type Posted = { type: string; payload?: any };
@@ -55,7 +62,7 @@ function buildProvider() {
   const tableLibraryService = new TableLibraryService(root, '.erd-studio');
   subjectAreaService.setTableLibraryService(tableLibraryService);
   const context = {
-    extensionUri: vscode.Uri.file(REPO_ROOT),
+    extensionUri: vscode.Uri.file(extensionRoot),
     globalStorageUri: vscode.Uri.file(path.join(root, '.global-storage')),
     extension: { packageJSON: { version: '0.0.0-test' } },
     globalState: { get: () => true, update: async () => {} },
@@ -219,6 +226,31 @@ describe('the canvas ready watch (B13)', () => {
     hidden.panel._simulateViewStateChange(false);
     vi.advanceTimersByTime(READY_TIMEOUT_MS * 2);
     expect(errorCodes()).not.toContain('webviewNoReadyCanvas');
+  });
+  it('the "ERD Studio was updated" page is not a failed open: no watch, no notice, and Reload Window offered (#442)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const built = extensionRoot;
+    // An update removed the running version's files: no dist/webview.js.
+    extensionRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'erd-canvas-telemetry-updated-'));
+    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue('Reload Window' as never);
+    const warn = vi.spyOn(vscode.window, 'showWarningMessage');
+    const executeCommand = vi.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
+    try {
+      const { panel } = await open(diagramPath(root, 'yaml', 'silver', 'showcase'), { ready: false });
+      expect(panel.webview.html).toContain('ERD Studio was updated');
+      expect(featureKeys()).toContain('canvasUpdatedPage');
+      expect(info).toHaveBeenCalledWith('ERD Studio was updated. Reload the window to open this diagram.', 'Reload Window');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(executeCommand).toHaveBeenCalledWith('workbench.action.reloadWindow');
+      vi.advanceTimersByTime(READY_TIMEOUT_MS * 3);
+      expect(errorCodes()).not.toContain('webviewNoReadyCanvas');
+      expect(warn).not.toHaveBeenCalled();
+      panel.dispose();
+      expect(featureKeys()).not.toContain('noReadyClosed30to60s');
+    } finally {
+      fs.rmSync(extensionRoot, { recursive: true, force: true });
+      extensionRoot = built;
+    }
   });
 });
 

@@ -415,12 +415,14 @@ export function crashFeedbackPrefill(
  * opening (no `ready` 30 s after it was shown; `askNoReadyRecovery`): which
  * page, and nothing else. There was no crash screen and no error text.
  */
-export function noReadyFeedbackPrefill(surface: 'canvas' | 'draft'): FeedbackPrefill {
+export function noReadyFeedbackPrefill(surface: 'canvas' | 'draft', afterReload = false): FeedbackPrefill {
   const page = surface === 'draft' ? 'The draft preview' : 'The diagram canvas';
+  // #442: the second notice, after Reload gave the page a new start that stayed blank too.
+  const reload = afterReload ? ', and stayed blank again after Reload' : '';
   return {
     kind: 'bug',
     title: `${surface === 'draft' ? 'The draft preview' : 'The canvas'} did not open`,
-    description: `${page} stayed blank and never finished opening.\n\nError: (no message)`,
+    description: `${page} stayed blank and never finished opening${reload}.\n\nError: (no message)`,
   };
 }
 

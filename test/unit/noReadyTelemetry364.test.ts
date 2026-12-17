@@ -26,6 +26,7 @@ import {
   FEATURES,
   HEARTBEAT_SOFT_LIMIT,
   NO_READY_FEATURES,
+  NO_READY_RELOAD_FEATURES,
   buildHeartbeat,
   emptyCounters,
   heartbeatBytes,
@@ -199,6 +200,17 @@ describe('#364 the keys survive an oversized day', () => {
     expect(trimmed.features.heartbeatTrimmed).toBe(1);
     for (const key of NEW_KEYS) expect(trimmed.features[key as keyof typeof trimmed.features], key).toBe(1);
     expect(trimmed.errors.webviewNoReadyCanvas).toBe(1);
+  });
+
+  it('#442: and keeps what the page a Reload made met, beside its noReadyAfterReload', () => {
+    expect([...NO_READY_RELOAD_FEATURES]).toEqual(['noReadyReloadReady', 'noReadyReloadClosed']);
+    const all = Object.fromEntries(FEATURES.map((f) => [f, 1]));
+    const s = { ...emptyCounters('2026-12-17'), features: all, errors: { webviewNoReadyCanvas: 1, noReadyAfterReload: 1 } };
+    const env = { installId: '3b241101-e2bb-4255-8caf-4136c566a962', extVersion: '2.0.21', vscodeVersion: '1.104.2', platform: 'darwin', firstSeenDay: '2026-09-01' };
+    const trimmed = trimHeartbeat(provisionalBody(buildHeartbeat(s, env)));
+    expect(trimmed.features.heartbeatTrimmed).toBe(1);
+    for (const key of NO_READY_RELOAD_FEATURES) expect(trimmed.features[key as keyof typeof trimmed.features], key).toBe(1);
+    expect(trimmed.errors.noReadyAfterReload).toBe(1);
   });
 });
 

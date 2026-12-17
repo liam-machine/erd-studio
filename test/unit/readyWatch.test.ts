@@ -260,3 +260,121 @@ describe('ReadyWatch on a held host, and a tab closed while blank (#364)', () =>
     expect(closedBlankFeature('over60s')).toBe('noReadyClosedOver60s');
   });
 });
+
+describe('ReadyWatch after the user\'s Reload (#442)', () => {
+  function watch(visible = true) {
+    const hooks = {
+      noReady: vi.fn(),
+      closedBlank: vi.fn(),
+      lateReady: vi.fn(),
+      noReadyHostHeld: vi.fn(),
+      reloadReady: vi.fn(),
+      reloadNoReady: vi.fn(),
+      reloadClosed: vi.fn(),
+    };
+    return { hooks, w: new ReadyWatch(visible, hooks, clock) };
+  }
+
+  it('the new page that never says ready is reported once, and never again', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.retried();
+    advance(READY_TIMEOUT_MS - 1);
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+    advance(1);
+    expect(hooks.reloadNoReady).toHaveBeenCalledTimes(1);
+    // A further Reload, a hide and show, more time, a late ready, a close: nothing more.
+    w.retried();
+    w.visibility(false);
+    w.visibility(true);
+    advance(READY_TIMEOUT_MS * 4);
+    w.ready();
+    w.dispose();
+    expect(hooks.reloadNoReady).toHaveBeenCalledTimes(1);
+    expect(hooks.noReady).toHaveBeenCalledTimes(1);
+    for (const h of [hooks.reloadReady, hooks.reloadClosed, hooks.closedBlank, hooks.lateReady]) expect(h).not.toHaveBeenCalled();
+  });
+
+  it('the new page saying ready is reported as such, not as a late ready', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.retried();
+    advance(1_000);
+    w.ready();
+    advance(READY_TIMEOUT_MS * 2);
+    expect(hooks.reloadReady).toHaveBeenCalledTimes(1);
+    expect(hooks.lateReady).not.toHaveBeenCalled();
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+  });
+
+  it('a close while the second watch runs is reported once, and not as closed blank', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.retried();
+    advance(5_000);
+    w.dispose();
+    w.dispose();
+    expect(hooks.reloadClosed).toHaveBeenCalledTimes(1);
+    expect(hooks.closedBlank).not.toHaveBeenCalled();
+  });
+
+  it('times the second 30 s while visible only', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.visibility(false);
+    w.retried();
+    advance(READY_TIMEOUT_MS * 3);
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+    w.visibility(true);
+    advance(READY_TIMEOUT_MS);
+    expect(hooks.reloadNoReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('before the timeout, a Reload starts the first 30 s again for the new page', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS - 1_000);
+    w.retried();
+    advance(READY_TIMEOUT_MS - 1);
+    expect(hooks.noReady).not.toHaveBeenCalled();
+    advance(1);
+    expect(hooks.noReady).toHaveBeenCalledTimes(1);
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+  });
+
+  it('after a ready, a Reload changes nothing', () => {
+    const { hooks, w } = watch();
+    w.ready();
+    w.retried();
+    advance(READY_TIMEOUT_MS * 3);
+    w.dispose();
+    for (const h of Object.values(hooks)) expect(h).not.toHaveBeenCalled();
+  });
+
+  it('reloaded() (a Welcome page replaced on hide) never arms the second watch', () => {
+    const { hooks, w } = watch();
+    advance(READY_TIMEOUT_MS);
+    w.reloaded();
+    advance(READY_TIMEOUT_MS * 3);
+    w.dispose();
+    expect(hooks.reloadNoReady).not.toHaveBeenCalled();
+    expect(hooks.reloadClosed).not.toHaveBeenCalled();
+  });
+
+  it('a scriptless page is never judged or reported, also when it comes during the second watch', () => {
+    const first = watch();
+    first.w.scriptless();
+    advance(READY_TIMEOUT_MS * 3);
+    first.w.dispose();
+    for (const h of Object.values(first.hooks)) expect(h).not.toHaveBeenCalled();
+
+    const second = watch();
+    advance(READY_TIMEOUT_MS);
+    second.w.retried();
+    second.w.scriptless();
+    advance(READY_TIMEOUT_MS * 3);
+    second.w.dispose();
+    expect(second.hooks.noReady).toHaveBeenCalledTimes(1);
+    expect(second.hooks.reloadNoReady).not.toHaveBeenCalled();
+    expect(second.hooks.reloadClosed).not.toHaveBeenCalled();
+  });
+});
