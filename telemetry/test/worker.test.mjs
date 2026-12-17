@@ -805,9 +805,9 @@ describe('validation — acceptance and normalisation', () => {
     );
     assert.deepEqual(JSON.parse(params[17]), features);
     assert.equal(params[18], '{}');
-    // The newest keys close the list.
+    // #420's keys, in order, after #416's.
     assert.deepEqual(
-      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('tableFileNoTable') + 1),
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('tableFileNoTable') + 1, WORKER_FEATURES.indexOf('heartbeatFinalDropped') + 1),
       ['heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped'],
     );
   });
@@ -860,10 +860,30 @@ describe('validation — acceptance and normalisation', () => {
       heartbeat({ errors: { ...errors, domainLoadInvalidOurs: 1, domainLoadInvalidSales: 1 } }),
     );
     assert.deepEqual(JSON.parse(params[18]), errors);
-    // The newest codes close the list.
+    // #439's codes, in order, after #417's.
     assert.deepEqual(
-      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('handlerFailedModelMove') + 1),
+      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('handlerFailedModelMove') + 1, WORKER_ERROR_CODES.indexOf('domainLoadInvalidVersion') + 1),
       ['domainLoadInvalidLayer', 'domainLoadInvalidShape', 'domainLoadInvalidVersion'],
+    );
+  });
+
+  it('keeps what the page a Reload made met and the updated page (#442), closing both lists, and drops a look-alike or a key on the wrong side', async () => {
+    const features = { crashFallbackReload: 2, noReadyReloadReady: 1, noReadyReloadClosed: 1, canvasUpdatedPage: 1 };
+    const errors = { webviewNoReadyCanvas: 2, noReadyAfterReload: 1 };
+    const params = await storedParams(heartbeat({
+      features: { ...features, noReadyReloadOpened: 1, noReadyAfterReload: 1 },
+      errors: { ...errors, webviewNoReadyAfterReload: 1, canvasUpdatedPage: 1 },
+    }));
+    assert.deepEqual(JSON.parse(params[17]), features);
+    assert.deepEqual(JSON.parse(params[18]), errors);
+    // The newest keys close the lists.
+    assert.deepEqual(
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('heartbeatFinalDropped') + 1),
+      ['noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage'],
+    );
+    assert.deepEqual(
+      WORKER_ERROR_CODES.slice(WORKER_ERROR_CODES.indexOf('domainLoadInvalidVersion') + 1),
+      ['noReadyAfterReload'],
     );
   });
 
