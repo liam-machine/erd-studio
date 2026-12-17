@@ -8,7 +8,11 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
-## Unreleased
+## 2.0.21 — 2026-12-17
+
+- Release 2.0.21: a tab that stays blank after Reload says so, and a slow open says "Still opening" (#445)
+
+## 2.0.20 — 2026-12-16
 
 ### Fixed
 
