@@ -15,7 +15,7 @@ import * as vscode from 'vscode';
 import { cleanup, render } from '@testing-library/react';
 
 import { SemanticEditorProvider } from '../../src/providers/SemanticEditorProvider';
-import { LoadingScreen } from '../../webview/components/LoadingScreen/LoadingScreen';
+import { LOADING_QUIET_MS, LoadingScreen } from '../../webview/components/LoadingScreen/LoadingScreen';
 
 let extensionRoot: string;
 
@@ -57,5 +57,26 @@ describe('the canvas page\'s loading markup', () => {
     expect(body).not.toMatch(/\sstyle=/);
     // Theme-coloured by the page's stylesheet, linked in the head as before.
     expect(html).toMatch(/<link rel="stylesheet" href="[^"]*webview\.css">/);
+  });
+});
+
+describe('the page before its script runs (#442 follow-up)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../webview/components/LoadingScreen/LoadingScreen.css'), 'utf8');
+
+  it('says "Still opening" after 10 s from the stylesheet alone, only while the screen is quiet', () => {
+    // Shown by an animation that starts with the page (no script needed) and waits 10 s.
+    expect(css).toMatch(/\.loading-screen--quiet \.loading-screen__more \{\s*animation: loading-screen-still-opening 0s linear 10s forwards;/);
+    expect(css).toMatch(/@keyframes loading-screen-still-opening \{\s*to \{\s*opacity: 1;\s*visibility: visible;/);
+    expect(css).toContain(".loading-screen--quiet .loading-screen__patience::before {\n  content: 'Still opening. VS Code may be busy starting up, which can take a minute.';");
+    // The static markup carries the quiet state and the empty line the words go in.
+    const html = canvasHtml();
+    expect(html).toContain('loading-screen--quiet');
+    expect(html).toContain('<p class="loading-screen__patience" aria-live="polite"></p>');
+  });
+
+  it('React leaves the quiet state long before 10 s, so a mounted page never shows it', () => {
+    expect(LOADING_QUIET_MS).toBeLessThan(10_000);
+    const later = render(<LoadingScreen loading={null} startedAt={0} now={() => LOADING_QUIET_MS} />).container.innerHTML;
+    expect(later).not.toContain('loading-screen--quiet');
   });
 });

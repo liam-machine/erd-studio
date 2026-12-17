@@ -189,7 +189,7 @@ import {
   subjectAreaLoadDetailCode,
   webviewErrorCodes,
 } from '../services/telemetryCanvas';
-import { closedBlankFeature, lateReadyFeatures, ReadyWatch } from '../services/readyWatch';
+import { closedBlankFeature, lateReadyFeatures, READY_SLOW_MS, ReadyWatch, slowOpenFeatures } from '../services/readyWatch';
 import { saveDocument, saveDocumentByUri, saveWithoutFormatting } from './documentSave';
 import { dirtyFiles } from './dirtyDocuments';
 import { subjectAreaLoadErrorCode, subjectAreaLoadStepCode, layoutFeature, saveFailureCodes, slowestLoadStep, utcDay, type SaveFailure, type SubjectAreaLoadFailure, type SubjectAreaLoadStep, type TelemetryFeature } from '../services/telemetryPayload';
@@ -813,6 +813,7 @@ import {
   validateCanvasFramePayload,
   validateDragReleasePayload,
   validateCanvasPaintedPayload,
+  validateReadyTiming,
   validateDropShownPayload,
   validateOpenModelFilePayload,
   validateGoToTablePayload,
@@ -3273,6 +3274,19 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // cleared its error, so a suppressed repeat would leave it showing
             // "Loading domain…" for ever.
             this.lastLoadError.delete(panelKey);
+            {
+              // Where a slow open's time went (#442 follow-up): the page's own start,
+              // sent with its first ready, against the host's wait since the tab was shown.
+              const timing = (message as { timing?: unknown }).timing;
+              if (!readyWatch.isReady && validateReadyTiming(timing)) {
+                const sinceShown = readyWatch.msSinceShown();
+                const keys = slowOpenFeatures(timing, sinceShown);
+                for (const key of keys) telemetry.feature(key);
+                if (keys.length > 0 || (sinceShown ?? 0) > READY_SLOW_MS) {
+                  canvasLog.info(`Slow open of ${document.uri.fsPath}: the page's script began ${Math.round(timing.scriptMs)} ms after it started loading, it said ready at ${Math.round(timing.readyMs)} ms, and the host heard it ${sinceShown === undefined ? '(tab hidden)' : `${Math.round(sinceShown)} ms`} after the tab was shown`);
+                }
+              }
+            }
             readyWatch.ready();
             {
               // A fresh page (first load, or the crash screen's Reload): not crashed.

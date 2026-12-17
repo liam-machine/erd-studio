@@ -208,6 +208,10 @@ const webviewConfig = {
     '.svg': 'dataurl',
     '.png': 'dataurl',
   },
+  // When the bundle began to run, on the page's clock (ms since the page began
+  // loading): read with the page's `ready` (webview/lib/pageTiming.ts), so a
+  // slow open says whether the bundle was slow to load or the page to mount.
+  banner: { js: 'var __erdScriptStartMs=typeof performance!=="undefined"?performance.now():void 0;' },
   define: {
     'process.env.NODE_ENV': isProduction ? '"production"' : '"development"',
     '__ELK_WORKER_CODE__': JSON.stringify(elkWorkerCode),

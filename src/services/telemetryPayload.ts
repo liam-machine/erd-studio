@@ -934,6 +934,12 @@ export const FEATURES = [
   // version's dist/webview.js is gone). It can never say ready, so it is not
   // counted under webviewNoReadyCanvas.
   'canvasUpdatedPage',
+  // Where a slow canvas open's time went (#442 follow-up, readyWatch.ts's
+  // slowOpenFeatures): each part over 10 s, from the page's own clock and the
+  // host's. Never a time. Kept by the trim (SLOW_OPEN_FEATURES).
+  'slowOpenScriptOver10s',
+  'slowOpenMountOver10s',
+  'slowOpenOutsidePageOver10s',
 ] as const;
 export type TelemetryFeature = (typeof FEATURES)[number];
 
@@ -2566,6 +2572,9 @@ export const NO_READY_FEATURES = ['noReadyHostHeld', 'noReadyClosed30to60s', 'no
  */
 export const NO_READY_RELOAD_FEATURES = ['noReadyReloadReady', 'noReadyReloadClosed'] as const satisfies readonly TelemetryFeature[];
 
+/** Where a slow open's time went (#442 follow-up). Kept by the trim like {@link NO_READY_FEATURES}. */
+export const SLOW_OPEN_FEATURES = ['slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s'] as const satisfies readonly TelemetryFeature[];
+
 /**
  * The host-lag monitor's keys (`hostWaitFeature`). Kept by the trim like
  * {@link NO_READY_FEATURES}: an oversized day is most likely a large
@@ -2628,6 +2637,7 @@ const UNTRIMMED_FEATURES: ReadonlySet<string> = new Set<string>([
   ...FINAL_DELIVERY_FEATURES,
   ...NO_READY_FEATURES,
   ...NO_READY_RELOAD_FEATURES,
+  ...SLOW_OPEN_FEATURES,
   ...HOST_WAIT_FEATURES,
   ...LIBRARY_TABLE_FEATURES,
   ...LARGE_DIAGRAM_FEATURES,

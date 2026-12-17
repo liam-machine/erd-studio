@@ -1115,6 +1115,18 @@ export function validateCanvasPaintedPayload(value: unknown): value is { ms: num
   return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= CANVAS_PAINTED_MAX_MS;
 }
 
+/**
+ * `ready`'s optional `timing`: two numbers of milliseconds on the page's clock,
+ * from 0 to {@link CANVAS_PAINTED_MAX_MS}, the script's start no later than
+ * the ready. Nothing else is read.
+ */
+export function validateReadyTiming(value: unknown): value is { scriptMs: number; readyMs: number } {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const { scriptMs, readyMs } = value as { scriptMs?: unknown; readyMs?: unknown };
+  const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= CANVAS_PAINTED_MAX_MS;
+  return ok(scriptMs) && ok(readyMs) && scriptMs <= readyMs;
+}
+
 /** `webviewError` (usage telemetry only, 2.0 B13): a `kind` and an `area` from their fixed lists, nothing else read. */
 export function validateWebviewErrorPayload(value: unknown): value is WebviewErrorPayload {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;

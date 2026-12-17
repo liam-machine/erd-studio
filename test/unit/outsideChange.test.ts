@@ -226,6 +226,7 @@ describe('classifyOutsideChange: the rule', () => {
       // #420: how a finished day's final fared.
       'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
       'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
+      'slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s',
     ]);
     // The total stays where it was, and is still a 1.x key.
     expect(FEATURES.indexOf('domainCreatedExternal')).toBeLessThan(FEATURES.indexOf('heartbeatProvisional'));

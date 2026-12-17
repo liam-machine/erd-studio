@@ -15,6 +15,9 @@
  * - From {@link LOADING_ELAPSED_MS}: how long it has been, counted here, each
  *   second. From {@link LOADING_PATIENCE_MS}: one line on why the first open
  *   takes longest.
+ * - Before this component runs (the page's static markup, its script not yet
+ *   running), the stylesheet alone shows "Still opening. …" after 10 s
+ *   (LoadingScreen.css, `loading-screen-still-opening`).
  *
  * Nothing moves as lines appear: the spinner and the two lines keep their
  * places from the first frame (line 2's room is held), and everything after
