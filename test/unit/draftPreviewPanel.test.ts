@@ -70,6 +70,7 @@ describe('buildDraftPreviewHtml', () => {
     cspSource: 'https://csp.example',
     nonce: 'N0NCE',
     scriptUri: 'https://csp.example/dist/draft.js',
+    elkWorkerUri: 'https://csp.example/dist/elkWorker.js',
     styleUri: 'https://csp.example/dist/draft.css',
     title: 'Draft: <sales> & "co"',
   });
@@ -85,14 +86,18 @@ describe('buildDraftPreviewHtml', () => {
     expect(html).not.toMatch(/unsafe-inline|unsafe-eval/);
   });
 
-  it('loads only the bundled script and stylesheet, both nonced, from cspSource', () => {
+  it('loads only the bundled scripts and stylesheet, all nonced, from cspSource, the layout worker code first', () => {
     expect(html).toContain('<script nonce="N0NCE" src="https://csp.example/dist/draft.js"></script>');
     expect(html).toContain('<link rel="stylesheet" href="https://csp.example/dist/draft.css" nonce="N0NCE">');
     const urls = html.match(/(?:src|href)="[^"]*"/g) ?? [];
-    expect(urls).toEqual(['href="https://csp.example/dist/draft.css"', 'src="https://csp.example/dist/draft.js"']);
-    // One script element, and it has a src (no inline script body).
-    expect(html.match(/<script\b/g)).toHaveLength(1);
-    expect(html).toMatch(/<script nonce="[^"]+" src="[^"]+"><\/script>/);
+    expect(urls).toEqual([
+      'href="https://csp.example/dist/draft.css"',
+      'src="https://csp.example/dist/elkWorker.js"',
+      'src="https://csp.example/dist/draft.js"',
+    ]);
+    // Two script elements, and each has a src (no inline script body).
+    expect(html.match(/<script\b/g)).toHaveLength(2);
+    expect(html.match(/<script nonce="[^"]+" src="[^"]+"><\/script>/g)).toHaveLength(2);
   });
 
   it('has no inline style, no <style> element and no on…= handler', () => {
@@ -415,12 +420,18 @@ describe('build wiring for the draft page', () => {
     expect(esbuildSource).toMatch(/entryPoints:\s*\['\.\/webview-draft\/index\.tsx'\]/);
     expect(esbuildSource).toMatch(/outfile:\s*'\.\/dist\/draft\.js'/);
     const draftBlock = esbuildSource.slice(esbuildSource.indexOf('const draftConfig'));
-    expect(draftBlock).toMatch(/__ELK_WORKER_CODE__/);
     expect(draftBlock).toMatch(/\.\.\.webviewConfig/); // browser IIFE, React JSX, CSS loader
     const watch = esbuildSource.slice(esbuildSource.indexOf('if (isWatch)'), esbuildSource.indexOf('} else {'));
     const once = esbuildSource.slice(esbuildSource.indexOf('} else {'));
     expect(watch).toContain('esbuild.context(draftConfig)');
     expect(once).toContain('esbuild.build(draftConfig)');
+  });
+
+  it('ships the ELK worker once: dist/elkWorker.js declares it for both pages, and no bundle inlines it', () => {
+    // Inlined in both bundles it cost 1.6 MB twice in every install.
+    expect(esbuildSource).toMatch(/'elkWorker\.js'\),\s*`var __ELK_WORKER_CODE__=/);
+    expect(esbuildSource).toMatch(/async function build\(\) \{[^}]*\}[^}]*writeElkWorkerScript\(\);/); // before the watch / build branch
+    expect(esbuildSource).not.toMatch(/['"]?__ELK_WORKER_CODE__['"]?\s*:/);
   });
 
   it('the webview tsconfig compiles the page and .vscodeignore keeps its source out of the VSIX', () => {

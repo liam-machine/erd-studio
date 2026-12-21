@@ -2,8 +2,9 @@
  * ELK layout engine — runs the Eclipse Layout Kernel in a Web Worker.
  *
  * VS Code webviews cannot use `importScripts()` or load workers from URLs,
- * so the ELK worker code is injected at build time as a string constant
- * (`__ELK_WORKER_CODE__`) and loaded via a blob URL at runtime.
+ * so the page loads the ELK worker code as a string global
+ * (`__ELK_WORKER_CODE__`, from `dist/elkWorker.js`, before its own bundle)
+ * and it is started from a blob URL at runtime.
  *
  * Provides a single async function `runElkLayout()` that converts React Flow
  * nodes and edges into an ELK graph, runs the layered layout algorithm in a

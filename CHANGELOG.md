@@ -20,6 +20,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Changed
 
+- **ERD Studio is a much smaller download: about 16 MB instead of 26 MB.** The two tour videos are compressed more tightly and look the same, and the diagram layout engine ships once instead of twice. Nothing was removed, and the tours still play offline.
 - **Usage telemetry says why Import from dbt found nothing to draw.** Beside `drawNoModels`: `drawNoModelsNoColumns` (there are models, none listing its columns), `drawNoModelsEmpty` (no models) and `drawNoModelsCatalogHasColumns` (`catalog.json` has columns for some). Fixed keys only, never a model name or a number of models. (#449)
 
 ## 2.0.21 — 2026-12-17

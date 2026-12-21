@@ -53,7 +53,10 @@ describe('the canvas page\'s loading markup', () => {
     expect(csp).toMatch(/script-src https:\/\/mock-csp-source 'nonce-[^']+';/);
     expect(csp).not.toMatch(/script-src[^;]*unsafe/);
     const body = /<body>([\s\S]*)<\/body>/.exec(html)?.[1] ?? '';
-    expect(body.match(/<script/g)).toHaveLength(1);
+    // The layout worker's code, then the bundle that reads it; both files, nothing inline.
+    const scripts = [...body.matchAll(/<script nonce="[^"]+" src="([^"]+)"><\/script>/g)].map((m) => path.basename(m[1]));
+    expect(scripts).toEqual(['elkWorker.js', 'webview.js']);
+    expect(body.match(/<script/g)).toHaveLength(2);
     expect(body).not.toMatch(/\sstyle=/);
     // Theme-coloured by the page's stylesheet, linked in the head as before.
     expect(html).toMatch(/<link rel="stylesheet" href="[^"]*webview\.css">/);

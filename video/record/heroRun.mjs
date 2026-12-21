@@ -170,7 +170,7 @@ async function dragInCanvas(domain, shots) {
 <body class="vscode-dark" data-vscode-theme-kind="vscode-dark"><div id="root"></div><script>
 window.__posted = [];
 window.acquireVsCodeApi = () => ({ postMessage: (m) => { window.__posted.push(m); if (m && m.type === 'ready') setTimeout(() => window.postMessage({ type: 'domainLoaded', payload: ${JSON.stringify(domain)}, logicalOnly: true }, '*'), 100); }, getState: () => null, setState: () => {} });
-</script><script src="/dist/webview.js"></script></body></html>`);
+</script><script src="/dist/elkWorker.js"></script><script src="/dist/webview.js"></script></body></html>`);
   const server = await startServer(0);
   const browser = await chromium.launch();
   try {
@@ -258,7 +258,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const keep = process.argv.includes('--keep');
   const old = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : null;
   if (keep && !old?.claude) throw new Error('--keep needs an existing record/hero-run.json');
-  for (const f of ['cli.js', 'webview.js']) if (!existsSync(join(REPO, 'dist', f))) throw new Error(`run \`npm run build\` at the repo root first (dist/${f})`);
+  for (const f of ['cli.js', 'elkWorker.js', 'webview.js']) if (!existsSync(join(REPO, 'dist', f))) throw new Error(`run \`npm run build\` at the repo root first (dist/${f})`);
   rmSync(FOLDER, { recursive: true, force: true });
   mkdirSync(ROOT, { recursive: true });
   write(FOLDER, CODE);

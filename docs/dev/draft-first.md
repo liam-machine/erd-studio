@@ -325,7 +325,7 @@ Words and visuals, after P1–P3 merge: every label of one action unified (`STAR
 ## 15. Risks
 
 - **React Flow without `style-src 'unsafe-inline'`.** The canvas webview allows it; the draft page must not. If React Flow injects a `<style>` element, P2 nonces it (React Flow reads `nonce` from the `ReactFlow` prop in newer versions; else the injected sheet is replaced by the bundled `dist/draft.css`) and says so.
-- **Bundle size.** `dist/draft.js` repeats React, React Flow, the renderer and the ELK worker (several MB). Accepted for isolation (the editor webview's protocol and allowlist stay untouched); revisit with a shared chunk if the VSIX size matters.
+- **Bundle size.** `dist/draft.js` repeats React, React Flow and the renderer (about 0.7 MB). The ELK worker, the biggest part, ships once as `dist/elkWorker.js`, which both pages load. The rest is accepted for isolation (the editor webview's protocol and allowlist stay untouched); revisit with a shared chunk if the VSIX size matters.
 - **Automatic tab.** Opening an editor tab on the icon click is the boldest change; the rules (once per folder, once per machine for the example, quiet failures, gate) keep it to one tab per folder at most. Telemetry (`draftShownAuto` → `draftKept` / `draftDiscarded` / `draftClosed`) says whether it helps.
 - **Staleness.** Keep re-plans when the semantic dir changed; a change elsewhere (the SQL files themselves) is not tracked: the plan written is the plan shown, as with today's modal.
 - **Quiet runs** must not count the import's `*Cancelled` keys, or the funnel reads every automatic failure as a user cancel.
