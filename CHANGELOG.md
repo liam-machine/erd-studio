@@ -16,6 +16,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 - **Compare says what differs in plain words.** Its summary labels are no longer cut off, and a table with differences now says how many ("6 differences") instead of "matched" with a green dot.
 - **Removing a table from a diagram no longer suggests deleting its file.** The question afterwards now has **Keep File** as its main button, with **Delete Table File** beside it.
 - **Add Existing Tables is simpler without dbt.** The "Logical" badge on every row and the filter with one choice are gone from projects that don't use dbt.
+- **ERD Studio is a much smaller download: about 16 MB instead of 26 MB.** The two tour videos are compressed more tightly and look the same, and the diagram layout engine ships once instead of twice. Nothing was removed, and the tours still play offline.
 
 ### Fixed
 

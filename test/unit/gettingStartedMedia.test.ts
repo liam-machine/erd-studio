@@ -95,10 +95,10 @@ describe('getting-started media', () => {
   const present = (file: string) => fs.existsSync(path.join(MEDIA, file));
 
   describe.each(CUTS)('$name', (cut) => {
-    it.runIf(present(cut.video))('keeps the mp4 under the 12 MiB ceiling and fast-start (moov before mdat)', () => {
+    it.runIf(present(cut.video))('keeps the mp4 under the 8 MiB ceiling and fast-start (moov before mdat)', () => {
       const buf = fs.readFileSync(path.join(MEDIA, cut.video));
-      // 12 MiB (video/encode.sh): the recorded default cut is ~175 s of real UI (a 2,000-table diagram among it), whose small text needs CRF 24
-      expect(buf.length).toBeLessThanOrEqual(12 * 1024 * 1024);
+      // 8 MiB (video/encode.sh): the two cuts are most of what every install downloads
+      expect(buf.length).toBeLessThanOrEqual(8 * 1024 * 1024);
       const moov = buf.indexOf('moov');
       const mdat = buf.indexOf('mdat');
       expect(moov).toBeGreaterThan(0);

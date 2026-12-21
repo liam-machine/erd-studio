@@ -6,7 +6,7 @@ The webview runs inside VS Code's sandboxed iframe, making it hard to inspect vi
 
 ## How it works
 
-The built `dist/webview.js` is a self-contained IIFE bundle (React, React Flow, all components). The only external dependency is `acquireVsCodeApi()` which VS Code injects. By mocking that function and providing VS Code CSS variables, the entire webview renders in a plain browser.
+The built `dist/webview.js` is a self-contained IIFE bundle (React, React Flow, all components). Its external dependencies are `dist/elkWorker.js` (the auto-layout worker's code, loaded before it) and `acquireVsCodeApi()`, which VS Code injects. By mocking that function and providing VS Code CSS variables, the entire webview renders in a plain browser.
 
 ## Steps
 
@@ -74,6 +74,7 @@ The built `dist/webview.js` is a self-contained IIFE bundle (React, React Flow, 
          };
        };
      </script>
+     <script src="dist/elkWorker.js"></script>
      <script src="dist/webview.js"></script>
    </body>
    </html>

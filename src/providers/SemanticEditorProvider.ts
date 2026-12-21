@@ -12228,6 +12228,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     if (!fs.existsSync(scriptOnDisk.fsPath)) return this.updatedPageHtml(webview);
 
     const scriptUri = webview.asWebviewUri(scriptOnDisk);
+    // The layout worker's code (`__ELK_WORKER_CODE__`), shared with the draft
+    // page. Before the bundle, so a first layout never finds it missing.
+    const elkWorkerUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'elkWorker.js'),
+    );
     const styleUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview.css'),
     );
@@ -12256,6 +12261,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 </head>
 <body>
   <div id="root">${loadingMarkup}</div>
+  <script nonce="${nonce}" src="${elkWorkerUri}"></script>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;
