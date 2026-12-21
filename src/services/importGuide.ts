@@ -517,7 +517,10 @@ const SOURCE_CARDS: Readonly<Record<Exclude<ImportGuideCardId, 'found'>, ImportG
     id: 'dbt',
     title: 'dbt',
     what: 'This folder is a dbt project: Import from dbt copies your dbt models and their relationship tests into a diagram, and the Physical tab compares your design with what dbt built.',
-    sections: [{ steps: [{ text: 'Nothing to export: ERD Studio reads the project as it is.' }], action: 'dbt' }],
+    sections: [{ steps: [
+      { text: 'Nothing to export: ERD Studio reads the project as it is, and draws every table whose `columns:` a schema .yml file lists.' },
+      { text: 'No columns listed yet? Import from dbt offers the ones in `target/catalog.json`, which `dbt docs generate` writes.' },
+    ], action: 'dbt' }],
   },
   databricks: {
     id: 'databricks',

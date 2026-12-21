@@ -274,7 +274,7 @@ export function suggestDraftLayer(folder: string, layerIds?: readonly string[]):
 }
 
 /** Folder of a project-relative file under one of `modelPaths`, or null when it is under none. */
-function folderUnder(rel: string, modelPaths: readonly string[]): string | null {
+export function folderUnder(rel: string, modelPaths: readonly string[]): string | null {
   const file = rel.replace(/\\/g, '/').replace(/^\.\//, '');
   for (const base of modelPaths) {
     const prefix = base.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '') + '/';
@@ -295,7 +295,8 @@ function folderUnder(rel: string, modelPaths: readonly string[]): string | null 
  *    with no `columns:`), judged from the declared list `seedTableFromDbt`
  *    starts from (yml, else manifest) — it would only draw an empty box, or
  *    one shaped by a catalog that may be weeks old. The catalog adds columns
- *    to a model that is drawn; it never makes a model drawable;
+ *    to a model that is drawn; it never makes a model drawable (when no
+ *    model declares any, the user may choose to: `withCatalogColumns`);
  *  - a manifest model from an installed dbt package. Package files sit under
  *    `dbt_packages/`, which the yml walker skips, and their `original_file_path`
  *    is relative to the package root, so it would pass for the user's own

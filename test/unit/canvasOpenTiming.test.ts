@@ -130,6 +130,8 @@ describe('the ranges (#333)', () => {
       'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
       'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
       'slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s',
+      // #449: which project Import from dbt found nothing to draw in.
+      'drawNoModelsNoColumns', 'drawNoModelsEmpty', 'drawNoModelsCatalogHasColumns',
     ]);
     // canvasLoadOver20s stays where 2.0.0 put it.
     expect(FEATURES.indexOf('canvasLoadOver20s')).toBeLessThan(FEATURES.indexOf('draftDropTimeLimit'));

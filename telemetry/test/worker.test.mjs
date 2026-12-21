@@ -887,7 +887,7 @@ describe('validation — acceptance and normalisation', () => {
     );
   });
 
-  it('keeps where a slow open\'s time went (#442 follow-up), closing the features, and drops a look-alike or an error-side copy', async () => {
+  it('keeps where a slow open\'s time went (#442 follow-up), and drops a look-alike or an error-side copy', async () => {
     const features = { slowOpenScriptOver10s: 1, slowOpenMountOver10s: 2, slowOpenOutsidePageOver10s: 3 };
     const params = await storedParams(heartbeat({
       features: { ...features, slowOpenOver10s: 1, slowOpenPageOver10s: 1 },
@@ -896,8 +896,18 @@ describe('validation — acceptance and normalisation', () => {
     assert.deepEqual(JSON.parse(params[17]), features);
     assert.equal(params[18], '{}');
     assert.deepEqual(
-      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('canvasUpdatedPage') + 1),
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('canvasUpdatedPage') + 1, WORKER_FEATURES.indexOf('slowOpenOutsidePageOver10s') + 1),
       ['slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s'],
+    );
+  });
+
+  it('keeps which project Import from dbt found nothing to draw in (#449), closing the features, and drops a look-alike', async () => {
+    const features = { drawNoModels: 3, drawNoModelsNoColumns: 2, drawNoModelsEmpty: 1, drawNoModelsCatalogHasColumns: 1 };
+    const params = await storedParams(heartbeat({ features: { ...features, drawNoModelsColumns: 1 } }));
+    assert.deepEqual(JSON.parse(params[17]), features);
+    assert.deepEqual(
+      WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('slowOpenOutsidePageOver10s') + 1),
+      ['drawNoModelsNoColumns', 'drawNoModelsEmpty', 'drawNoModelsCatalogHasColumns'],
     );
   });
 

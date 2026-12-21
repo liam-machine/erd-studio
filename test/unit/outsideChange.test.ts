@@ -227,6 +227,8 @@ describe('classifyOutsideChange: the rule', () => {
       'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
       'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
       'slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s',
+      // #449: which project Import from dbt found nothing to draw in.
+      'drawNoModelsNoColumns', 'drawNoModelsEmpty', 'drawNoModelsCatalogHasColumns',
     ]);
     // The total stays where it was, and is still a 1.x key.
     expect(FEATURES.indexOf('domainCreatedExternal')).toBeLessThan(FEATURES.indexOf('heartbeatProvisional'));

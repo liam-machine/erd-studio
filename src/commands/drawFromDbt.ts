@@ -44,6 +44,14 @@ import {
   type DbtDraft,
   type DraftSkipped,
 } from '../services/dbtDraft';
+import {
+  catalogColumnsNotice,
+  nothingToDraw,
+  nothingToDrawMessage,
+  withCatalogColumns,
+  type DbtNothingToDraw,
+} from '../services/dbtNoColumns';
+import { MORE_STARTS_LABEL, OTHER_STARTS_ARG, START_COMMAND } from '../types/startActions';
 import { pickDraftScope, type DraftScopePick } from '../providers/dbtDraftPicker';
 import { refusalActions } from './openModelFile';
 import { dirtyFiles, openOrDiskText } from '../providers/dirtyDocuments';
@@ -97,18 +105,28 @@ export const DRAW_FROM_DBT_COMMAND = 'erdStudio.drawFromDbt';
 
 const TITLE = 'Import from dbt';
 
-/**
- * Shown when no model has columns to draw. `listDraftModels` takes a model's
- * columns from its schema yml, else the manifest — which is a compiled copy
- * of the same yml, so running dbt adds none. catalog.json fills in the types
- * and adds the columns only the warehouse has to a model that is drawn
- * (`seedTableFromDbt`, so it matches the Physical tab), but never makes a
- * model with no declared columns drawable.
- */
-export const NO_DBT_MODELS_MESSAGE =
-  'No dbt models with columns found. Import from dbt reads the columns listed in your schema .yml files — ' +
-  'add columns: to your models there, then try again.';
+/** Draws the models that list no columns with the ones catalog.json has. */
+export const DRAW_FROM_CATALOG_BUTTON = 'Draw from catalog.json';
+/** Opens the section of the dbt guide that shows a `columns:` block. */
+export const DBT_GUIDE_BUTTON = 'Open the dbt Guide';
+export const DBT_COLUMNS_GUIDE_URL = 'https://github.com/liam-machine/erd-studio/blob/main/docs/dbt.md#models-that-list-no-columns';
 
+/**
+ * Say why no dbt model can be drawn (`nothingToDrawMessage`), each case with a
+ * way on (#449). `listDraftModels` takes a model's columns from its schema yml,
+ * else the manifest, which is a compiled copy of the same yml, so running dbt
+ * adds none. Only catalog.json has columns no file lists, and it is used only
+ * when the user picks `drawFromCatalog`. Shared with the canvas's Add Tables
+ * from dbt. Never awaited: the caller ends while the message is still up.
+ */
+export function showNothingToDraw(found: DbtNothingToDraw, drawFromCatalog: () => unknown): void {
+  const actions: ErrorActions = {
+    ...(found.inCatalog > 0 ? { [DRAW_FROM_CATALOG_BUTTON]: drawFromCatalog } : {}),
+    ...(found.models > 0 ? { [DBT_GUIDE_BUTTON]: () => vscode.env.openExternal(vscode.Uri.parse(DBT_COLUMNS_GUIDE_URL)) } : {}),
+    [MORE_STARTS_LABEL]: () => vscode.commands.executeCommand(START_COMMAND, OTHER_STARTS_ARG),
+  };
+  showErrorWith((m, ...items) => vscode.window.showInformationMessage(m, ...items), nothingToDrawMessage(found), actions, onActionFailed);
+}
 
 export interface DrawFromDbtDeps {
   workspaceRoot: string;
@@ -134,6 +152,13 @@ export interface DrawFromDbtDeps {
   onWritten: (written: { domainPath: string; modelNames: string[]; changedModelNames: string[] }) => void;
   /** The draft preview (§5.2). Absent: the picker, layer pick and name box, then the write, as before. */
   draft?: DbtDraftOptions;
+  /**
+   * The user chose to draw with the catalog's columns, because no model lists
+   * its own (`withCatalogColumns`). Kept in the deps, not the resume, so every
+   * way back into the flow (the folder switcher, Change options…, Try Again, a
+   * Keep after the files changed) stays with that choice.
+   */
+  columnsFromCatalog?: boolean;
   /** The dbt project has a selectors.yml (Keep updates it; without one, the banner names the command that creates it). */
   selectorsFileExists?: () => boolean;
 }
@@ -216,12 +241,14 @@ function countDbtOutcome(run: DrawRun, report: Omit<ImportOutcomeReport, 'import
  */
 function showErrorWithActions(message: string, actions: ErrorActions): void {
   // A button that fails (a re-run whose dbt read throws) still says so, rather than seeming to do nothing.
-  showErrorWith((m, ...items) => vscode.window.showErrorMessage(m, ...items), message, actions, (choice, err) => {
-    log.error(`[ERD Studio] ${TITLE}: "${choice}" failed:`, err);
-    telemetry.error('loggedErrorAtFailureAction');
-    const doing = `while running ${choice}`;
-    showErrorWithActions(oursMessage(TITLE, doing, 'nothing was changed'), { [SEND_FEEDBACK_BUTTON]: sendFeedback(doing, err) });
-  });
+  showErrorWith((m, ...items) => vscode.window.showErrorMessage(m, ...items), message, actions, onActionFailed);
+}
+
+function onActionFailed(choice: string, err: unknown): void {
+  log.error(`[ERD Studio] ${TITLE}: "${choice}" failed:`, err);
+  telemetry.error('loggedErrorAtFailureAction');
+  const doing = `while running ${choice}`;
+  showErrorWithActions(oursMessage(TITLE, doing, 'nothing was changed'), { [SEND_FEEDBACK_BUTTON]: sendFeedback(doing, err) });
 }
 
 /** Send Feedback, prefilled with the redacted failure: for a failure that is ours. */
@@ -241,17 +268,15 @@ async function runDrawFromDbt(deps: DrawFromDbtDeps, resume: DrawFromDbtResume |
    */
   const asks = !draftOptions
     || ((draftOptions.trigger === 'changeOptions' || resume?.pick !== undefined) && resume?.scopeId === undefined);
-  const say = (message: string): void => {
-    if (quiet) log.info(`[ERD Studio] ${TITLE} (automatic draft, not shown): ${message}`);
-    else void vscode.window.showInformationMessage(message);
-  };
 
-  const { ymlData, manifest, catalog } = quiet
+  const read = quiet
     ? await deps.loadDbt()
     : await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'Reading your dbt project…' },
       () => deps.loadDbt(),
     );
+  const { manifest, catalog } = read;
+  const ymlData = deps.columnsFromCatalog ? withCatalogColumns({ ...read, modelPaths: deps.modelPaths }) : read.ymlData;
   // #113: no manifest (never compiled, or removed) — `loadDbt` passes undefined then.
   if (!manifest) { telemetry.featureOnce('manifestMissingDraw'); }
 
@@ -259,12 +284,17 @@ async function runDrawFromDbt(deps: DrawFromDbtDeps, resume: DrawFromDbtResume |
   const source = { ymlData, manifest, projectRoot: workspaceRoot, modelPaths: deps.modelPaths, layerIds };
   const models = listDraftModels(source);
   if (models.length === 0) {
-    if (!quiet) {
-      telemetry.feature('drawNoModels');
-      countDbtOutcome(run, { outcome: 'failed' });
-    }
     dropQuietly(draftOptions, 'nothingFound');
-    say(NO_DBT_MODELS_MESSAGE);
+    const found = nothingToDraw({ ymlData, manifest, catalog, modelPaths: deps.modelPaths });
+    if (quiet) {
+      log.info(`[ERD Studio] ${TITLE} (automatic draft, not shown): ${nothingToDrawMessage(found)}`);
+      return undefined;
+    }
+    telemetry.feature('drawNoModels');
+    telemetry.feature(found.models > 0 ? 'drawNoModelsNoColumns' : 'drawNoModelsEmpty');
+    if (found.inCatalog > 0) telemetry.feature('drawNoModelsCatalogHasColumns');
+    countDbtOutcome(run, { outcome: 'failed' });
+    showNothingToDraw(found, () => drawFromDbt({ ...deps, columnsFromCatalog: true }));
     return undefined;
   }
   const allScopes = listDraftScopes(source);
@@ -530,6 +560,10 @@ async function runDrawFromDbt(deps: DrawFromDbtDeps, resume: DrawFromDbtResume |
         redraw.settle({ kept: false });
         telemetry.feature('draftRefreshed');
       }
+      const notice = [
+        redraw ? DRAFT_REDRAWN_NOTICE : '',
+        deps.columnsFromCatalog ? catalogColumnsNotice(catalog?.generatedAt ?? null) : '',
+      ].filter(Boolean).join(' ');
       const target: DraftTarget = { layer: chosenLayer, layerLabel, name: slug, diagramFile };
       try {
         shown = buildDbtDraftView({
@@ -544,7 +578,7 @@ async function runDrawFromDbt(deps: DrawFromDbtDeps, resume: DrawFromDbtResume |
           changedTables: routed.changed,
           modelsWithoutColumns: modelsWithoutColumns(source),
           selectorsFileExists: deps.selectorsFileExists?.() ?? false,
-          ...(redraw ? { notice: DRAFT_REDRAWN_NOTICE } : {}),
+          ...(notice ? { notice } : {}),
           importReportId: reportId,
         });
         // What the draft could not keep, each with its file and line: Not drawn points here for the rest.

@@ -17,12 +17,42 @@ A table drawn from a dbt model with a custom schema (`+schema` or `config(schema
 ## Your first diagram from dbt
 
 1. Open your dbt project in VS Code. On a first install the **Get started with ERD Studio** walkthrough opens and takes you through the next steps.
-2. Run **Import from dbt**, from the walkthrough or the Command Palette (**ERD Studio: Import from dbt…**). ERD Studio copies your dbt models' columns and relationship tests into a logical draft and opens it, laid out automatically.
+2. Run **Import from dbt**, from the walkthrough or the Command Palette (**ERD Studio: Import from dbt…**). ERD Studio copies your dbt models' columns and relationship tests into a logical draft and opens it, laid out automatically. It draws the models that list their columns in a schema `.yml` file; if none of yours does yet, see [Models that list no columns](#models-that-list-no-columns).
 3. Edit the draft by hand on the canvas, or ask your AI assistant to add keys, grain, purpose and decisions (run **ERD Studio: Set Up My AI Helper** first: see [AI assistants](ai-assistants.md)). Switch between **Logical** and **Physical** to compare your design with what dbt has.
 
 The draft is a starting point for your design: it is saved as ordinary ERD Studio files you can change, and the Physical stage is still read from dbt every time, never saved. An empty diagram offers an **Add Tables from dbt** button that does the same for one diagram, and the **ERD** count in the status bar (for example **ERD 3**) takes you back to your diagrams at any time. Rather start blank? **New Diagram…** (in the sidebar's Diagrams view, or **ERD Studio: New Diagram…** in the Command Palette) and **Import DBML…** work in a dbt project too.
 
 **Prefer to watch first?** The [tour](https://cdn.jsdelivr.net/gh/liam-machine/erd-studio@main/docs/assets/getting-started.mp4) (2:48), recorded in VS Code's light theme, imports a data model you already have, shows its DBML files next to your code, edits it by hand and with your AI assistant, holds on what your AI changed (the lines it wrote and the new table on the canvas), shows those DBML lines and the SQL that builds the table in one pull request, then, in a dbt project, shows **Import from dbt** and clicks **Run dbt parse**, the Physical tab and **Compare with dbt**, and ends with ERD Studio for Confluence and a short card: free to use in VS Code. The **ERD Studio Tour** tab has the same video and a short checklist. Open it any time from **Watch the Tour** in the sidebar's **Help & Feedback**, or run **ERD Studio: Watch the Tour**.
+
+### Models that list no columns
+
+A dbt model needs no `columns:` to run, so a young project often lists none. **Import from dbt** then tells you how many models it found, and there are two ways on.
+
+**Draw what the warehouse has.** Once dbt has built your models, `dbt docs generate` writes their real columns and types to `target/catalog.json`. Run it, then **Import from dbt** again and choose **Draw from catalog.json**. The message and the draft say when the file was written, because a table changed since then has changed columns too. This is offered only while no model lists its columns.
+
+**List the columns yourself,** in a `.yml` file beside your models:
+
+```yaml
+version: 2
+
+models:
+  - name: dim_customer
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+      - name: customer_name
+
+  - name: fct_order
+    columns:
+      - name: order_id
+      - name: customer_id
+        data_tests:
+          - relationships:
+              to: ref('dim_customer')
+              field: customer_id
+```
+
+The `relationships` test is what draws the line between the two tables. `catalog.json` holds no relationships, so a diagram drawn from it starts without lines: draw them on the canvas, or add the tests. (`data_tests:` is `tests:` before dbt 1.8.)
 
 ## No dbt project yet? Try the sample
 

@@ -1009,6 +1009,12 @@ const FEATURES = [
   'slowOpenScriptOver10s',
   'slowOpenMountOver10s',
   'slowOpenOutsidePageOver10s',
+  // Which project Import from dbt found nothing to draw in (#449), beside the
+  // drawNoModels total: models but none listing its columns (and, with it,
+  // whether catalog.json has columns for at least one), or no models at all.
+  'drawNoModelsNoColumns',
+  'drawNoModelsEmpty',
+  'drawNoModelsCatalogHasColumns',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */
