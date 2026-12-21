@@ -16,12 +16,15 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Fixed
 
+- With no diagram open, a change to dbt's `manifest.json` no longer shows "dbt manifest updated. Graphs refreshed…", which also appeared when the file had been deleted or was half written. (#450)
 - **Import from dbt with nothing to draw now says why, and what to do next.** It used to say "No dbt models with columns found" with no button, whatever the reason. It now says how many models it found and that none lists its columns in a schema `.yml` file, or that the project has no models yet (or only disabled ones), with **dbt Guide** (which has a new section on listing columns) and **More ways to start…**. The import guide's dbt section says which tables are drawn. (#449)
 
 ### Changed
 
 - **ERD Studio is a much smaller download: about 16 MB instead of 26 MB.** The two tour videos are compressed more tightly and look the same, and the diagram layout engine ships once instead of twice. Nothing was removed, and the tours still play offline.
 - **Usage telemetry says why Import from dbt found nothing to draw.** Beside `drawNoModels`: `drawNoModelsNoColumns` (there are models, none listing its columns), `drawNoModelsEmpty` (no models) and `drawNoModelsCatalogHasColumns` (`catalog.json` has columns for some). Fixed keys only, never a model name or a number of models. (#449)
+- **Less work beside dbt.** A dbt run no longer makes ERD Studio read every diagram again to check `selectors.yml`, unless a diagram has tables whose name two schema folders share. A diagram, table or layer that changes is still checked. (#450)
+- Usage telemetry counts which kind of ERD Studio work held VS Code for more than 5 seconds, as a fixed word: never a name, a path or a time. (#450)
 
 ## 2.0.21 — 2026-12-17
 

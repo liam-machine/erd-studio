@@ -1030,7 +1030,34 @@ export class SubjectAreaService {
    * only tables `dbtModelNamesOf` reads the dbt data for.
    */
   hasSharedNameTable(unified: UnifiedSubjectArea): boolean {
-    return unified.logical.models.some(this.sharedNameRule());
+    // One check of the library index for the whole diagram, not one per table (each stats every library folder).
+    const ask = (): boolean => unified.logical.models.some(this.sharedNameRule());
+    const library = this.tableLibraryService;
+    return library?.withIndexSnapshot ? library.withIndexSnapshot(ask) : ask();
+  }
+
+  /**
+   * Whether any diagram of the project has such a table, so that what
+   * selectors.yml should say depends on dbt's files (#450). Undefined when
+   * none was found but a diagram could not be read. A JSON diagram names its
+   * tables by name alone, so it is read only where the library has a name two
+   * schema folders share: a YAML project reads no diagram here.
+   */
+  anyDiagramNeedsDbtNames(workspaceRoot: string, semanticDir: string): boolean | undefined {
+    const ask = (): boolean | undefined => {
+      const shared = this.tableLibraryService?.hasSharedNames() === true;
+      let unread = false;
+      for (const { filePath } of this.listSubjectAreas(workspaceRoot, semanticDir)) {
+        if (!shared && subjectAreaStorageOf(filePath) !== 'dbml') continue;
+        try {
+          if (this.hasSharedNameTable(this.getSubjectArea(filePath))) return true;
+        } catch {
+          unread = true;
+        }
+      }
+      return unread ? undefined : false;
+    };
+    return this.tableLibraryService ? this.tableLibraryService.withIndexSnapshot(ask) : ask();
   }
 
   /** Whether a table's name is shared by two schema folders: two members of its diagram, or two tables of the library. */
@@ -1139,6 +1166,7 @@ export class SubjectAreaService {
   ): DisplaySubjectArea {
     return timedSync(
       dbtLog,
+      'open',
       `Built the Physical tab of the diagram ${unifiedDomain.domain}`,
       () => this.buildPhysicalSubjectAreaNow(unifiedDomain, ymlData, manifest, catalog),
       (display) => `${display.models.length} table(s)`,

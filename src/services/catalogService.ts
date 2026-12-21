@@ -164,6 +164,7 @@ export class CatalogService {
       // Parsed on the extension host (a catalog is far smaller than a manifest): timed, so a large one is named.
       return timedSync(
         dbtLog,
+        'catalog',
         `Parsed ${catalogPath}`,
         () => extractCatalogData(JSON.parse(raw) as Record<string, unknown>),
         () => formatBytes(stat.size),

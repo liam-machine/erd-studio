@@ -26,7 +26,7 @@ const prefetchLog = createLogger('Parse Pool');
  */
 function prefetchSpan(pool: DbmlParsePool, reason: string, files: number, bytes: number): { span: Span; end: (accepted?: number) => void } {
   const before = pool.stats();
-  const span = startSpan(prefetchLog, `Reading ${files} file(s), ${formatBytes(bytes)}, in worker threads for ${reason}`);
+  const span = startSpan(prefetchLog, `Reading ${files} file(s), ${formatBytes(bytes)}, in worker threads for ${reason}`, { group: 'library' });
   return {
     span,
     end: (accepted) => {
