@@ -205,6 +205,8 @@ export const HANDLER_GROUP: Record<WebviewMessageType, HandlerGroup> = {
   undo: 'undo',
   redo: 'undo',
   toggleColumnKey: 'key',
+  removeColumns: 'column',
+  updateColumns: 'column',
   updateModelRationale: 'details',
   updateModelDescription: 'details',
   updateModelGrain: 'details',

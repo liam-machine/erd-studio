@@ -49,9 +49,9 @@ describe('EmptyCanvas', () => {
     expect(document.body.textContent).not.toContain('/erd-studio-setup');
   });
 
-  it('the AI hint opens the Welcome panel', () => {
+  it('the AI hint opens the ERD Studio Tour', () => {
     const { getByRole } = render(<EmptyCanvas />);
-    fireEvent.click(getByRole('button', { name: 'set it up in the Welcome panel' }));
+    fireEvent.click(getByRole('button', { name: 'set it up in the ERD Studio Tour' }));
     expect(send).toHaveBeenCalledWith({ type: 'openGettingStarted' });
   });
 
@@ -116,9 +116,9 @@ describe('EmptyCanvas', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    it('still offers the AI route through the Welcome panel', () => {
+    it('still offers the AI route through the ERD Studio Tour', () => {
       const { getByRole } = render(<EmptyCanvas />);
-      fireEvent.click(getByRole('button', { name: 'set it up in the Welcome panel' }));
+      fireEvent.click(getByRole('button', { name: 'set it up in the ERD Studio Tour' }));
       expect(send).toHaveBeenCalledWith({ type: 'openGettingStarted' });
     });
   });

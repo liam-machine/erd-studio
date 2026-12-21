@@ -71,6 +71,7 @@ import { LoadingScreen } from './components/LoadingScreen/LoadingScreen';
 import { nextHostLoading, type HostLoading } from './lib/hostLoading';
 import { LOADING_STALL_MS, RECONNECT_GRACE_MS, useReconnectWatchdog } from './hooks/useReconnectWatchdog';
 import { useCanvasShortcuts } from './hooks/useCanvasShortcuts';
+import { useUncoverClickedTable } from './hooks/useUncoverClickedTable';
 import { useLibraryDrop } from './hooks/useLibraryDrop';
 import { useSelectTables } from './hooks/useSelectTables';
 import { ADD_EXISTING_TABLES_LIMIT } from '../src/types/messages';
@@ -577,7 +578,13 @@ function EditorCanvas() {
   // click/selection handlers — the shared canvas core in @erd-studio/renderer.
   // A pane click is one click-away step: an open detail panel closes first
   // (the selection stays), the next click clears it (lib/clickAway.ts).
-  const { onNodeClick, onEdgeClick, onPaneClick, onSelectionChange, keepSelection } = useCanvasGraph({ discrepancyVisible, discrepancyReport });
+  const { onNodeClick: selectClickedNode, onEdgeClick, onPaneClick, onSelectionChange, keepSelection } = useCanvasGraph({ discrepancyVisible, discrepancyReport });
+  // The panel a click opens must not hide the table that was clicked.
+  const uncoverClickedTable = useUncoverClickedTable();
+  const onNodeClick = useCallback<typeof selectClickedNode>((event, node) => {
+    selectClickedNode(event, node);
+    if (node.type === 'model') uncoverClickedTable(node.id);
+  }, [selectClickedNode, uncoverClickedTable]);
   // Hover a table to preview its relationships; the lines of the hovered or
   // selected table carry moving direction arrows. Ephemeral: never persisted
   // or posted.
