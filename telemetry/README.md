@@ -2047,6 +2047,17 @@ An open can count more than one. Kept by the trim (`SLOW_OPEN_FEATURES`).
 Read them per install over a window against `readySlowOver10s`: whichever key
 dominates says where to make opens faster.
 
+**Which project had nothing to draw** (#449). `drawNoModels` counts every
+Import from dbt that found no model to draw; one of the first two keys below
+says which kind of project it was, and the third can come beside the first:
+
+- `drawNoModelsNoColumns` — the project has dbt models, but none lists its columns in a schema yml (or the manifest).
+- `drawNoModelsEmpty` — it has no models dbt builds (none at all, or every one disabled).
+- `drawNoModelsCatalogHasColumns` — with `drawNoModelsNoColumns`: `catalog.json` has columns for at least one of the models, so the message offered **Draw from catalog**.
+
+Choosing **Draw from catalog** starts the import again: it counts a second
+`drawStarted` and its own import outcome, after the first run's `importOutcomeDbtFail`.
+
 **Reading `importCauseDuplicate`** (added after 2.0.12, #358). A SQL import
 that meets a second plain `CREATE TABLE` of a table it already read keeps the
 first definition and reports the second (a `problem`, so the import counts
