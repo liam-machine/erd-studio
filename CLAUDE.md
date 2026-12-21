@@ -88,7 +88,7 @@ npm run build:packages # publishable dist/ of both packages
 - CLI against a fixture (after a build): `node dist/cli.js doctor --project test/fixtures/dbt-project --no-dbt` (also `diff --all`, `inventory --summary`, `export`, `--json`)
 - Dev host: `npm run build && code --extensionDevelopmentPath=/Users/liamwynne/GIT/LIAM/erd-studio /Users/liamwynne/GIT/LIAM/erd-studio/test/fixtures/dbt-project` — open the **showcase** domain for the richest data. (F5 also works; it runs the `npm: watch` task.)
 - Tests alias `vscode` to the stateful mock `test/__mocks__/vscode.ts`. Fixture dbt projects live in `test/fixtures/` (`dbt-project` is the main one; `dbt-project-dbml` is the same project after Convert, regenerated with `npm run regen:dbt-dbml-fixture`; `logical-only` and `dbml-native` have no dbt).
-- CI (`.github/workflows/ci.yml`) also runs a CLI smoke test, `npm pack --dry-run`, the `mcp-server/` build and the telemetry Worker checks, and fails if the VSIX exceeds 60 files.
+- CI (`.github/workflows/ci.yml`) also runs a CLI smoke test, `npm pack --dry-run`, the `mcp-server/` build and the telemetry Worker checks, and fails if the VSIX exceeds 60 files or if a new changelog note sits under a version that is already released (merge `main` in and move it under `## Unreleased`; `docs/dev/releasing.md`).
 
 ## Architecture map
 

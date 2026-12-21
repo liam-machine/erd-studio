@@ -13,6 +13,7 @@ import {
   pinnedReleaseVersion,
   resolveReleaseVersion,
   updateChangelog,
+  misfiledChangelogNotes,
   RELEASE_NOTES_MAX_BYTES,
   capReleaseNotes,
   extractReleaseNotes,
@@ -206,6 +207,80 @@ describe('release.mjs — updateChangelog', () => {
 
   it('rejects an invalid version', () => {
     expect(() => updateChangelog('', { ...opts, version: 'latest' })).toThrow(/Invalid release version/);
+  });
+});
+
+describe('release.mjs — notes under a version that is already released (#447)', () => {
+  const base = '# Changelog\n\n## 1.0.1 — 2026-01-02\n\n### Fixed\n\n- **Apples load.** They did not.\n\n## 1.0.0 — 2026-01-01\n\n- First.\n';
+  const pears = '- **Pears load.** New.\n';
+  const misfiled = base.replace('They did not.\n', `They did not.\n${pears}`);
+
+  function run(command: string, content: string, baseContent: string | null = base) {
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'erd-changelog-'));
+    const file = path.join(dir, 'CHANGELOG.md');
+    const baseFile = path.join(dir, 'base.md');
+    fs.writeFileSync(file, content);
+    if (baseContent !== null) fs.writeFileSync(baseFile, baseContent);
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const code = main(
+        [command, '--version', '1.0.2', '--date', '2026-01-03', '--changelog', file, '--base', baseFile],
+        { PR_TITLE: 'Release 1.0.2', PR_NUMBER: '7' },
+      );
+      return { code, text: fs.readFileSync(file, 'utf8'), log: stderr.mock.calls.flat().join('\n') };
+    } finally {
+      stderr.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('fails, names the note and writes nothing, instead of writing the PR title as the entry', () => {
+    const { code, text, log } = run('changelog', misfiled);
+    expect(code).toBe(1);
+    expect(text).toBe(misfiled);
+    expect(log).toContain('under "1.0.1 — 2026-01-02": - **Pears load.**');
+    expect(run('check-changelog', misfiled).code).toBe(1);
+  });
+
+  it('fails even when an Unreleased heading exists (a branch cut before the release)', () => {
+    const both = misfiled.replace('## 1.0.1', '## Unreleased\n\n- **Plums load.**\n\n## 1.0.1');
+    expect(misfiledChangelogNotes(both, base).map((n: { key: string }) => n.key)).toEqual(['- **Pears load.**']);
+  });
+
+  it('fails when the base is missing, rather than skipping the check', () => {
+    const { code, text } = run('changelog', base, null);
+    expect(code).toBe(1);
+    expect(text).toBe(base);
+  });
+
+  it('passes notes under Unreleased, pinned or not, and under the version being released', () => {
+    for (const heading of ['Unreleased', 'Unreleased — 2.0.0', '1.0.2 — 2026-01-03']) {
+      const content = base.replace('## 1.0.1', `## ${heading}\n\n${pears}\n## 1.0.1`);
+      expect(misfiledChangelogNotes(content, base, { version: '1.0.2' })).toEqual([]);
+    }
+  });
+
+  it('passes a note moved to another version, a reworded one, and CRLF line ends', () => {
+    const moved = base.replace('- First.\n', '').replace('They did not.\n', 'They did not.\n- First.\n');
+    expect(misfiledChangelogNotes(moved, base)).toEqual([]);
+    expect(misfiledChangelogNotes(base.replace('They did not.', 'They used to fail.'), base)).toEqual([]);
+    expect(misfiledChangelogNotes(base.replace(/\n/g, '\r\n'), base)).toEqual([]);
+  });
+
+  it('still writes the PR title when the release has no notes at all', () => {
+    const { code, text } = run('changelog', base);
+    expect(code).toBe(0);
+    expect(text).toContain('## 1.0.2 — 2026-01-03\n\n- Release 1.0.2 (#7)');
+  });
+
+  it("files #442's notes under 2.0.21 and #439's under 2.0.20 in the real changelog", () => {
+    const changelog = fs.readFileSync(path.join(__dirname, '../../CHANGELOG.md'), 'utf8');
+    const v21 = extractReleaseNotes(changelog, '2.0.21');
+    const v20 = extractReleaseNotes(changelog, '2.0.20');
+    expect(v21.match(/^- /gm)).toHaveLength(5);
+    expect(v21).toContain("A diagram that still won't open after Reload now says so");
+    expect(v20.match(/^- /gm)).toHaveLength(2);
+    expect(v20).toContain("A diagram in a folder that isn't one of the project's layers");
   });
 });
 

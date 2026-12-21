@@ -79,6 +79,29 @@ jobs:
             exit 1
           fi
 
+  # A branch that still says `## Unreleased` over notes the last release already
+  # shipped merges cleanly, and puts its own notes under the released version
+  # (#447). deploy.yml runs the same check before it releases; here it shows on
+  # the pull request, whichever branch it goes into.
+  changelog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # back to the last release's bump commit
+          filter: blob:none
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: No new note under a released version
+        run: |
+          BASE=$(git log -1 --topo-order --format=%H --grep='^chore: bump version to v.* \[deploy\]$')
+          [ -n "$BASE" ] || { echo "::error::No version bump commit found to compare CHANGELOG.md with"; exit 1; }
+          git show "${BASE}:CHANGELOG.md" > "${RUNNER_TEMP}/changelog-base.md"
+          node scripts/release.mjs check-changelog --base "${RUNNER_TEMP}/changelog-base.md"
+
   # The vitest suite, split four ways. Vitest shards by a hash of each file's
   # path, so every file runs in exactly one shard. No build needed:
   # test/globalSetup.ts builds dist/manifestWorker.js itself, and the tests that
