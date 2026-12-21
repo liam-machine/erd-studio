@@ -33,6 +33,7 @@ import { OwnWriteTracker } from '../../src/services/ownWriteTracker';
 import type { ManifestService } from '../../src/services/manifestService';
 import type { YmlParserService } from '../../src/services/ymlParserService';
 import type { TemplateService } from '../../src/services/templateService';
+import { pressDeleteFiles, removalToast } from './helpers/removalToast';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const NATIVE = path.join(REPO_ROOT, 'test', 'fixtures', 'dbml-native');
@@ -115,16 +116,19 @@ describe('#274 item 1: Delete Table File after Remove from Diagram, then Undo on
       recorded.push({ ops: [...(edit as unknown as { _ops: Op[] })._ops], canvasTextBefore: sales.getText() });
       return applyEdit(edit);
     });
-    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation(((m: string) =>
-      String(m).includes('Delete its table file too')
-        ? new Promise((resolve) => answer(() => resolve('Delete Table File'), panel, provider))
-        : Promise.resolve(undefined)) as never);
+    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue(undefined as never);
+    const question = vi.spyOn(vscode.window, 'showWarningMessage').mockImplementation((() =>
+      new Promise((resolve) => answer(() => resolve('Delete Table File'), panel, provider))) as never);
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: [table] } });
+    expect(fs.existsSync(regionPath), 'the remove alone deletes no file').toBe(true);
+    await pressDeleteFiles(panel);
     await vi.waitFor(() => expect(fs.existsSync(regionPath)).toBe(false));
     // Let the cascade's saves and refresh finish.
     await vi.waitFor(() => expect(info.mock.calls.some((c) => String(c[0]).startsWith('Deleted'))).toBe(true));
-    return { salesPath, regionPath, recorded, info, sales, panel };
+    const [message, options] = question.mock.calls[0] as unknown as [string, { modal: boolean; detail: string }];
+    expect(options.modal).toBe(true);
+    return { salesPath, regionPath, recorded, message, detail: options.detail, sales, panel };
   }
 
   /** Open one more canvas on `document` and let it load. */
@@ -162,10 +166,9 @@ describe('#274 item 1: Delete Table File after Remove from Diagram, then Undo on
     expect(missing, 'sales.dbml after one canvas Undo would `use` table files that no longer exist').toEqual([]);
   });
 
-  it('the Delete Table File prompt does not offer "its place in 0 other diagrams"', async () => {
-    const { info } = await removeThenDelete();
-    const prompt = info.mock.calls.find((c) => String(c[0]).includes('Delete its table file too'));
-    expect(String(prompt?.[0])).not.toMatch(/\b0 other diagrams\b/);
+  it('the Delete File Too… question does not offer "its place in 0 other diagrams"', async () => {
+    const { detail } = await removeThenDelete();
+    expect(detail).not.toMatch(/\b0 other diagrams\b/);
   });
 
   it('the delete is one edit with the diagram that asked (its undo anchor), and leaves the diagram saved', async () => {
@@ -202,9 +205,9 @@ describe('#274 item 1: Delete Table File after Remove from Diagram, then Undo on
   });
 
   it('a delete with no relationship and no other diagram: one plain sentence, and its Undo still redraws', async () => {
-    const { regionPath, sales, panel, info } = await removeThenDelete('bridge_empty');
-    const prompt = String(info.mock.calls.find((c) => String(c[0]).includes('Delete its table file too'))?.[0]);
-    expect(prompt).toMatch(/Delete its table file too\? This removes the table's file\.$/);
+    const { regionPath, sales, panel, message, detail } = await removeThenDelete('bridge_empty');
+    expect(message).toBe('Delete the table file of bridge_empty?');
+    expect(detail).toMatch(/for other diagrams\. This removes the table's file\.$/);
 
     // Its undo: the file comes back and the diagram's anchor is rewound (its text as on disk).
     const draws = drawn(panel);
@@ -263,15 +266,14 @@ describe('#389: the file offer after a remove names only tables that were on the
       {} as vscode.CancellationToken,
     );
     await panel._simulateMessage({ type: 'ready' });
-    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue(undefined as never);
+    const question = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue(undefined as never);
 
     // dim_region has a table file in the library but is not on the staging diagram.
     expect(fs.readFileSync(stagingPath, 'utf-8')).not.toMatch(/dim_region/);
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_date', 'dim_region'] } });
 
-    await vi.waitFor(() => expect(info).toHaveBeenCalled());
-    const prompt = String(info.mock.calls[0][0]);
-    expect(prompt).toMatch(/^Removed "dim_date" from this diagram\./);
-    expect(prompt).not.toMatch(/dim_region|2 tables/);
+    expect(removalToast(panel)).toMatchObject({ message: 'Removed dim_date from this diagram.', files: 1 });
+    await pressDeleteFiles(panel);
+    expect(question.mock.calls[0][0]).toBe('Delete the table file of dim_date?');
   });
 });

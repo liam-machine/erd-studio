@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 /**
- * A table's canvas context menu (`webview/components/ContextMenu`): Open
- * Table File, Show on Other Diagrams…, Move Table… (a DBML table on an
- * editable canvas), Copy Path, Reveal in Table Library and Remove from
- * Diagram (asked twice). A read-only canvas (the physical stage) keeps only
- * the items that write nothing. Each item posts its message with the
- * table's name; the host side is `test/unit/revealTable.test.ts`. Add
- * Related Tables (n) (#365) is the exception: it posts the detail panel's
+ * A table's canvas context menu (`webview/components/ContextMenu`): change it,
+ * find it, its file, then Remove from Diagram, which acts at once (the host's
+ * toast offers Undo). A read-only canvas (the physical stage) keeps only the
+ * items that write nothing. Most items post their message with the table's
+ * name; the host side is `test/unit/revealTable.test.ts`. Rename…, Edit
+ * Columns and New Relationship… open the details panel or the dialog instead,
+ * and Add Related Tables (n) (#365) posts the detail panel's
  * `addExistingModel(s)` for the related tables off the diagram.
  *
  * Right-clicking one of two or more selected tables gives the selection's
- * menu (#389): Remove N Tables from Diagram, asked twice, one `removeModels`.
+ * menu (#389): Remove N Tables from Diagram, one `removeModels`.
+ *
+ * The other menus (relationship, note, empty canvas): `contextMenu.canvas.test.tsx`.
  *
  * And the toolbar search's "Not on this diagram" count (`searchElsewhere`).
  */
@@ -22,7 +24,7 @@ vi.mock('../../webview/hooks/useVsCodeApi', () => ({
   useVsCodeApi: () => ({ postMessage: mockPostMessage, getState: vi.fn(), setState: vi.fn() }),
 }));
 
-import { ContextMenu, addRelatedTablesLabel, tableMenuActions } from '../../webview/components/ContextMenu/ContextMenu';
+import { ContextMenu, addRelatedTablesLabel, tableMenu } from '../../webview/components/ContextMenu/ContextMenu';
 import { otherProjectMatches, searchElsewhereLabel } from '../../webview/components/Toolbar/searchElsewhere';
 import { useEditorStore } from '../../webview/store/editorStore';
 import type { DisplaySubjectArea, ExistingTablePreview } from '../../src/types/display';
@@ -53,7 +55,9 @@ function openMenu(options: { readOnly?: boolean; layer?: string; context?: Canva
   useEditorStore.getState().openNodeContextMenu(20, 20, 'fct_order');
 }
 
-const items = (): string[] => screen.queryAllByRole('menuitem').map((b) => b.textContent ?? '');
+const items = (): string[] => screen.queryAllByRole('menuitem').map((b) => b.getAttribute('aria-label') ?? '');
+
+const labels = (options: Parameters<typeof tableMenu>[0]): string[][] => tableMenu(options).map((group) => group.map((entry) => entry.label));
 
 beforeEach(() => {
   useEditorStore.setState(initialStoreState, true);
@@ -62,19 +66,22 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-describe('tableMenuActions', () => {
-  it('lists every action for a DBML table on an editable canvas', () => {
-    expect(tableMenuActions({ readOnly: false, dbml: true }).map((a) => a.label)).toEqual([
-      'Open Table File', 'Show on Other Diagrams…', 'Move Table…', 'Copy Path', 'Reveal in Table Library', 'Remove from Diagram',
+describe('tableMenu', () => {
+  it('groups every action for a DBML table on an editable canvas', () => {
+    expect(labels({ readOnly: false, dbml: true })).toEqual([
+      ['Rename…', 'Edit Columns', 'New Relationship…'],
+      ['Show on Other Diagrams…', 'Reveal in Table Library'],
+      ['Open Table File', 'Copy Path', 'Move Table…'],
+      ['Remove from Diagram'],
     ]);
   });
 
-  it('puts Add Related Tables (n) after Show on Other Diagrams… when the table has related tables off the diagram', () => {
-    expect(tableMenuActions({ readOnly: false, dbml: true, related: 3 }).map((a) => a.label)).toEqual([
-      'Open Table File', 'Show on Other Diagrams…', 'Add Related Tables (3)', 'Move Table…', 'Copy Path', 'Reveal in Table Library', 'Remove from Diagram',
+  it('puts Add Related Tables (n) before Show on Other Diagrams… when the table has related tables off the diagram', () => {
+    expect(labels({ readOnly: false, dbml: true, related: 3 })[1]).toEqual([
+      'Add Related Tables (3)', 'Show on Other Diagrams…', 'Reveal in Table Library',
     ]);
-    expect(tableMenuActions({ readOnly: false, dbml: true, related: 0 }).map((a) => a.id)).not.toContain('addRelatedTables');
-    expect(tableMenuActions({ readOnly: true, dbml: true, related: 3 }).map((a) => a.id)).not.toContain('addRelatedTables');
+    expect(labels({ readOnly: false, dbml: true, related: 0 }).flat().join()).not.toContain('Add Related Tables');
+    expect(labels({ readOnly: true, dbml: true, related: 3 }).flat().join()).not.toContain('Add Related Tables');
   });
 
   it('asks for no more tables in one go than the host takes', () => {
@@ -87,9 +94,10 @@ describe('tableMenuActions', () => {
   });
 
   it('leaves out Move Table… for a YAML table, and every write on a read-only canvas', () => {
-    expect(tableMenuActions({ readOnly: false, dbml: false }).map((a) => a.id)).not.toContain('moveTable');
-    expect(tableMenuActions({ readOnly: true, dbml: true }).map((a) => a.id)).toEqual([
-      'openModelFile', 'showTableOnOtherDiagrams', 'copyTablePath', 'revealTableInLibrary',
+    expect(labels({ readOnly: false, dbml: false }).flat()).not.toContain('Move Table…');
+    expect(labels({ readOnly: true, dbml: true })).toEqual([
+      ['Show on Other Diagrams…', 'Reveal in Table Library'],
+      ['Open Table File', 'Copy Path'],
     ]);
   });
 });
@@ -112,19 +120,49 @@ describe('a table\'s context menu', () => {
     }
   });
 
-  it('asks again before Remove from Diagram', () => {
+  it('Remove from Diagram removes at once', () => {
     openMenu({ layer: 'gold' });
     render(<ContextMenu />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Diagram' }));
-    expect(mockPostMessage).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove' }));
+    expect(mockPostMessage).toHaveBeenCalledTimes(1);
     expect(mockPostMessage).toHaveBeenCalledWith({ type: 'removeModel', payload: { modelName: 'fct_order' } });
+    expect(useEditorStore.getState().contextMenu).toBeNull();
+  });
+
+  it('Rename… and Edit Columns open the details panel on the table; New Relationship… opens the dialog from it', () => {
+    for (const [label, request] of [['Rename…', 'rename'], ['Edit Columns', 'columns']] as const) {
+      openMenu();
+      render(<ContextMenu />);
+      fireEvent.click(screen.getByRole('menuitem', { name: label }));
+      expect(useEditorStore.getState()).toMatchObject({ selectedNode: 'fct_order', detailPanelOpen: true, panelRequest: request, contextMenu: null });
+      cleanup();
+    }
+    openMenu();
+    render(<ContextMenu />);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New Relationship…' }));
+    expect(useEditorStore.getState().newFkDialogOpen).toBe(true);
+    expect(useEditorStore.getState().fkDialogPrefill).toMatchObject({ fromModel: 'fct_order' });
+    expect(mockPostMessage).not.toHaveBeenCalled();
+  });
+
+  it('the arrow keys walk the items and Escape closes the menu, leaving the selection', () => {
+    openMenu();
+    useEditorStore.setState({ selectedNode: 'fct_order' });
+    render(<ContextMenu />);
+    const focused = () => document.activeElement?.getAttribute('aria-label');
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(focused()).toBe('Rename…');
+    fireEvent.keyDown(document, { key: 'ArrowUp' });
+    expect(focused()).toBe('Remove from Diagram');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(useEditorStore.getState().contextMenu).toBeNull();
+    expect(useEditorStore.getState().selectedNode).toBe('fct_order');
   });
 
   it('shows no write on a read-only canvas', () => {
     openMenu({ readOnly: true, layer: 'gold' });
     render(<ContextMenu />);
-    expect(items()).toEqual(['Open Table File', 'Show on Other Diagrams…', 'Copy Path', 'Reveal in Table Library']);
+    expect(items()).toEqual(['Show on Other Diagrams…', 'Reveal in Table Library', 'Open Table File', 'Copy Path']);
   });
 
   it('shows no Move Table… for a table with no layer of its own (YAML)', () => {
@@ -162,15 +200,13 @@ describe('several selected tables (#389)', () => {
     useEditorStore.getState().openNodeContextMenu(20, 20, clicked);
   }
 
-  it('right-clicking one of them removes them all, asked twice, in one message', () => {
+  it('right-clicking one of them removes them all in one message', () => {
     openOn('dim_date');
     render(<ContextMenu />);
     expect(screen.getByText('3 tables selected')).toBeTruthy();
     expect(items()).toEqual(['Remove 3 Tables from Diagram']);
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove 3 Tables from Diagram' }));
-    expect(mockPostMessage).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove 3 tables' }));
 
     // Tables only: the selected note stays (the Delete key is the way to remove everything).
     expect(mockPostMessage).toHaveBeenCalledTimes(1);
@@ -186,7 +222,6 @@ describe('several selected tables (#389)', () => {
     render(<ContextMenu />);
     expect(screen.queryByText('3 tables selected')).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Diagram' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove' }));
     expect(mockPostMessage).toHaveBeenCalledWith({ type: 'removeModel', payload: { modelName: 'fct_sale' } });
   });
 
@@ -203,26 +238,24 @@ describe('several selected tables (#389)', () => {
     });
     render(<ContextMenu />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove 2 Tables from Diagram' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove 2 tables' }));
     expect(mockPostMessage).toHaveBeenCalledWith({ type: 'removeModels', payload: { modelNames: ['dim_date', 'fct_order'] } });
   });
 
-  it('removes the selection as it is at the second click, and says so', () => {
+  it('removes the selection as it is at the click, and says so', () => {
     openOn('dim_date');
     render(<ContextMenu />);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove 3 Tables from Diagram' }));
     // The diagram reloads while the menu waits: dim_customer is no longer selected.
     act(() => {
       useEditorStore.setState({ nodes: [tableNode('dim_customer', false), tableNode('dim_date', true), tableNode('fct_order', true)] });
     });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Click again to remove 2 tables' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove 2 Tables from Diagram' }));
     expect(mockPostMessage).toHaveBeenCalledWith({ type: 'removeModels', payload: { modelNames: ['dim_date', 'fct_order'] } });
   });
 
   it('offers no remove on a read-only canvas (the physical stage)', () => {
     openOn('dim_date', { readOnly: true });
     render(<ContextMenu />);
-    expect(items()).toEqual(['Open Table File', 'Show on Other Diagrams…', 'Copy Path', 'Reveal in Table Library']);
+    expect(items()).toEqual(['Show on Other Diagrams…', 'Reveal in Table Library', 'Open Table File', 'Copy Path']);
   });
 });
 

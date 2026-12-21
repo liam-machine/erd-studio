@@ -32,6 +32,7 @@ import type { ManifestService } from '../../src/services/manifestService';
 import type { YmlParserService } from '../../src/services/ymlParserService';
 import type { TemplateService } from '../../src/services/templateService';
 import { detectSubjectAreaFormat } from '../../src/types/semantic';
+import { pressDeleteFiles } from './helpers/removalToast';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const NATIVE = path.join(REPO_ROOT, 'test', 'fixtures', 'dbml-native');
@@ -236,7 +237,7 @@ describe('a DBML diagram on the canvas', () => {
 });
 
 describe('removing a DBML table from a JSON diagram (D16)', () => {
-  it('offers the delete with its cascade, and runs it as one edit; a YAML table beside it keeps the plain prompt', async () => {
+  it('offers the delete with its cascade, and runs it as one edit; a YAML table beside it keeps the plain question', async () => {
     fs.mkdirSync(at('logical-models'), { recursive: true });
     fs.writeFileSync(at('logical-models/dim_yaml.yml'), 'name: dim_yaml\ncolumns:\n  - name: id\n    dataType: INT\n');
     fs.writeFileSync(at('gold/mixed.json'), `${JSON.stringify({
@@ -245,24 +246,25 @@ describe('removing a DBML table from a JSON diagram (D16)', () => {
     }, null, 2)}\n`);
     const provider = buildProvider(root);
     const panel = await resolve(provider, openDoc('gold/mixed.json'));
-    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (m: string) =>
-      (String(m).includes('Delete its table file') ? 'Delete Table File' : undefined)) as never);
+    const question = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Delete Table File' as never);
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_customer'] } });
+    await pressDeleteFiles(panel);
     await vi.waitFor(() => expect(fs.existsSync(at('gold/tables/gold/dim_customer.dbml'))).toBe(false));
     // The replaced files are saved after the edit lands.
     await vi.waitFor(() => expect(fs.readFileSync(at('gold/diagrams/sales.dbml'), 'utf-8')).not.toMatch(/dim_customer/));
-    const prompt = info.mock.calls.find((c) => String(c[0]).includes('Delete its table file'));
-    expect(String(prompt?.[0])).toContain("This removes the table's file, its 3 relationships and its place in 1 other diagram.");
+    expect((question.mock.calls[0][1] as unknown as { detail: string }).detail).toContain("This removes the table's file, its 3 relationships and its place in 1 other diagram.");
     // Its Refs and every use line naming it are gone; the diagram that used it no longer does.
     for (const file of ['gold/relationships/gold.dbml', 'gold/relationships/customers.dbml']) {
       expect(fs.readFileSync(at(file), 'utf-8')).not.toMatch(/dim_customer/);
     }
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_yaml'] } });
+    await pressDeleteFiles(panel);
     await vi.waitFor(() => expect(fs.existsSync(at('logical-models/dim_yaml.yml'))).toBe(false));
-    expect(info.mock.calls.filter((c) => String(c[0]).includes('Delete its table file') && String(c[0]).includes('dim_yaml'))).toEqual([
-      ['Removed "dim_yaml" from this diagram. It stays in the Table Library for other diagrams. Delete its table file too?', 'Keep File', 'Delete Table File'],
+    expect(question.mock.calls[1].slice(0, 2)).toEqual([
+      'Delete the table file of dim_yaml?',
+      { modal: true, detail: 'The table is off this diagram already. Its file is still in the Table Library for other diagrams.' },
     ]);
   });
 });

@@ -8,24 +8,18 @@
  * open detail panel leaves a narrow editor no room for it.
  */
 
-import { useCallback } from 'react';
 import { Panel, useReactFlow, useStore } from '@xyflow/react';
 import { useCanvasChrome } from '@erd-studio/renderer/editor';
 
-import { FIT_MAX_ZOOM, fitViewPadding, measureTopInsetFrom } from '../../lib/fitViewPadding';
+import { useFitToScreen } from '../../hooks/useFitToScreen';
 import { IconFit, IconMinus, IconPlus } from '../Toolbar/toolbarIcons';
 import './ZoomControls.css';
 
 export function ZoomControls() {
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { zoomIn, zoomOut } = useReactFlow();
   const percent = useStore((s) => Math.round(s.transform[2] * 100));
   const { zoomControls } = useCanvasChrome();
-
-  // Top padding = the toolbar's own bottom edge, so Fit never leaves the top
-  // row of cards under it (Logical and Physical alike).
-  const fit = useCallback(() => {
-    fitView({ padding: fitViewPadding(measureTopInsetFrom(null)), maxZoom: FIT_MAX_ZOOM, duration: 200 });
-  }, [fitView]);
+  const fit = useFitToScreen();
 
   if (!zoomControls) return null;
 

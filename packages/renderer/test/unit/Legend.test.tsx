@@ -414,3 +414,16 @@ describe('legendEntries (kept for hosts that call it)', () => {
     expect(legendEntries({ viewer: true, logicalOnly: false, stage: 'physical' })).toEqual({ logicalStage: false, physical: true, lineColours: false, comparison: false });
   });
 });
+
+describe('Legend — shortcuts', () => {
+  const draw = (shortcuts?: Array<{ label: string; keys: string }>) => {
+    const store = createCanvasStore({ legendOpen: true });
+    return render(<CanvasStoreProvider store={store}><ReactFlowProvider><Legend shortcuts={shortcuts} /></ReactFlowProvider></CanvasStoreProvider>);
+  };
+
+  it('lists the shortcuts an editing host gives it, and has no such section without them', () => {
+    expect(within(draw([{ label: 'Search tables', keys: '⌘F' }]).container).getByText('⌘F')).toBeTruthy();
+    cleanup();
+    expect(draw().container.textContent).not.toMatch(/shortcuts/i);
+  });
+});

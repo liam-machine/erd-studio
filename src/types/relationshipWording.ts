@@ -14,6 +14,35 @@ export function describeEnd(model: string, columns: readonly string[]): string {
 /** `column`, or `(a, b)` for a composite. */
 export const columnsText = (columns: readonly string[]): string => (columns.length === 1 ? columns[0] : `(${columns.join(', ')})`);
 
+/** A relationship's ends, as the canvas menu words them. `pairs` holds every column pair of a composite key. */
+interface RelationshipEnds {
+  fromModel: string;
+  fromColumn: string;
+  toModel: string;
+  toColumn: string;
+  cardinality: string;
+  pairs?: ReadonlyArray<{ fromColumn: string; toColumn: string }>;
+}
+
+/** How many rows of one table go with how many of the other: "Many fct_order to one dim_customer", the many side first. */
+export function relationshipSentence({ fromModel, toModel, cardinality }: RelationshipEnds): string {
+  switch (cardinality) {
+    case 'one-to-many': return `Many ${toModel} to one ${fromModel}`;
+    case 'one-to-one': return `One ${fromModel} to one ${toModel}`;
+    case 'many-to-many': return `Many ${fromModel} to many ${toModel}`;
+    default: return `Many ${fromModel} to one ${toModel}`;
+  }
+}
+
+/** Which column points to which: "customer_key points to customer_key", the foreign key first. */
+export function relationshipColumnsSentence(rel: RelationshipEnds): string {
+  const pairs = rel.pairs && rel.pairs.length > 0 ? rel.pairs : [rel];
+  const from = columnsText(pairs.map((p) => p.fromColumn));
+  const to = columnsText(pairs.map((p) => p.toColumn));
+  if (rel.cardinality === 'many-to-many') return `${from} matches ${to}`;
+  return rel.cardinality === 'one-to-many' ? `${to} points to ${from}` : `${from} points to ${to}`;
+}
+
 /** One of the two choices the dialog offers when nothing says which side holds the foreign key. */
 export interface DirectionChoice {
   text: string;
@@ -22,8 +51,8 @@ export interface DirectionChoice {
 
 /**
  * The choice "`from` holds the foreign key", named after the models: "Each
- * fct_order row points at one dim_customer", "fct_order holds dim_customer's
- * key" for a one-to-one, or "Each employee row's manager_id points at one
+ * fct_order row points to one dim_customer", "fct_order holds dim_customer's
+ * key" for a one-to-one, or "Each employee row's manager_id points to one
  * employee_id" for a self-reference.
  */
 export function directionChoice(
@@ -33,10 +62,10 @@ export function directionChoice(
 ): DirectionChoice {
   const detail = `${describeEnd(from.model, from.columns)} → ${describeEnd(to.model, to.columns)}`;
   if (from.model.toLowerCase() === to.model.toLowerCase()) {
-    return { text: `Each ${from.model} row's ${columnsText(from.columns)} points at one ${columnsText(to.columns)}`, detail };
+    return { text: `Each ${from.model} row's ${columnsText(from.columns)} points to one ${columnsText(to.columns)}`, detail };
   }
   if (cardinality === 'one-to-one') return { text: `${from.model} holds ${to.model}'s key`, detail };
-  return { text: `Each ${from.model} row points at one ${to.model}`, detail };
+  return { text: `Each ${from.model} row points to one ${to.model}`, detail };
 }
 
 // About what the relationship means, not where it is saved: the Ref (or yml entry) records it either way.

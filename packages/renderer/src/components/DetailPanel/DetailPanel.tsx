@@ -121,33 +121,6 @@ function describeProvenance(provenance: PhysicalProvenance, untyped: number, vie
   return parts.join(' \u00b7 ');
 }
 
-// ---------------------------------------------------------------------------
-// Remove confirmation
-// ---------------------------------------------------------------------------
-
-/**
- * The detail panel's "Remove from Diagram" question. A table's relationships
- * go with it only when the diagram file holds them itself (a YAML/JSON
- * domain's own list); in the Table Library (every DBML diagram) they stay.
- * `inDiagramFile` is absent from an older core: then every relationship the
- * table draws is counted, the old warning.
- */
-export function removeConfirmText(
-  tableName: string,
-  relationshipsInDiagramFile: boolean | undefined,
-  outgoing: readonly Pick<DisplayRelationship, 'inDiagramFile'>[],
-  incoming: readonly Pick<DisplayRelationship, 'inDiagramFile'>[],
-): string {
-  const question = `Remove ${tableName} from this diagram?`;
-  if (relationshipsInDiagramFile === false) {
-    return `${question} The table and its relationships stay in the Table Library.`;
-  }
-  const all = [...outgoing, ...incoming];
-  const going = relationshipsInDiagramFile === true ? all.filter((r) => r.inDiagramFile).length : all.length;
-  if (going === 0) return question;
-  return `${question} ${going === 1 ? 'Its 1 relationship in this diagram file' : `Its ${going} relationships in this diagram file`} will also be removed.`;
-}
-
 /**
  * A relationship's cardinality in crow's-foot shorthand (`N:1`), read left
  * to right as the row reads (from → to). The editor's rows show it; the
@@ -184,14 +157,12 @@ export function DetailPanel() {
   const detailPanelOpen = useEditorStore((s) => s.detailPanelOpen);
   const selectNode = useEditorStore((s) => s.selectNode);
   const setDetailPanelOpen = useEditorStore((s) => s.setDetailPanelOpen);
-  const pendingDeleteConfirmation = useEditorStore((s) => s.pendingDeleteConfirmation);
-  const setPendingDeleteConfirmation = useEditorStore((s) => s.setPendingDeleteConfirmation);
+  const panelRequest = useEditorStore((s) => s.panelRequest);
   const openEdgeContextMenu = useEditorStore((s) => s.openEdgeContextMenu);
   // No dbt project: the warehouse name (dbt's alias) shows only when set.
   const logicalOnly = useEditorStore((s) => s.logicalOnly) === true;
   // The editing host's context (never set in the viewer).
   const canvasContext = useEditorStore((s) => s.canvasContext);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameValue, setNameValue] = useState('');
   const [nameError, setNameError] = useState('');
@@ -199,14 +170,6 @@ export function DetailPanel() {
   const [viewerFieldsOpen, setViewerFieldsOpen] = useState(false);
   // The Sample data fold: open in the editor, closed in the viewer until the reader opens it; either way kept for the next table.
   const [sampleDataOpen, setSampleDataOpen] = useState(() => (viewer ? false : true));
-
-  // Handle pending delete confirmation from keyboard shortcut
-  useEffect(() => {
-    if (pendingDeleteConfirmation && detailPanelOpen) {
-      setConfirmingDelete(true);
-      setPendingDeleteConfirmation(false);
-    }
-  }, [pendingDeleteConfirmation, detailPanelOpen, setPendingDeleteConfirmation]);
 
   // Reset rename state when selected node changes
   useEffect(() => {
@@ -218,7 +181,6 @@ export function DetailPanel() {
   const handleClose = useCallback(() => {
     setDetailPanelOpen(false);
     selectNode(null);
-    setConfirmingDelete(false);
   }, [setDetailPanelOpen, selectNode]);
 
   // The close button: hide the panel, keep the selection (and its
@@ -232,7 +194,6 @@ export function DetailPanel() {
   const handleHide = useCallback(() => {
     const id = selectedNode;
     storeApi.setState({ ...CLOSE_PANEL_PATCH });
-    setConfirmingDelete(false);
     if (!id) return;
     const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&');
     const el = flowStore.getState().domNode?.querySelector<HTMLElement>(`.react-flow__node[data-id="${escaped}"]`);
@@ -336,7 +297,6 @@ export function DetailPanel() {
       type: 'removeModel',
       payload: { modelName: selectedNode },
     });
-    setConfirmingDelete(false);
     handleClose();
   }, [selectedNode, host, handleClose]);
 
@@ -492,6 +452,14 @@ export function DetailPanel() {
     setActiveSection(key);
   }, []);
 
+  // Asked for from the canvas menu: Rename… opens the name box, Edit Columns shows the columns.
+  useEffect(() => {
+    if (!panelRequest || !panelShown || viewer) return;
+    storeApi.setState({ panelRequest: null });
+    if (panelRequest === 'columns') jumpToSection('columns');
+    else if (!domain?.readOnly) handleStartRename();
+  }, [panelRequest, panelShown, viewer, storeApi, jumpToSection, handleStartRename, domain?.readOnly]);
+
   // --- Early returns -----------------------------------------------------
 
   if (!detailPanelOpen || !selectedNode || !domain) {
@@ -531,38 +499,14 @@ export function DetailPanel() {
       {/* Remove from Diagram button */}
       {!isReadOnly && (
         <div className="detail-panel__section detail-panel__section--actions">
-          {confirmingDelete ? (
-            <>
-              <span className="detail-panel__confirm-label">
-                {removeConfirmText(model.name, domain.relationshipsInDiagramFile, outgoing, incoming)}
-              </span>
-              <div className="detail-panel__confirm-actions">
-                <button
-                  className="detail-panel__button detail-panel__button--danger"
-                  onClick={handleDeleteModel}
-                  aria-label="Confirm remove table"
-                >
-                  Yes, Remove
-                </button>
-                <button
-                  className="detail-panel__button"
-                  onClick={() => setConfirmingDelete(false)}
-                  aria-label="Cancel"
-                >
-                  Cancel
-                </button>
-              </div>
-            </>
-          ) : (
-            <button
-              className="detail-panel__button detail-panel__button--danger"
-              onClick={() => setConfirmingDelete(true)}
-              title="Remove this table from this diagram"
-              aria-label="Remove this table from this diagram"
-            >
-              Remove from Diagram
-            </button>
-          )}
+          <button
+            className="detail-panel__button detail-panel__button--danger"
+            onClick={handleDeleteModel}
+            title="Remove this table from this diagram. Its file stays in the Table Library. (Delete)"
+            aria-label="Remove this table from this diagram"
+          >
+            Remove from Diagram
+          </button>
         </div>
       )}
     </>
@@ -633,7 +577,7 @@ export function DetailPanel() {
                     handleRelationshipClick(rect.left + rect.width / 2, rect.top + rect.height / 2, rel);
                   }
                 }}
-                title={viewer ? undefined : 'Click to edit cardinality'}
+                title={viewer ? undefined : 'Click to edit, turn round or remove this relationship'}
               >
                 <span className="detail-panel__rel-direction" title={rel.toModel === rel.fromModel ? 'Self-reference' : 'Outgoing FK'}>
                   {rel.toModel === rel.fromModel ? '↻' : '→'}
@@ -670,8 +614,8 @@ export function DetailPanel() {
                       e.stopPropagation();
                       handleDeleteRelationship(rel);
                     }}
-                    title="Delete relationship"
-                    aria-label="Delete relationship"
+                    title="Remove relationship"
+                    aria-label="Remove relationship"
                   >
                     <IconClose size={12} />
                   </button>
@@ -693,7 +637,7 @@ export function DetailPanel() {
                     handleRelationshipClick(rect.left + rect.width / 2, rect.top + rect.height / 2, rel);
                   }
                 }}
-                title={viewer ? undefined : 'Click to edit cardinality'}
+                title={viewer ? undefined : 'Click to edit, turn round or remove this relationship'}
               >
                 <span className="detail-panel__rel-direction detail-panel__rel-direction--in" title="Incoming FK">
                   ←
@@ -729,8 +673,8 @@ export function DetailPanel() {
                       e.stopPropagation();
                       handleDeleteRelationship(rel);
                     }}
-                    title="Delete relationship"
-                    aria-label="Delete relationship"
+                    title="Remove relationship"
+                    aria-label="Remove relationship"
                   >
                     <IconClose size={12} />
                   </button>

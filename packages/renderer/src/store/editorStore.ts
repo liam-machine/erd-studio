@@ -51,8 +51,18 @@ export interface AnnotationContextMenu {
   annotationId: string;
 }
 
+/** Context menu state for a right-click on the empty canvas (editing hosts). */
+export interface CanvasContextMenu {
+  type: 'canvas';
+  x: number;
+  y: number;
+}
+
 /** Union of context menu states. */
-export type ContextMenuState = EdgeContextMenu | NodeContextMenu | AnnotationContextMenu | null;
+export type ContextMenuState = EdgeContextMenu | NodeContextMenu | AnnotationContextMenu | CanvasContextMenu | null;
+
+/** Something the detail panel is asked to do as it opens: edit the table's name, or show its columns. */
+export type PanelRequest = 'rename' | 'columns';
 
 /** Active drag line state for creating relationships via column drag. */
 export interface DragLineState {
@@ -84,8 +94,17 @@ export interface CanvasState {
   selectedEdge: string | null;
   /** Whether the detail panel is open. */
   detailPanelOpen: boolean;
-  /** Whether a delete confirmation is pending (triggered by Delete key). */
+  /**
+   * @deprecated Never read: removing a table no longer asks first (the host
+   * offers Undo). Kept so a host that builds its own state still compiles.
+   */
   pendingDeleteConfirmation: boolean;
+  /**
+   * What the detail panel is to do for the selected table once it is open
+   * (the canvas menu's Rename… and Edit Columns); the panel clears it.
+   * Optional, so a host that hand-builds `CanvasState` need not add it.
+   */
+  panelRequest?: PanelRequest | null;
   /** The loaded domain data from the extension host (already reconciled with manifest). */
   domain: DisplaySubjectArea | null;
   /** React Flow nodes (local state for selection/drag). */
@@ -204,7 +223,9 @@ export interface CanvasActions {
   setSelectedEdges: (edgeIds: string[]) => void;
   setSelectedEdge: (edgeId: string | null) => void;
   setDetailPanelOpen: (open: boolean) => void;
-  /** Set pending delete confirmation state (triggered by Delete key). */
+  /** Select a table, open its detail panel and have it start `request`. */
+  openPanelFor: (nodeName: string, request: PanelRequest) => void;
+  /** @deprecated See `CanvasState.pendingDeleteConfirmation`. */
   setPendingDeleteConfirmation: (pending: boolean) => void;
   setDomain: (domain: DisplaySubjectArea) => void;
   setNodes: (nodes: (TableFlowNode | AnnotationFlowNode)[]) => void;
@@ -214,6 +235,8 @@ export interface CanvasActions {
   setExistingModels: (models: ExistingTablePreview[]) => void;
   /** Open context menu for an edge at the given position. */
   openEdgeContextMenu: (x: number, y: number, data: FkEdgeData) => void;
+  /** Open the empty canvas's context menu at the given position. */
+  openCanvasContextMenu: (x: number, y: number) => void;
   /** Open context menu for a node at the given position. */
   openNodeContextMenu: (x: number, y: number, modelName: string) => void;
   /** Open context menu for an annotation at the given position. */
@@ -341,6 +364,10 @@ export function createCanvasSlice(set: CanvasSet): CanvasStore {
     setSelectedEdges: (edgeIds) => set({ selectedEdges: edgeIds }),
     setSelectedEdge: (edgeId) => set({ selectedEdge: edgeId }),
     setDetailPanelOpen: (open) => set({ detailPanelOpen: open }),
+    openPanelFor: (nodeName, request) => set({
+      selectedNode: nodeName, detailPanelOpen: true, panelRequest: request,
+      selectedAnnotation: null, selectedColumns: [], lastSelectedColumn: null, editingColumn: null,
+    }),
     setPendingDeleteConfirmation: (pending) => set({ pendingDeleteConfirmation: pending }),
     // Clear column selection on domain reload
     setDomain: (domain) => set({ domain, selectedColumns: [], lastSelectedColumn: null, editingColumn: null }),
@@ -350,6 +377,7 @@ export function createCanvasSlice(set: CanvasSet): CanvasStore {
     setExistingModels: (models) => set({ existingModels: models }),
     openEdgeContextMenu: (x, y, data) => set({ contextMenu: { type: 'edge', x, y, data } }),
     openNodeContextMenu: (x, y, modelName) => set({ contextMenu: { type: 'node', x, y, modelName } }),
+    openCanvasContextMenu: (x, y) => set({ contextMenu: { type: 'canvas', x, y } }),
     openAnnotationContextMenu: (x, y, annotationId) => set({ contextMenu: { type: 'annotation', x, y, annotationId } }),
     closeContextMenu: () => set({ contextMenu: null }),
     setLegendOpen: (open) => set({ legendOpen: open }),

@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The detail panel's "Remove from Diagram" confirmation says what really
- * happens: in a DBML diagram (or any diagram whose relationships are in the
- * Table Library) the table and its relationships stay; only a diagram file
- * that holds relationships itself loses them with the table. The role picker
+ * The detail panel's "Remove from Diagram" acts at once: the canvas's toast
+ * offers Undo, and the table's file stays in the Table Library. The role picker
  * is the "Table role" field, with plain names for the gold roles (keys
  * unchanged).
  */
@@ -13,7 +11,8 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { TABLE_ROLE_VALUES } from '@erd-studio/core';
 import type { DisplaySubjectArea } from '@erd-studio/core';
 import { createCanvasStore, CanvasStoreProvider } from '../../src/store/editorStore';
-import { DetailPanel, removeConfirmText } from '../../src/components/DetailPanel/DetailPanel';
+import { CanvasEnvironmentProvider, NOOP_CANVAS_HOST } from '../../src/host/canvasEnvironment';
+import { DetailPanel } from '../../src/components/DetailPanel/DetailPanel';
 import { ROLE_OPTIONS } from '../../src/lib/roleOptions';
 
 const col = (name: string, isPrimaryKey = false) => ({ name, dataType: 'bigint', description: '', isPrimaryKey, isForeignKey: false, isNaturalKey: false });
@@ -31,38 +30,7 @@ function domainWith(extra: Partial<DisplaySubjectArea>, relationships: DisplaySu
   } as DisplaySubjectArea;
 }
 
-function openConfirm(domain: DisplaySubjectArea): string {
-  const store = createCanvasStore({ domain, selectedNode: 'fct_order', detailPanelOpen: true });
-  render(<CanvasStoreProvider store={store}><ReactFlowProvider><DetailPanel /></ReactFlowProvider></CanvasStoreProvider>);
-  fireEvent.click(screen.getByRole('button', { name: 'Remove this table from this diagram' }));
-  return document.querySelector('.detail-panel__confirm-label')?.textContent ?? '';
-}
-
 afterEach(cleanup);
-
-describe('removeConfirmText', () => {
-  it('a diagram whose relationships are all in the Table Library keeps them', () => {
-    expect(removeConfirmText('fct_order', false, [{}], [{}])).toBe(
-      'Remove fct_order from this diagram? The table and its relationships stay in the Table Library.',
-    );
-  });
-
-  it('counts only the relationships the diagram file holds itself', () => {
-    expect(removeConfirmText('fct_order', true, [{ inDiagramFile: true }, {}], [{ inDiagramFile: true }])).toBe(
-      'Remove fct_order from this diagram? Its 2 relationships in this diagram file will also be removed.',
-    );
-    expect(removeConfirmText('fct_order', true, [{ inDiagramFile: true }], [])).toBe(
-      'Remove fct_order from this diagram? Its 1 relationship in this diagram file will also be removed.',
-    );
-    expect(removeConfirmText('fct_order', true, [{}], [])).toBe('Remove fct_order from this diagram?');
-  });
-
-  it('an older core (no flag) keeps the cautious warning, counting every relationship', () => {
-    expect(removeConfirmText('fct_order', undefined, [{}], [{}])).toBe(
-      'Remove fct_order from this diagram? Its 2 relationships in this diagram file will also be removed.',
-    );
-  });
-});
 
 describe('DetailPanel — Remove from Diagram', () => {
   it('says "diagram", never "subject area"', () => {
@@ -72,16 +40,17 @@ describe('DetailPanel — Remove from Diagram', () => {
     expect(container.textContent).not.toMatch(/subject area/i);
   });
 
-  it('a DBML diagram does not claim its relationships are removed', () => {
-    expect(openConfirm(domainWith({ relationshipsInDiagramFile: false }))).toBe(
-      'Remove fct_order from this diagram? The table and its relationships stay in the Table Library.',
+  it('removes at once, with no question first, and closes the panel', () => {
+    const posted: unknown[] = [];
+    const store = createCanvasStore({ domain: domainWith({}), selectedNode: 'fct_order', detailPanelOpen: true });
+    render(
+      <CanvasEnvironmentProvider host={{ ...NOOP_CANVAS_HOST, postMessage: (message) => { posted.push(message); } }}>
+        <CanvasStoreProvider store={store}><ReactFlowProvider><DetailPanel /></ReactFlowProvider></CanvasStoreProvider>
+      </CanvasEnvironmentProvider>,
     );
-  });
-
-  it('a JSON diagram holding the relationship itself warns that it goes too', () => {
-    expect(openConfirm(domainWith({ relationshipsInDiagramFile: true }, [{ ...rel, inDiagramFile: true }]))).toBe(
-      'Remove fct_order from this diagram? Its 1 relationship in this diagram file will also be removed.',
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove this table from this diagram' }));
+    expect(posted).toEqual([{ type: 'removeModel', payload: { modelName: 'fct_order' } }]);
+    expect(store.getState().selectedNode).toBeNull();
   });
 });
 

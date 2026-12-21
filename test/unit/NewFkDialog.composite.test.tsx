@@ -50,7 +50,7 @@ describe('NewFkDialog — composite foreign keys (#133 L2)', () => {
     expect(screen.getByText('Pick both columns')).toBeTruthy();
     pick('Source column 2', 'as_of_date');
     pick('Target column 2', 'load_date');
-    expect(screen.getByText("pit_customer.(customer_hk, as_of_date) points at sat_customer.(customer_hk, load_date) — (customer_hk, load_date) is sat_customer's primary key.")).toBeTruthy();
+    expect(screen.getByText("pit_customer.(customer_hk, as_of_date) points to sat_customer.(customer_hk, load_date) — (customer_hk, load_date) is sat_customer's primary key.")).toBeTruthy();
     fireEvent.click(submit());
     expect(sent()).toEqual([{
       type: 'addRelationship',
@@ -116,7 +116,7 @@ describe('NewFkDialog — composite foreign keys (#133 L2)', () => {
     fireEvent.click(screen.getByLabelText('Remove column pair 2'));
     expect(screen.getByText('New Relationship')).toBeTruthy();
     // One pair of two non-key columns: nothing says which side holds the key, so the dialog asks.
-    fireEvent.click(screen.getByText('Each pit_customer row points at one sat_customer'));
+    fireEvent.click(screen.getByText('Each pit_customer row points to one sat_customer'));
     fireEvent.click(submit());
     expect(sent()[0].payload).not.toHaveProperty('extraPairs');
   });

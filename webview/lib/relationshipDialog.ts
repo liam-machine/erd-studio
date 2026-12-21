@@ -40,7 +40,7 @@ function why(end: LinkEnd, keyKind: (end: LinkEnd) => 'primary key' | 'natural k
 export function directionSentence(o: Orientation, keyKind: (end: LinkEnd) => 'primary key' | 'natural key'): string {
   const from = describeEnd(o.from.model, o.from.columns);
   const to = describeEnd(o.to.model, o.to.columns);
-  const lead = o.cardinality === 'one-to-one' ? `${from} holds ${to}'s key` : `${from} points at ${to}`;
+  const lead = o.cardinality === 'one-to-one' ? `${from} holds ${to}'s key` : `${from} points to ${to}`;
   if (o.cardinality === 'one-to-one' && o.from.declaredFk) {
     return `${lead} — both are their table's key, and ${from} is marked as a foreign key.`;
   }

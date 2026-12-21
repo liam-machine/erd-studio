@@ -248,24 +248,17 @@ export function useCanvasShortcuts(): void {
         if (totalSelected >= 2) {
           e.preventDefault();
 
-          // One batched message per kind — each is a single WorkspaceEdit on
-          // the host, so the whole selection is one (or at most three) undo
-          // steps instead of one per item.
-          if (selectedModelNames.length > 0) {
+          // Edges of a removed table go with it, so they are not named.
+          const relationships = selectedEdgesToRelationships(selectedEdges, domain.relationships, selectedModelNames);
+          const kinds = [selectedModelNames, selectedAnnotationIds, relationships].filter((list) => list.length > 0);
+          if (kinds.length > 1) {
+            // A mixed selection is one removal, so the toast's Undo brings all of it back.
+            post({ type: 'removeItems', payload: { modelNames: selectedModelNames, annotationIds: selectedAnnotationIds, relationships } });
+          } else if (selectedModelNames.length > 0) {
             post({ type: 'removeModels', payload: { modelNames: selectedModelNames } });
-          }
-
-          if (selectedAnnotationIds.length > 0) {
+          } else if (selectedAnnotationIds.length > 0) {
             post({ type: 'removeAnnotations', payload: { ids: selectedAnnotationIds } });
-          }
-
-          // Skip edges that the model batch will cascade.
-          const relationships = selectedEdgesToRelationships(
-            selectedEdges,
-            domain.relationships,
-            selectedModelNames,
-          );
-          if (relationships.length > 0) {
+          } else if (relationships.length > 0) {
             post({ type: 'removeRelationships', payload: { relationships } });
           }
 
@@ -277,8 +270,7 @@ export function useCanvasShortcuts(): void {
 
         // Single-item delete. Priority order lives in resolveSingleDeleteTarget:
         // annotation > columns > model > edges. Columns must beat the model so
-        // Delete with column rows selected removes the columns instead of
-        // opening the delete-model confirmation.
+        // Delete with column rows selected removes the columns, not the table.
         const deleteTarget = resolveSingleDeleteTarget({
           selectedAnnotation,
           selectedNode,
@@ -304,13 +296,12 @@ export function useCanvasShortcuts(): void {
           return;
         }
 
-        // Priority 2: Remove selected node (with confirmation)
-        if (deleteTarget === 'model') {
+        // Priority 2: Remove the selected table (immediate: the host's toast offers Undo)
+        if (deleteTarget === 'model' && selectedNode) {
           e.preventDefault();
-          if (!detailPanelOpen) {
-            s.setDetailPanelOpen(true);
-          }
-          s.setPendingDeleteConfirmation(true);
+          post({ type: 'removeModel', payload: { modelName: selectedNode } });
+          s.selectNode(null);
+          s.setDetailPanelOpen(false);
           return;
         }
 

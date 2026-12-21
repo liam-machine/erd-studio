@@ -171,13 +171,14 @@ import type { YmlData } from '../types/ymlData';
 import type { DiscrepancyReport } from '../types/discrepancy';
 import type { DisplaySubjectArea, DisplayRelationship } from '../types/display';
 import type { Rationale, Cardinality, ColumnDef, DesignTable, Meta, Stage } from '../types/semantic';
-import type { CanvasFrame, CanvasNoticeMessage, CanvasVisibilityMessage, CopyDbtCommandMessage, DropTablesMessage, LibraryDragEndedMessage, LibraryDragRelease, LibraryDragReleasedMessage, LibraryDragStartedMessage, RevealRelationshipMessage, RevealTableMessage, SelectTablesMessage, UpdateColumnPayloadColumn, UpdateMetaMessage } from '../types/messages';
+import type { CanvasFrame, CanvasNoticeMessage, CanvasVisibilityMessage, CopyDbtCommandMessage, DropTablesMessage, ItemsRemovedMessage, RemoveItemsMessage, LibraryDragEndedMessage, LibraryDragRelease, LibraryDragReleasedMessage, LibraryDragStartedMessage, RevealRelationshipMessage, RevealTableMessage, SelectTablesMessage, UpdateColumnPayloadColumn, UpdateMetaMessage } from '../types/messages';
 import { GO_TO_TABLE_COMMAND, REVEAL_IN_TABLE_LIBRARY_COMMAND, projectRelativePath } from '../commands/goToTable';
 import { MOVE_TABLE_COMMAND } from '../commands/moveDbml';
 import type { GroundTruth } from '../types/syncPlan';
 import type { NodePosition, Relationship, SemanticTable, TableRelationship, UnifiedSubjectArea } from '../types/semantic';
 import { describeUnsupportedSubjectAreaFormat, detectSubjectAreaFormat } from '../types/semantic';
 import { telemetry } from '../services/telemetryService';
+import { REMOVAL_UNDO_GONE, deleteFilesQuestion, removedMessage } from './removalWording';
 import { handlerFailureKeys, handlerGroupOf, writeFailureFeature, type HandlerGroup } from '../services/runtimeTelemetry';
 import { markRecorded, wasRecorded } from '../services/telemetryOnce';
 import { editFailureTag, newEditCursor, tagEditFailure, type EditCursor } from '../services/editFailureStage';
@@ -856,7 +857,9 @@ import {
   validateSetTableSubtitlePayload,
   validateSubmitFeedbackPayload,
   type AnnotationPositionPayload,
+  validateRemovalId,
   validateRemoveColumnsPayload,
+  validateRemoveItemsPayload,
   validateUpdateColumnsPayload,
 } from './payloadValidation';
 import { sameName } from '../types/naming';
@@ -1143,6 +1146,8 @@ const EDIT_FEATURES: Partial<Record<string, TelemetryFeature>> = {
   updateAnnotation: 'editAnnotation',
   removeAnnotation: 'editAnnotation',
   removeAnnotations: 'editAnnotation',
+  removeItems: 'editModel',
+  undoRemoval: 'editUndo',
   undo: 'editUndo',
   redo: 'editUndo',
 };
@@ -1170,6 +1175,15 @@ interface OpenLoadingSaid {
   readonly readingDbt: boolean;
 }
 
+/** A removal the canvas can undo from its toast. */
+interface Removal {
+  readonly id: number;
+  /** How many edits it was: a mixed selection is one per kind. */
+  readonly steps: number;
+  /** The removed tables whose files are still in the Table Library. */
+  readonly files: ReadonlyArray<string | TableId>;
+}
+
 export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   /**
    * Guard flags to prevent re-sending domain data to the webview when
@@ -1183,6 +1197,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * held: that Cmd+Z is the user's, and is flushed when the hold releases.
    */
   private readonly heldPanels = new Set<string>();
+  /**
+   * The removal each canvas's toast is offering to undo (`itemsRemoved`),
+   * by panel: how many edits it was, and the removed tables whose files can
+   * go too. Forgotten on the diagram's next change, whoever makes it.
+   */
+  private readonly removals = new Map<string, Removal>();
+  private lastRemovalId = 0;
   private readonly undoWhileHeld = new Set<string>();
   /** Panels whose toolbar Undo / Redo command is rewinding the documents (it flushes them itself). */
   private readonly toolbarUndoRedo = new Set<string>();
@@ -3670,7 +3691,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelName: string } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveModel(document, webviewPanel.webview, payload, activeStage));
+                this.remove(document, webviewPanel.webview, panelKey, { modelNames: [payload.modelName] }));
             }
             break;
           }
@@ -3678,7 +3699,35 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelNames: string[] } }).payload;
             if (payload && Array.isArray(payload.modelNames) && payload.modelNames.length > 0) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveModels(document, webviewPanel.webview, payload, activeStage));
+                this.remove(document, webviewPanel.webview, panelKey, { modelNames: payload.modelNames }));
+            }
+            break;
+          }
+          case 'removeItems': {
+            const payload = (message as { payload?: unknown }).payload;
+            const itemsError = validateRemoveItemsPayload(payload);
+            if (itemsError) {
+              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to remove the selection: ${itemsError}` } });
+              break;
+            }
+            await this.queueEdit(panelKey, () =>
+              this.remove(document, webviewPanel.webview, panelKey, payload as RemoveItemsMessage['payload']));
+            break;
+          }
+          case 'undoRemoval': {
+            const payload = (message as { payload?: unknown }).payload;
+            if (validateRemovalId(payload)) {
+              await this.queueEdit(panelKey, () => this.undoRemoval(document, webviewPanel.webview, panelKey, payload.id));
+            }
+            break;
+          }
+          case 'deleteRemovedFiles': {
+            const payload = (message as { payload?: unknown }).payload;
+            const removal = this.removals.get(panelKey);
+            // Not queued: the question waits for an answer, and the delete takes its own turn in the queue.
+            if (validateRemovalId(payload) && removal?.id === payload.id && removal.files.length > 0) {
+              this.removals.delete(panelKey);
+              await this.offerFileDeletion(document, removal.files);
             }
             break;
           }
@@ -3686,7 +3735,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: RelationshipKey }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveRelationship(document, webviewPanel.webview, payload, activeStage));
+                this.remove(document, webviewPanel.webview, panelKey, { relationships: [payload] }));
             }
             break;
           }
@@ -3694,7 +3743,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { relationships: RelationshipKey[] } }).payload;
             if (payload && Array.isArray(payload.relationships) && payload.relationships.length > 0) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveRelationships(document, webviewPanel.webview, payload, activeStage));
+                this.remove(document, webviewPanel.webview, panelKey, { relationships: payload.relationships }));
             }
             break;
           }
@@ -4348,7 +4397,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { id: string } }).payload;
             if (payload && typeof payload.id === 'string') {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveAnnotations(document, webviewPanel.webview, { ids: [payload.id] }));
+                this.remove(document, webviewPanel.webview, panelKey, { annotationIds: [payload.id] }));
             }
             break;
           }
@@ -4356,7 +4405,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { ids: string[] } }).payload;
             if (payload && Array.isArray(payload.ids) && payload.ids.length > 0) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveAnnotations(document, webviewPanel.webview, payload));
+                this.remove(document, webviewPanel.webview, panelKey, { annotationIds: payload.ids }));
             }
             break;
           }
@@ -4371,6 +4420,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     );
 
     const changeSubscription = vscode.workspace.onDidChangeTextDocument(async (e) => {
+      // Any change to the diagram after a removal: the toast's Undo would rewind that change instead.
+      if (e.contentChanges.length > 0 && e.document.uri.toString() === document.uri.toString()) this.withdrawRemoval(panelKey);
       // Cmd+Z / Cmd+Shift+Z on the canvas is VS Code's own undo, not the
       // toolbar's message: it rewinds the domain file and the model files the
       // edit wrote in memory only. Flush them as the toolbar's Undo does.
@@ -6095,6 +6146,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         onApplied: () => {
           at.applied = true;
           at.stage = 'save';
+          // Also where the diagram's own text stays the same (a column edit): the undo step is this edit's now.
+          this.withdrawRemoval(document.uri.toString());
           options.onApplied?.();
         },
       });
@@ -8826,6 +8879,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     // Only this panel's entry: another canvas of the same file may have replaced it.
     if (this.openPanels.get(panelKey)?.webview === webview) {
       this.openPanels.delete(panelKey);
+      this.removals.delete(panelKey);
       // The canvas it replaced is still open: it is the file's canvas again, with what it holds (`unstoredPositions`).
       const back = displaced.pop();
       if (back) this.openPanels.set(panelKey, back);
@@ -10057,19 +10111,56 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  /** Single-model removal — thin wrapper over the batch handler. */
-  private async handleRemoveModel(
+  /**
+   * Remove what the user picked on the canvas, at once and without asking:
+   * tables, then notes, then relationships, each kind one edit. Then the
+   * canvas's toast says what went, with Undo and, for tables whose files are
+   * still in the library, Delete File Too… (`itemsRemoved`). Runs in the
+   * canvas's edit queue.
+   *
+   * On the physical stage only notes can go, and Undo is not offered there
+   * (it would rewind the logical document under a derived view).
+   */
+  private async remove(
     document: vscode.TextDocument,
     webview: vscode.Webview,
-    payload: { modelName: string },
-    stage: 'logical',
+    panelKey: string,
+    items: Partial<RemoveItemsMessage['payload']>,
   ): Promise<void> {
-    return this.handleRemoveModels(
-      document,
-      webview,
-      { modelNames: [payload.modelName] },
-      stage,
-    );
+    const stage = 'logical' as const;
+    const tables = items.modelNames?.length ? await this.handleRemoveModels(document, webview, { modelNames: items.modelNames }, stage) : undefined;
+    const notes = items.annotationIds?.length ? await this.handleRemoveAnnotations(document, webview, { ids: items.annotationIds }) : 0;
+    const relationships = items.relationships?.length ? await this.handleRemoveRelationships(document, webview, { relationships: items.relationships }, stage) : [];
+    const steps = (tables ? 1 : 0) + (notes > 0 ? 1 : 0) + (relationships.length > 0 ? 1 : 0);
+    const removedNothing = steps === 0 || (tables !== undefined && tables.names.length === 0 && steps === 1);
+    if (removedNothing || this.openPanels.get(panelKey)?.activeStage === 'physical') return;
+    const removal: Removal = { id: ++this.lastRemovalId, steps, files: tables?.files ?? [] };
+    this.removals.set(panelKey, removal);
+    this.post(webview, {
+      type: 'itemsRemoved',
+      payload: { id: removal.id, message: removedMessage({ tables: tables?.names ?? [], relationships, notes, withTables: tables?.relationships ?? 0 }), files: removal.files.length },
+    } satisfies ItemsRemovedMessage);
+  }
+
+  /** Take the removal toast off the canvas: a later change means its Undo would rewind that change instead. */
+  private withdrawRemoval(panelKey: string): void {
+    const webview = this.openPanels.get(panelKey)?.webview;
+    if (this.removals.delete(panelKey) && webview) {
+      this.post(webview, { type: 'itemsRemoved', payload: null } satisfies ItemsRemovedMessage);
+    }
+  }
+
+  /** The removal toast's Undo: one VS Code undo for each edit the removal was, unless the diagram has changed since. */
+  private async undoRemoval(document: vscode.TextDocument, webview: vscode.Webview, panelKey: string, id: number): Promise<void> {
+    const removal = this.removals.get(panelKey);
+    if (removal?.id !== id) {
+      this.post(webview, { type: 'canvasNotice', payload: { message: REMOVAL_UNDO_GONE } } satisfies CanvasNoticeMessage);
+      return;
+    }
+    this.removals.delete(panelKey);
+    for (let step = 0; step < removal.steps; step++) {
+      await this.handleUndoRedo('undo', document, webview, panelKey);
+    }
   }
 
   /**
@@ -10080,18 +10171,18 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * same helper in both the V5 and V4 arms. Produces one WorkspaceEdit (one
    * undo step, one save) regardless of how many models are deleted.
    *
-   * In V5, after the domain is updated, prompts the user once to optionally
-   * delete the underlying logical-models/*.yml files for any names that exist
-   * on disk. Singular/plural copy is chosen automatically.
+   * Returns the names it took off the diagram and, in V5, those whose table
+   * files are still in the library (the toast's Delete File Too…); undefined
+   * when nothing was written.
    */
   private async handleRemoveModels(
     document: vscode.TextDocument,
     webview: vscode.Webview,
     payload: { modelNames: string[] },
     stage: 'logical',
-  ): Promise<void> {
+  ): Promise<{ names: string[]; files: Array<string | TableId>; relationships: number } | undefined> {
     const namesSet = new Set(payload.modelNames);
-    if (namesSet.size === 0) return;
+    if (namesSet.size === 0) return undefined;
     // A relationship spelling a removed model in another case goes with it (#133 L4).
     const namesLower = new Set(payload.modelNames.map((n) => n.toLowerCase()));
     const isSingle = namesSet.size === 1;
@@ -10119,6 +10210,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         // comparison ghost, a stale selection) must never put its table
         // file up for deletion (#389).
         const removedNames = new Set<string>();
+        // The diagram file's own relationships that go with them (a DBML diagram keeps none).
+        let removedLinks = 0;
         const success = await this.applySubjectAreaEdit(
           document,
           (sec, p) => {
@@ -10131,6 +10224,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             sec.relationships = relationships.filter(
               (rel) => !namesLower.has(String(rel.fromModel).toLowerCase()) && !namesLower.has(String(rel.toModel).toLowerCase()),
             );
+            removedLinks = this.isDbmlDocument(document) ? 0 : relationships.length - (sec.relationships as unknown[]).length;
 
             pruneViewConfigForRemovedTables(p, namesSet, subjectAreaStorageOf(document.uri.fsPath) === 'dbml');
           },
@@ -10139,101 +10233,35 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 
         if (!success) {
           webview.postMessage({ type: 'error', payload: { message: `Failed to remove ${errorLabel}.` } });
-          return;
+          return undefined;
         }
 
         this.selectorsService.scheduleRegenerate();
 
-        // Single batched prompt for any underlying table files. A `.dbml`
-        // table's file goes with its relationships and every use line that
-        // names it, in diagrams and relationships files (D16).
         // Told apart by identity, each table is offered by its own file and deleted by its identity.
         const offered: Array<string | TableId> = removedTables
           ? removedTables
             .filter(({ text }) => removedNames.has(text))
             .flatMap(({ table: t }): Array<string | TableId> => (t.id ? [t.id] : this.tableLibraryService.tableExists(t.name) ? [t.name] : []))
           : [...removedNames].filter((name) => this.tableLibraryService.tableExists(name));
-        const offeredFile = (t: string | TableId): string => (typeof t === 'string' ? this.tableLibraryService.tablePath(t) : this.tableLibraryService.findTableById(t)!.filePath);
-        const filesToOffer = offered.map((t) => (typeof t === 'string' ? t : t.name));
-        if (filesToOffer.length > 0) {
-          const fileIsSingle = filesToOffer.length === 1;
-          const dbmlTables = offered.filter((t) => this.tableLibraryService.tableStorage(t) === 'dbml');
-          const cascade = dbmlTables.length > 0 ? this.describeDbmlDeleteCascade(dbmlTables) : '';
-          const prompt = fileIsSingle
-            ? `Removed "${filesToOffer[0]}" from this diagram. It stays in the Table Library for other diagrams. Delete its table file too?${cascade}`
-            : `Removed ${filesToOffer.length} tables from this diagram. They stay in the Table Library for other diagrams. Delete their table files too?${cascade}`;
-          const deleteLabel = fileIsSingle ? 'Delete Table File' : 'Delete Table Files';
-          const keepLabel = fileIsSingle ? 'Keep File' : 'Keep Files';
-          const panelKey = document.uri.toString();
-          void vscode.window
-            // VS Code draws the first button as the main one: that is the one that deletes nothing.
-            .showInformationMessage(prompt, keepLabel, deleteLabel)
-            .then(async (choice) => {
-              if (choice !== deleteLabel) return;
-              // Captured before the delete: afterwards the folder is unknowable.
-              const filePaths = offered.map(offeredFile);
-              const shownPaths = offered.map((t) => (typeof t === 'string' ? this.libraryRelativePath(t) : this.tableLibraryService.libraryRelativePath(offeredFile(t))));
-              const deleteFiles = async (): Promise<void> => {
-                // A DBML table: the D16 cascade, one WorkspaceEdit through applyFileWrites.
-                if (offered.some((t) => this.tableLibraryService.tableStorage(t) === 'dbml')) {
-                  let result: { ok: boolean; unrestored: string[] };
-                  try {
-                    // In this canvas's queue, anchored on its diagram while it is open:
-                    // Cmd+Z here then rewinds the delete before the remove (#274).
-                    result = await this.runQueued(panelKey, () =>
-                      this.deleteTablesWithCascade(offered, this.deleteOriginOf(document)));
-                  } catch (err) {
-                    void vscode.window.showErrorMessage(`Could not delete ${shownPaths.join(', ')}: ${err instanceof Error ? err.message : String(err)}`);
-                    return;
-                  }
-                  if (result.ok) {
-                    vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
-                    return;
-                  }
-                  // Files left half-deleted: the reconcile's modal names them, and "nothing was deleted" would contradict it.
-                  if (result.unrestored.length > 0) return;
-                  const again = await vscode.window.showErrorMessage(tableFileDeleteFailedMessage(shownPaths), 'Try Again');
-                  if (again === 'Try Again') await deleteFiles();
-                  return;
-                }
-                // Delete through one WorkspaceEdit (applyFileWrites, D23) so VS Code
-                // snapshots the files and the deletion is undoable, rather than a
-                // bare unlink; a partial apply is put back before anything is said.
-                // Anchored on this canvas's diagram like the DBML cascade (#274).
-                const deleted = await this.runQueued(panelKey, () =>
-                  this.deleteTableFilesFromCanvas(filePaths, this.deleteOriginOf(document)));
-                if (deleted.ok) {
-                  vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
-                  return;
-                }
-                // Files the reconcile could not put back are named in its modal; "nothing was deleted" would contradict it.
-                if (deleted.unrestored.length > 0) return;
-                // applyEdit gives no reason, so none is guessed (#205); the reconcile put every file back.
-                const choice = await vscode.window.showErrorMessage(
-                  tableFileDeleteFailedMessage(shownPaths),
-                  'Try Again',
-                  ...(fileIsSingle ? ['Reveal in Explorer'] : []),
-                );
-                if (choice === 'Try Again') await deleteFiles();
-                if (choice === 'Reveal in Explorer') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(filePaths[0]));
-              };
-              await deleteFiles();
-            });
-        }
-        return;
+        return { names: [...removedNames], files: offered, relationships: removedLinks };
       }
 
       // V4: legacy inline path
-      await this.applySubjectAreaEdit(
+      const removedInline: string[] = [];
+      let removedLinks = 0;
+      const applied = await this.applySubjectAreaEdit(
         document,
         (sec, p) => {
           const models = (sec.models ?? []) as Array<Record<string, unknown>>;
+          removedInline.splice(0, removedInline.length, ...models.map((m) => m.name as string).filter((name) => namesSet.has(name)));
           sec.models = models.filter((m) => !namesSet.has(m.name as string));
 
           const relationships = (sec.relationships ?? []) as Array<Record<string, unknown>>;
           sec.relationships = relationships.filter(
             (rel) => !namesLower.has(String(rel.fromModel).toLowerCase()) && !namesLower.has(String(rel.toModel).toLowerCase()),
           );
+          removedLinks = relationships.length - (sec.relationships as unknown[]).length;
 
           pruneViewConfigForRemovedTables(p, namesSet);
         },
@@ -10244,12 +10272,81 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           onSuccess: () => this.selectorsService.scheduleRegenerate(),
         },
       );
+      return applied ? { names: removedInline, files: [], relationships: removedLinks } : undefined;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${errorLabel} failed: ${message}`, err);
       recordHandlerFailure('model', err, 'removeModel');
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${errorLabel}`, title: isSingle ? 'Removing the table' : 'Removing the tables' });
+      return undefined;
     }
+  }
+
+  /**
+   * The removal toast's Delete File Too…: ask once, saying what goes with
+   * the files, then delete them. A `.dbml` table's file goes with its
+   * relationships and every use line that names it, in diagrams and
+   * relationships files (D16).
+   */
+  private async offerFileDeletion(document: vscode.TextDocument, removed: ReadonlyArray<string | TableId>): Promise<void> {
+    // A file may have gone since the toast showed (deleted in the sidebar, a branch switch).
+    const offered = removed.filter((t) => (typeof t === 'string' ? this.tableLibraryService.tableExists(t) : this.tableLibraryService.findTableById(t) !== undefined));
+    if (offered.length === 0) return;
+    const offeredFile = (t: string | TableId): string => (typeof t === 'string' ? this.tableLibraryService.tablePath(t) : this.tableLibraryService.findTableById(t)!.filePath);
+    const filesToOffer = offered.map((t) => (typeof t === 'string' ? t : t.name));
+    const fileIsSingle = filesToOffer.length === 1;
+    const dbmlTables = offered.filter((t) => this.tableLibraryService.tableStorage(t) === 'dbml');
+    const question = deleteFilesQuestion(filesToOffer, dbmlTables.length > 0 ? this.describeDbmlDeleteCascade(dbmlTables) : '');
+    const panelKey = document.uri.toString();
+    if (await vscode.window.showWarningMessage(question.message, { modal: true, detail: question.detail }, question.confirm) !== question.confirm) return;
+    // Captured before the delete: afterwards the folder is unknowable.
+    const filePaths = offered.map(offeredFile);
+    const shownPaths = offered.map((t) => (typeof t === 'string' ? this.libraryRelativePath(t) : this.tableLibraryService.libraryRelativePath(offeredFile(t))));
+    const deleteFiles = async (): Promise<void> => {
+      // A DBML table: the D16 cascade, one WorkspaceEdit through applyFileWrites.
+      if (offered.some((t) => this.tableLibraryService.tableStorage(t) === 'dbml')) {
+        let result: { ok: boolean; unrestored: string[] };
+        try {
+          // In this canvas's queue, anchored on its diagram while it is open:
+          // Cmd+Z here then rewinds the delete before the remove (#274).
+          result = await this.runQueued(panelKey, () =>
+            this.deleteTablesWithCascade(offered, this.deleteOriginOf(document)));
+        } catch (err) {
+          void vscode.window.showErrorMessage(`Could not delete ${shownPaths.join(', ')}: ${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+        if (result.ok) {
+          vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
+          return;
+        }
+        // Files left half-deleted: the reconcile's modal names them, and "nothing was deleted" would contradict it.
+        if (result.unrestored.length > 0) return;
+        const again = await vscode.window.showErrorMessage(tableFileDeleteFailedMessage(shownPaths), 'Try Again');
+        if (again === 'Try Again') await deleteFiles();
+        return;
+      }
+      // Delete through one WorkspaceEdit (applyFileWrites, D23) so VS Code
+      // snapshots the files and the deletion is undoable, rather than a
+      // bare unlink; a partial apply is put back before anything is said.
+      // Anchored on this canvas's diagram like the DBML cascade (#274).
+      const deleted = await this.runQueued(panelKey, () =>
+        this.deleteTableFilesFromCanvas(filePaths, this.deleteOriginOf(document)));
+      if (deleted.ok) {
+        vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
+        return;
+      }
+      // Files the reconcile could not put back are named in its modal; "nothing was deleted" would contradict it.
+      if (deleted.unrestored.length > 0) return;
+      // applyEdit gives no reason, so none is guessed (#205); the reconcile put every file back.
+      const choice = await vscode.window.showErrorMessage(
+        tableFileDeleteFailedMessage(shownPaths),
+        'Try Again',
+        ...(fileIsSingle ? ['Reveal in Explorer'] : []),
+      );
+      if (choice === 'Try Again') await deleteFiles();
+      if (choice === 'Reveal in Explorer') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(filePaths[0]));
+    };
+    await deleteFiles();
   }
 
   /**
@@ -10484,16 +10581,6 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     });
   }
 
-  /** Single-relationship removal — thin wrapper over the batch handler. */
-  private async handleRemoveRelationship(
-    document: vscode.TextDocument,
-    webview: vscode.Webview,
-    payload: RelationshipKey,
-    stage: 'logical',
-  ): Promise<void> {
-    return this.handleRemoveRelationships(document, webview, { relationships: [payload] }, stage);
-  }
-
   /**
    * Batch-remove one or more relationships in a single document edit — one
    * WorkspaceEdit (one undo step, one save, one webview refresh) regardless of
@@ -10506,14 +10593,14 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     webview: vscode.Webview,
     payload: { relationships: RelationshipKey[] },
     stage: 'logical',
-  ): Promise<void> {
+  ): Promise<RelationshipKey[]> {
     const keys = payload.relationships.filter(
       (k): k is RelationshipKey =>
         !!k &&
         typeof k.fromModel === 'string' && typeof k.fromColumn === 'string' &&
         typeof k.toModel === 'string' && typeof k.toColumn === 'string',
     );
-    if (keys.length === 0) return;
+    if (keys.length === 0) return [];
     const label = keys.length === 1 ? 'relationship' : 'relationships';
 
     try {
@@ -10523,11 +10610,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         document, webview, { kind: 'remove', keys }, stage, `Failed to remove ${label}.`,
       );
       if (written?.home === 'library') this.noteDiagramsStillDrawing(document, keys);
+      return written ? keys : [];
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${label} failed: ${message}`, err);
       this.recordRelationshipFailure(err);
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${label}`, title: `Removing the ${label}` });
+      return [];
     }
   }
 
@@ -10775,27 +10864,31 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     document: vscode.TextDocument,
     webview: vscode.Webview,
     payload: { ids: string[] },
-  ): Promise<void> {
+  ): Promise<number> {
     const ids = new Set(payload.ids.filter((id): id is string => typeof id === 'string'));
-    if (ids.size === 0) return;
+    if (ids.size === 0) return 0;
+    let removed = 0;
     const label = ids.size === 1 ? 'annotation' : 'annotations';
 
     try {
-      await this.applySubjectAreaEdit(
+      const applied = await this.applySubjectAreaEdit(
         document,
         (_section, parsed) => {
           const vc = (parsed.viewConfig ?? {}) as Record<string, unknown>;
           const annotations = (vc.annotations ?? []) as Array<Record<string, unknown>>;
           vc.annotations = annotations.filter((a) => !ids.has(a.id as string));
+          removed = annotations.length - (vc.annotations as unknown[]).length;
           parsed.viewConfig = vc;
         },
         { webview, stage: 'logical', errorLabel: `Failed to remove ${label}.` },
       );
+      return applied ? removed : 0;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${label} failed: ${msg}`, err);
       recordHandlerFailure('annotation', err);
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${label}`, title: ids.size === 1 ? 'Removing the note' : 'Removing the notes' });
+      return 0;
     }
   }
 
