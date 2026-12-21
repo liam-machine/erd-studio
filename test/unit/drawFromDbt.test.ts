@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { describeDraftNotice, NO_DBT_MODELS_MESSAGE } from '../../src/commands/drawFromDbt';
+import { describeDraftNotice } from '../../src/commands/drawFromDbt';
 
 describe('describeDraftNotice', () => {
   it('says nothing when every chosen model was drawn', () => {
@@ -33,11 +33,4 @@ describe('describeDraftNotice', () => {
     });
     expect(notice).toBe('Skipped b, c, d and 1 more: disabled in dbt, missing columns, or a name ERD Studio cannot use.');
   });
-});
-
-it('the empty-project message says how to get models', () => {
-  expect(NO_DBT_MODELS_MESSAGE).toContain('columns:');
-  expect(NO_DBT_MODELS_MESSAGE).toContain('.yml');
-  // Running dbt adds no columns the yml lacks (#110), so it must not be the advice.
-  expect(NO_DBT_MODELS_MESSAGE).not.toContain('dbt parse');
 });

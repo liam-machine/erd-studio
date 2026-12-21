@@ -82,7 +82,7 @@ describe('the keys on both sides of the contract', () => {
     const worker = fs.readFileSync(path.join(REPO_ROOT, 'telemetry/src/index.js'), 'utf8');
     const block = worker.slice(worker.indexOf("'dbtLookLongerFound',"), worker.indexOf('];', worker.indexOf("'dbtLookLongerFound',")));
     expect([...block.matchAll(/'(host\w+)'/g)].map((m) => m[1])).toEqual([...HOST_WAIT_FEATURES, ...Object.values(HOST_HELD_FEATURES)]);
-    expect(FEATURES.slice(FEATURES.indexOf('slowOpenOutsidePageOver10s') + 1)).toEqual(Object.values(HOST_HELD_FEATURES));
+    expect(FEATURES.slice(FEATURES.indexOf('drawNoModelsCatalogHasColumns') + 1)).toEqual(Object.values(HOST_HELD_FEATURES));
   });
 
   it('an oversized day keeps them', () => {

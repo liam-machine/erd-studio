@@ -940,6 +940,12 @@ export const FEATURES = [
   'slowOpenScriptOver10s',
   'slowOpenMountOver10s',
   'slowOpenOutsidePageOver10s',
+  // Which project Import from dbt found nothing to draw in (#449), beside the
+  // drawNoModels total: models but none listing its columns (and, with it,
+  // whether catalog.json has columns for at least one), or no models at all.
+  'drawNoModelsNoColumns',
+  'drawNoModelsEmpty',
+  'drawNoModelsCatalogHasColumns',
   // #450: which kind of ERD Studio work held the host, one per hostBusyErd* hold
   // over 5 s (hostHeldFeature); hostHeldUnclear when the work that overlapped it
   // covered under half. Never a span's name, a path or a time. Kept by the trim

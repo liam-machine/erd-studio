@@ -3212,7 +3212,7 @@ describe('erdStudio.drawFromDbt', () => {
     expect(fs.existsSync(path.join(root, 'selectors.yml'))).toBe(false);
   });
 
-  it('says how to get models when dbt has none to draw', async () => {
+  it('says the project has no models, and offers another start, when dbt has none (#449)', async () => {
     fs.rmSync(path.join(root, 'models'), { recursive: true, force: true });
     fs.rmSync(path.join(root, 'target'), { recursive: true, force: true });
     await activate(context);
@@ -3222,7 +3222,7 @@ describe('erdStudio.drawFromDbt', () => {
     await vscode.commands.executeCommand('erdStudio.drawFromDbt');
 
     expect(quickPick).not.toHaveBeenCalled();
-    expect(info).toHaveBeenCalledWith(expect.stringContaining('columns:'));
+    expect(info).toHaveBeenCalledWith('This dbt project has no models yet, so there is nothing to import.', 'More ways to start…');
   });
 });
 

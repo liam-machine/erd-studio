@@ -27,10 +27,17 @@
  *     failure this function exists to prevent.
  *
  *   node scripts/release.mjs changelog --version <v> [--date YYYY-MM-DD] [--changelog <file>]
- *                                      [--pr-title <title>] [--pr-number <n>]
+ *                                      [--pr-title <title>] [--pr-number <n>] [--base <file>]
  *     Rewrites CHANGELOG.md for the release. A `## Unreleased` heading is renamed to the
  *     version heading; otherwise a new section is inserted from the PR title (which is
- *     also read from the PR_TITLE / PR_NUMBER environment variables).
+ *     also read from the PR_TITLE / PR_NUMBER environment variables). With `--base`, it
+ *     first runs the check below, and writes nothing when that fails.
+ *
+ *   node scripts/release.mjs check-changelog --base <file> [--changelog <file>]
+ *     Fails (exit 1) when a note that is not in <file>, the changelog as the last release
+ *     left it, sits under a version that is already out. Git does that quietly when a branch
+ *     that still says `## Unreleased` merges into one where the release renamed the heading
+ *     (2.0.21's notes were published as 2.0.20's, #447). ci.yml runs it on every pull request.
  *
  *   node scripts/release.mjs check-prerelease --version <v> --marketplace-json <file>
  *                                            [--changelog <file>]
@@ -396,6 +403,61 @@ export function prereleaseNotes(changelog, version) {
   return `${header}\n\n${body}\n`;
 }
 
+/**
+ * The `- ` notes of a changelog with the `## ` heading each sits under. `key` identifies a
+ * note across versions of the file: its bold opening, so rewording the rest of a released
+ * note does not make it a new one, else the whole line.
+ */
+function changelogNotes(content) {
+  const notes = [];
+  let heading = null;
+  for (const raw of String(content ?? '').split('\n')) {
+    const line = raw.trimEnd();
+    if (line.startsWith('## ')) {
+      heading = line.slice(3).trim();
+    } else if (heading !== null && line.startsWith('- ')) {
+      notes.push({ heading, line, key: /^- \*\*.+?\*\*/.exec(line)?.[0] ?? line });
+    }
+  }
+  return notes;
+}
+
+/**
+ * The notes of `content` that `base` (the changelog as the last release left it) does not
+ * have, and that sit under a released version instead of `## Unreleased`. A note that only
+ * moved between sections is not new. `version`, the release being made, may already have
+ * its own section. An `## Unreleased` heading elsewhere does not make them right: a branch
+ * cut before the last release can still file its note under it.
+ */
+export function misfiledChangelogNotes(content, base, { version } = {}) {
+  const known = new Set(changelogNotes(base).map((note) => note.key));
+  return changelogNotes(content).filter(
+    (note) =>
+      !known.has(note.key) && !/^Unreleased\b/.test(note.heading) && !(version && note.heading.split(/\s/)[0] === version),
+  );
+}
+
+/** Prints what is misfiled and how to put it right; true when nothing is. */
+function reportMisfiledNotes(content, baseFile, { version, annotate }) {
+  if (typeof baseFile !== 'string' || !fs.existsSync(baseFile)) {
+    console.error(`${annotate ? '::error::' : 'error: '}--base must name the changelog of the last release (got ${baseFile})`);
+    return false;
+  }
+  const misfiled = misfiledChangelogNotes(content, fs.readFileSync(baseFile, 'utf8'), { version });
+  if (misfiled.length === 0) {
+    return true;
+  }
+  console.error(
+    `${annotate ? '::error file=CHANGELOG.md::' : 'error: '}CHANGELOG.md has ${misfiled.length} new note(s) under a version ` +
+      'that is already released. Move them under a "## Unreleased" heading above the newest version.',
+  );
+  for (const { heading, line } of misfiled) {
+    console.error(`  under "${heading}": ${line.length > 110 ? `${line.slice(0, 109)}…` : line}`);
+  }
+  console.error('See docs/dev/releasing.md, "Notes under a released version".');
+  return false;
+}
+
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -628,6 +690,9 @@ export function main(argv = process.argv.slice(2), env = process.env) {
     }
     const changelogPath = args.changelog ?? path.join(cwd, 'CHANGELOG.md');
     const existing = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : '# Changelog\n';
+    if (args.base !== undefined && !reportMisfiledNotes(existing, args.base, { version, annotate: env.GITHUB_ACTIONS === 'true' })) {
+      return 1;
+    }
     const updated = updateChangelog(existing, {
       version,
       date: typeof args.date === 'string' ? args.date : isoDate(),
@@ -640,6 +705,15 @@ export function main(argv = process.argv.slice(2), env = process.env) {
     } else {
       console.error(`${path.relative(cwd, changelogPath)} already has an entry for v${version}`);
     }
+    return 0;
+  }
+
+  if (command === 'check-changelog') {
+    const changelogPath = args.changelog ?? path.join(cwd, 'CHANGELOG.md');
+    if (!reportMisfiledNotes(fs.readFileSync(changelogPath, 'utf8'), args.base, { annotate: env.GITHUB_ACTIONS === 'true' })) {
+      return 1;
+    }
+    console.error('No new note sits under a released version');
     return 0;
   }
 
@@ -661,7 +735,7 @@ export function main(argv = process.argv.slice(2), env = process.env) {
     return 0;
   }
 
-  console.error('Usage: release.mjs <next-version|check-prerelease|prerelease-notes|changelog|notes> [options]');
+  console.error('Usage: release.mjs <next-version|check-prerelease|prerelease-notes|changelog|check-changelog|notes> [options]');
   return 1;
 }
 

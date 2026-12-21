@@ -730,6 +730,8 @@ describe('allowlists agree with the Worker', () => {
       // #442: the page the user's Reload made, and the "ERD Studio was updated" page.
       'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
       'slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s',
+      // #449: which project Import from dbt found nothing to draw in.
+      'drawNoModelsNoColumns', 'drawNoModelsEmpty', 'drawNoModelsCatalogHasColumns',
       // #450: which kind of work held the host for over 5 s.
       'hostHeldByOpen', 'hostHeldByEdit', 'hostHeldByLibrary', 'hostHeldByDbtYml', 'hostHeldByManifest', 'hostHeldByCatalog',
       'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',
@@ -839,6 +841,8 @@ describe('allowlists agree with the Worker', () => {
       // #442: the page the user's Reload made, and the "ERD Studio was updated" page.
       'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
       'slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s',
+      // #449: which project Import from dbt found nothing to draw in.
+      'drawNoModelsNoColumns', 'drawNoModelsEmpty', 'drawNoModelsCatalogHasColumns',
       // #450: which kind of work held the host for over 5 s.
       'hostHeldByOpen', 'hostHeldByEdit', 'hostHeldByLibrary', 'hostHeldByDbtYml', 'hostHeldByManifest', 'hostHeldByCatalog',
       'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',

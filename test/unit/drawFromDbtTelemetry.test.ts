@@ -70,7 +70,7 @@ describe('Import from dbt telemetry', () => {
     draft.models = [];
     const feature = vi.spyOn(telemetry, 'feature');
     await expect(drawFromDbt(deps())).resolves.toBeUndefined();
-    expect(feature.mock.calls.map((c) => c[0])).toEqual(['drawStarted', 'drawNoModels']);
+    expect(feature.mock.calls.map((c) => c[0])).toEqual(['drawStarted', 'drawNoModels', 'drawNoModelsEmpty']);
   });
 
   it('counts a closed model picker', async () => {

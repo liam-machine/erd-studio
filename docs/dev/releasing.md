@@ -40,6 +40,14 @@ Every released artifact follows [SemVer 2.0](https://semver.org), `MAJOR.MINOR.P
 - Never unpublish or overwrite a published version. Fix forward with a new PATCH, and `npm deprecate` a bad release.
 - The Confluence app pins exact versions and bumps them deliberately in `erd-studio-pro` (after its pixel-compare harness and backend tests). An npm release here does not change the live app by itself.
 
+### Notes under a released version
+
+A branch that has not had `main`'s last `[deploy]` bump merged into it still says `## Unreleased` over notes that are already out. Merging it can be clean and wrong: Git keeps the released heading and puts the new notes under it. 2.0.21's notes went out as 2.0.20's that way (#447), so sync `main` into `develop` after every release.
+
+`node scripts/release.mjs check-changelog` catches it by comparing `CHANGELOG.md` with the one in the last `chore: bump version … [deploy]` commit: a note that is new since then must be under `## Unreleased`. Moving a note between versions passes, and so does rewording one after its bold opening. It runs in two places:
+- the `changelog` job of `ci.yml`, on every pull request. Fix it on the branch: merge `main` (or `develop`) in and move the listed notes under a `## Unreleased` heading above the newest version;
+- `deploy.yml`, before the bump is committed or the extension published (the telemetry Worker may already be deployed). Move the notes in a PR to `main`, then use **Re-run all jobs** on the failed run: a changelog-only PR starts no release, and **Re-run failed jobs** would test the old commit again.
+
 ## Pre-releases (opt-in)
 
 `.github/workflows/prerelease.yml` publishes a branch to the Marketplace and Open VSX **pre-release channel**: only people who click **Switch to Pre-Release Version** on ERD Studio in the Extensions view get it; everyone else stays on the stable release. Use it to put a big, risky change (the 2.0 native-DBML storage, PR #226) in front of early adopters before it merges. Everyday changes do not need it.

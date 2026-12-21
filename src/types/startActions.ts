@@ -299,6 +299,18 @@ export function parseStartPickArgs(arg: unknown): Exclude<StartSurface, 'welcome
   return from === 'walkthrough' || from === 'sidebar' ? from : undefined;
 }
 
+/**
+ * {@link START_COMMAND}'s argument for a message whose own start came to nothing
+ * (Import from dbt with nothing to draw): the starts other than the folder's
+ * suggestion, as the {@link MORE_STARTS_LABEL} link offers, from no surface that
+ * is counted.
+ */
+export const OTHER_STARTS_ARG = { others: true } as const;
+
+export function isOtherStartsArg(arg: unknown): boolean {
+  return typeof arg === 'object' && arg !== null && (arg as Record<string, unknown>).others === true;
+}
+
 /** A `command:` link for a walkthrough step or welcome view: runs {@link START_COMMAND} with `{ action, from }`. */
 export function startCommandLink(action: StartAction, from: Exclude<StartSurface, 'welcome'>): string {
   return `command:${START_COMMAND}?${encodeURIComponent(JSON.stringify([{ action, from }]))}`;
