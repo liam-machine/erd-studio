@@ -8,30 +8,38 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **New Diagram and New Table are always in sight in the sidebar.** The **+** on Diagrams and Table Library used to appear only while you pointed at the heading.
+- **Compare says what differs in plain words.** Its summary labels are no longer cut off, and a table with differences now says how many ("6 differences") instead of "matched" with a green dot.
+- **Removing a table from a diagram no longer suggests deleting its file.** The question afterwards now has **Keep File** as its main button, with **Delete Table File** beside it.
+- **Add Existing Tables is simpler without dbt.** The "Logical" badge on every row and the filter with one choice are gone from projects that don't use dbt.
+
+### Fixed
+
+- **Clicking a table no longer hides it behind its own detail panel.** When the panel would cover the table, the canvas slides sideways just far enough to keep it in sight. The zoom stays as it was.
+- **Changing several columns at once is one undo step.** Deleting ticked columns, or setting their key or data type together, used to need one undo per column.
+- **"This project has N ERD Studio diagrams" goes away once you open a diagram.** It used to stay over the diagram you had just opened.
+- **The empty diagram's AI hint names the right tab.** It said "Welcome panel"; the tab is called ERD Studio Tour.
+
 ## 2.0.22 — 2026-12-21
 
 ### Added
 
 - **Import from dbt can draw from `catalog.json` when no model lists its columns.** If `dbt docs generate` has written your warehouse's columns to `target/catalog.json`, the message now offers **Draw from catalog**: a draft of your models with their real columns and types, which says when the file was written. **Add Tables from dbt** on a diagram offers the same. A project where some models list their columns imports as before. (#449)
 
+### Fixed
+
+- With no diagram open, a change to dbt's `manifest.json` no longer shows "dbt manifest updated. Graphs refreshed…", which also appeared when the file had been deleted or was half written. (#450)
+- **Import from dbt with nothing to draw now says why, and what to do next.** It used to say "No dbt models with columns found" with no button, whatever the reason. It now says how many models it found and that none lists its columns in a schema `.yml` file, or that the project has no models yet (or only disabled ones), with **dbt Guide** (which has a new section on listing columns) and **More ways to start…**. The import guide's dbt section says which tables are drawn. (#449)
+
 ### Changed
 
 - **Usage telemetry says why Import from dbt found nothing to draw.** Beside `drawNoModels`: `drawNoModelsNoColumns` (there are models, none listing its columns), `drawNoModelsEmpty` (no models) and `drawNoModelsCatalogHasColumns` (`catalog.json` has columns for some). Fixed keys only, never a model name or a number of models. (#449)
-- **New Diagram and New Table are always in sight in the sidebar.** The **+** on Diagrams and Table Library used to appear only while you pointed at the heading.
-- **Compare says what differs in plain words.** Its summary labels are no longer cut off, and a table with differences now says how many ("6 differences") instead of "matched" with a green dot.
-- **Removing a table from a diagram no longer suggests deleting its file.** The question afterwards now has **Keep File** as its main button, with **Delete Table File** beside it.
-- **Add Existing Tables is simpler without dbt.** The "Logical" badge on every row and the filter with one choice are gone from projects that don't use dbt.
 - **Less work beside dbt.** A dbt run no longer makes ERD Studio read every diagram again to check `selectors.yml`, unless a diagram has tables whose name two schema folders share. A diagram, table or layer that changes is still checked. (#450)
 - Usage telemetry counts which kind of ERD Studio work held VS Code for more than 5 seconds, as a fixed word: never a name, a path or a time. (#450)
-
-### Fixed
-
-- **Import from dbt with nothing to draw now says why, and what to do next.** It used to say "No dbt models with columns found" with no button, whatever the reason. It now says how many models it found and that none lists its columns in a schema `.yml` file, or that the project has no models yet (or only disabled ones), with **dbt Guide** (which has a new section on listing columns) and **More ways to start…**. The import guide's dbt section says which tables are drawn. (#449)
-- **Clicking a table no longer hides it behind its own detail panel.** When the panel would cover the table, the canvas slides sideways just far enough to keep it in sight. The zoom stays as it was.
-- **Changing several columns at once is one undo step.** Deleting ticked columns, or setting their key or data type together, used to need one undo per column.
-- **"This project has N ERD Studio diagrams" goes away once you open a diagram.** It used to stay over the diagram you had just opened.
-- **The empty diagram's AI hint names the right tab.** It said "Welcome panel"; the tab is called ERD Studio Tour.
-- With no diagram open, a change to dbt's `manifest.json` no longer shows "dbt manifest updated. Graphs refreshed…", which also appeared when the file had been deleted or was half written. (#450)
 
 ## 2.0.21 — 2026-12-17
 
