@@ -136,17 +136,11 @@ export interface GentleFlow {
   } | undefined;
 }
 
-/**
- * Bring the nodes `ids` into view at the current zoom, panning only when
- * they are not wholly in sight (see the module comment). Returns whether it
- * panned. Reads the canvas (`.react-flow`) and the panels over it from `doc`.
- */
-export function revealGently(
-  flow: GentleFlow,
-  ids: readonly string[],
-  oversize: 'start' | 'center' = 'start',
-  doc: Pick<Document, 'querySelector' | 'querySelectorAll'> = document,
-): boolean {
+type PanelDocument = Pick<Document, 'querySelector' | 'querySelectorAll'>;
+
+/** The nodes `ids` as one box, the canvas's size and the panels `selector` finds over it, all in the canvas's own screen pixels. */
+function measure(flow: GentleFlow, ids: readonly string[], selector: string, doc: PanelDocument):
+{ target: Box; size: { width: number; height: number }; panels: Box[]; viewport: { x: number; y: number; zoom: number } } | undefined {
   const viewport = flow.getViewport();
   let flowBox: Box | undefined;
   for (const id of ids) {
@@ -160,16 +154,15 @@ export function revealGently(
       : { left: x, top: y, right: x + w, bottom: y + h };
   }
   const pane = doc.querySelector('.react-flow');
-  if (!flowBox || !pane) return false;
+  if (!flowBox || !pane) return undefined;
   const rect = pane.getBoundingClientRect();
   const canvas: Box = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
   // The panels in the canvas's own coordinates, as the target is.
-  const panels = Array.from(doc.querySelectorAll(FLOATING_PANEL_SELECTOR)).map((el): Box => {
+  const panels = Array.from(doc.querySelectorAll(selector)).map((el): Box => {
     const r = el.getBoundingClientRect();
     return { left: r.left - canvas.left, top: r.top - canvas.top, right: r.right - canvas.left, bottom: r.bottom - canvas.top };
   });
   const size = { width: canvas.right - canvas.left, height: canvas.bottom - canvas.top };
-  const insets = canvasInsets({ left: 0, top: 0, right: size.width, bottom: size.height }, panels);
   const z = viewport.zoom;
   const target: Box = {
     left: flowBox.left * z + viewport.x,
@@ -177,8 +170,45 @@ export function revealGently(
     right: flowBox.right * z + viewport.x,
     bottom: flowBox.bottom * z + viewport.y,
   };
-  const { dx, dy } = gentlePan(target, size, insets, { oversize });
+  return { target, size, panels, viewport };
+}
+
+function pan(flow: GentleFlow, viewport: { x: number; y: number; zoom: number }, dx: number, dy: number): boolean {
   if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return false;
-  void flow.setViewport({ x: viewport.x + dx, y: viewport.y + dy, zoom: z }, { duration: REVEAL_PAN_MS });
+  void flow.setViewport({ x: viewport.x + dx, y: viewport.y + dy, zoom: viewport.zoom }, { duration: REVEAL_PAN_MS });
   return true;
+}
+
+/**
+ * Bring the nodes `ids` into view at the current zoom, panning only when
+ * they are not wholly in sight (see the module comment). Returns whether it
+ * panned. Reads the canvas (`.react-flow`) and the panels over it from `doc`.
+ */
+export function revealGently(
+  flow: GentleFlow,
+  ids: readonly string[],
+  oversize: 'start' | 'center' = 'start',
+  doc: PanelDocument = document,
+): boolean {
+  const m = measure(flow, ids, FLOATING_PANEL_SELECTOR, doc);
+  if (!m) return false;
+  const insets = canvasInsets({ left: 0, top: 0, right: m.size.width, bottom: m.size.height }, m.panels);
+  const { dx, dy } = gentlePan(m.target, m.size, insets, { oversize });
+  return pan(flow, m.viewport, dx, dy);
+}
+
+/**
+ * Slide the canvas sideways until the detail panel no longer covers the node
+ * `id`. Nothing moves when the panel does not touch it, and never up or down
+ * (the user just clicked it, so its height on screen is where they are
+ * looking). A table wider than the room left of the panel shows its start.
+ */
+export function uncoverFromDetailPanel(flow: GentleFlow, id: string, doc: PanelDocument = document): boolean {
+  const m = measure(flow, [id], '.detail-panel', doc);
+  const panel = m?.panels[0];
+  if (!m || !panel || panel.right <= panel.left) return false;
+  const { target } = m;
+  if (target.right <= panel.left || target.left >= panel.right || target.bottom <= panel.top || target.top >= panel.bottom) return false;
+  const { dx } = gentlePan(target, m.size, { ...NO_INSETS, right: Math.max(0, m.size.width - panel.left) });
+  return pan(flow, m.viewport, dx, 0);
 }

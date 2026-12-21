@@ -147,6 +147,8 @@ import { ADD_FROM_DBT_NEEDS_DBT_MESSAGE, DBT_COMMAND_NEEDS_DBT_MESSAGE, findOwni
 import type {
   AddModelMessage,
   AddRelationshipMessage,
+  RemoveColumnsMessage,
+  UpdateColumnsMessage,
   AnalyzeFeedbackMessage,
   CopyFeedbackReportMessage,
   EditRelationshipMessage,
@@ -853,6 +855,8 @@ import {
   validateSetTableSubtitlePayload,
   validateSubmitFeedbackPayload,
   type AnnotationPositionPayload,
+  validateRemoveColumnsPayload,
+  validateUpdateColumnsPayload,
 } from './payloadValidation';
 import { sameName } from '../types/naming';
 import { affectsLineStyle, readLineStyle, writeLineStyle } from './lineStyleSetting';
@@ -1120,6 +1124,8 @@ const EDIT_FEATURES: Partial<Record<string, TelemetryFeature>> = {
   updateColumn: 'editColumn',
   reorderColumns: 'editColumn',
   toggleColumnKey: 'editKey',
+  removeColumns: 'editColumn',
+  updateColumns: 'editColumn',
   updateModelDescription: 'editDetails',
   updateModelGrain: 'editDetails',
   updateModelAlias: 'editDetails',
@@ -3589,8 +3595,30 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelName: string; columnName: string } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveColumn(document, webviewPanel.webview, payload, activeStage));
+                this.handleRemoveColumns(document, webviewPanel.webview, { modelName: payload.modelName, columnNames: [payload.columnName] }, activeStage));
             }
+            break;
+          }
+          case 'removeColumns': {
+            const payload = (message as { payload?: RemoveColumnsMessage['payload'] }).payload;
+            const invalid = validateRemoveColumnsPayload(payload);
+            if (invalid || !payload) {
+              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to remove columns: ${invalid}` } });
+              break;
+            }
+            await this.queueEdit(panelKey, () =>
+              this.handleRemoveColumns(document, webviewPanel.webview, payload, activeStage));
+            break;
+          }
+          case 'updateColumns': {
+            const payload = (message as { payload?: UpdateColumnsMessage['payload'] }).payload;
+            const invalid = validateUpdateColumnsPayload(payload);
+            if (invalid || !payload) {
+              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to update columns: ${invalid}` } });
+              break;
+            }
+            await this.queueEdit(panelKey, () =>
+              this.handleUpdateColumns(document, webviewPanel.webview, payload, activeStage));
             break;
           }
           case 'toggleColumnKey': {
@@ -9307,12 +9335,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  private async handleRemoveColumn(
+  /** Remove one or several columns of a table, with their relationships, in one edit (one undo step). */
+  private async handleRemoveColumns(
     document: vscode.TextDocument,
     webview: vscode.Webview,
-    payload: { modelName: string; columnName: string },
+    payload: RemoveColumnsMessage['payload'],
     stage: 'logical',
   ): Promise<void> {
+    const { modelName, columnNames } = payload;
+    const what = columnNames.length === 1 ? 'column' : 'columns';
     try {
       const text = document.getText();
       const parsed = this.parseSubjectAreaDocument(document, text);
@@ -9330,10 +9361,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           payload.modelName,
           (model) => {
             const columns = model.columns ?? [];
-            const idx = columns.findIndex((c) => c.name === payload.columnName);
-            if (idx === -1) return;
-            columns.splice(idx, 1);
-            this.asLibraryNamed(model, table, (named) => removeColumnRelationships([named], table.library, payload.columnName, library));
+            for (const columnName of columnNames) {
+              const idx = columns.findIndex((c) => c.name === columnName);
+              if (idx === -1) continue;
+              columns.splice(idx, 1);
+              this.asLibraryNamed(model, table, (named) => removeColumnRelationships([named], table.library, columnName, library));
+            }
           },
           (sec) => {
             // A composite key loses all its members with one column (#133 L2), the library's included.
@@ -9341,21 +9374,23 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // matched to them under those (and kept or dropped as they are).
             const held = (sec.relationships ?? []) as Array<Record<string, unknown>>;
             const refs = this.diagramLibraryRefs(document);
+            const without = (rels: Array<Record<string, unknown>>, name: string): Array<Record<string, unknown>> =>
+              columnNames.reduce((left, columnName) => removeColumnFromSubjectAreaRelationships(left, name, columnName, library), rels);
             if (!refs) {
-              sec.relationships = removeColumnFromSubjectAreaRelationships(held, payload.modelName, payload.columnName, library);
+              sec.relationships = without(held, modelName);
               return;
             }
             const named = held.map((r) => (typeof r.fromModel === 'string' && typeof r.toModel === 'string'
               ? { ...r, fromModel: refs.toLibrary(r.fromModel), toModel: refs.toLibrary(r.toModel) }
               : r));
-            const kept = new Set(removeColumnFromSubjectAreaRelationships(named, table.library, payload.columnName, library));
+            const kept = new Set(without(named, table.library));
             sec.relationships = held.filter((_r, i) => kept.has(named[i]));
           },
           // Library relationships in other models that point at the removed column (#126).
-          this.otherLibrarySaves(table, (others) => removeColumnRelationships(others, table.library, payload.columnName, library)),
+          this.otherLibrarySaves(table, (others) => [...new Set(columnNames.flatMap((columnName) => removeColumnRelationships(others, table.library, columnName, library)))]),
         );
         if (!ok) {
-          webview.postMessage({ type: 'error', payload: { message: 'Failed to remove column.' } });
+          webview.postMessage({ type: 'error', payload: { message: `Failed to remove ${what}.` } });
         }
         return;
       }
@@ -9369,22 +9404,68 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           if (!model) throw new EditAborted();
 
           const columns = (model.columns ?? []) as Array<Record<string, unknown>>;
-          const columnIndex = columns.findIndex((c) => c.name === payload.columnName);
-          if (columnIndex === -1) throw new EditAborted();
+          const present = columnNames.filter((name) => columns.some((c) => c.name === name));
+          if (present.length === 0) throw new EditAborted();
 
-          columns.splice(columnIndex, 1);
-          model.columns = columns;
+          model.columns = columns.filter((c) => !present.includes(c.name as string));
 
-          section.relationships = removeColumnFromSubjectAreaRelationships(
-            (section.relationships ?? []) as Array<Record<string, unknown>>, payload.modelName, payload.columnName);
+          section.relationships = present.reduce(
+            (left, columnName) => removeColumnFromSubjectAreaRelationships(left, modelName, columnName),
+            (section.relationships ?? []) as Array<Record<string, unknown>>);
         },
-        { webview, stage, errorLabel: 'Failed to remove column.' },
+        { webview, stage, errorLabel: `Failed to remove ${what}.` },
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove column failed: ${message}`, err);
       recordHandlerFailure('column', err);
-      this.postHandlerFailure(webview, err, { label: 'Failed to remove column', title: 'Removing the column' });
+      this.postHandlerFailure(webview, err, { label: `Failed to remove ${what}`, title: `Removing the ${what}` });
+    }
+  }
+
+  /** Set the data type or one key type of several columns of a table in one edit (one undo step). */
+  private async handleUpdateColumns(
+    document: vscode.TextDocument,
+    webview: vscode.Webview,
+    payload: UpdateColumnsMessage['payload'],
+    stage: 'logical',
+  ): Promise<void> {
+    const keyField = payload.key && ({ PK: 'isPrimaryKey', FK: 'isForeignKey', NK: 'isNaturalKey' } as const)[payload.key.keyType];
+    const change = (columns: Array<Record<string, unknown>>): void => {
+      for (const columnName of payload.columnNames) {
+        const column = columns.find((c) => c.name === columnName);
+        if (!column) throw new EditRefused(`Column "${columnName}" not found.`);
+        if (payload.dataType !== undefined) column.dataType = payload.dataType;
+        if (keyField && payload.key!.value) column[keyField] = true;
+        else if (keyField) delete column[keyField];
+      }
+    };
+    try {
+      if (this.isSubjectAreaV5(this.parseSubjectAreaDocument(document, document.getText()))) {
+        const ok = await this.applyTableEdit(document, webview, payload.modelName, (model) => {
+          change((model.columns ?? []) as unknown as Array<Record<string, unknown>>);
+        });
+        if (!ok) {
+          webview.postMessage({ type: 'error', payload: { message: 'Failed to update columns.' } });
+        }
+        return;
+      }
+
+      // V4: legacy inline path
+      await this.applySubjectAreaEdit(
+        document,
+        (section) => {
+          const model = ((section.models ?? []) as Array<Record<string, unknown>>).find((m) => m.name === payload.modelName);
+          if (!model) throw new EditRefused(`Table "${payload.modelName}" not found.`);
+          change((model.columns ?? []) as Array<Record<string, unknown>>);
+        },
+        { webview, stage, errorLabel: 'Failed to update columns.' },
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logHandlerFailure(`[SemanticEditorProvider] Update columns failed: ${message}`, err);
+      recordHandlerFailure('column', err);
+      this.postHandlerFailure(webview, err, { label: 'Failed to update columns', title: 'Updating the columns' });
     }
   }
 
@@ -10079,7 +10160,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           const keepLabel = fileIsSingle ? 'Keep File' : 'Keep Files';
           const panelKey = document.uri.toString();
           void vscode.window
-            .showInformationMessage(prompt, deleteLabel, keepLabel)
+            // VS Code draws the first button as the main one: that is the one that deletes nothing.
+            .showInformationMessage(prompt, keepLabel, deleteLabel)
             .then(async (choice) => {
               if (choice !== deleteLabel) return;
               // Captured before the delete: afterwards the folder is unknowable.

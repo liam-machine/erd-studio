@@ -3321,6 +3321,31 @@ describe('existing-diagrams notice', () => {
     expect(nudgeCalls(info)).toHaveLength(0);
   });
 
+  it('is put away once a diagram is opened another way, and only then', async () => {
+    const workspaceState = new Map<string, unknown>([['erdStudio.harnessInstallPrompted', true], [DBML_CONVERSION_DECLINED_KEY, true]]);
+    context = makeContext(root, { workspaceState });
+    // Still unanswered.
+    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((() => new Promise(() => {})) as never);
+    const exec = vi.spyOn(vscode.commands, 'executeCommand');
+    const hides = () => exec.mock.calls.filter((c) => c[0] === 'notifications.hideToasts').length;
+    await activate(context);
+    expect(nudgeCalls(info)).toHaveLength(1);
+
+    const fire = () => (vscode as unknown as { _fireDidChangeTabs: () => void })._fireDidChangeTabs();
+    const groups = vscode.window.tabGroups as unknown as { all: Array<{ tabs: Array<{ input: unknown }> }> };
+    const was = groups.all;
+    try {
+      fire();
+      expect(hides()).toBe(0);
+      groups.all = [{ tabs: [{ input: new vscode.TabInputCustom(vscode.Uri.file(path.join(root, '.erd-studio', 'gold', 'finance.json')), 'erdStudio.domainEditor') }] }];
+      fire();
+      fire();
+      expect(hides()).toBe(1);
+    } finally {
+      groups.all = was;
+    }
+  });
+
   it('in a project from before 2.0, leads with Convert to DBML…, its newest diagram second (onboarding story 08)', async () => {
     const future = new Date(Date.now() + 60_000);
     fs.utimesSync(path.join(root, '.erd-studio', 'gold', 'finance.json'), future, future);

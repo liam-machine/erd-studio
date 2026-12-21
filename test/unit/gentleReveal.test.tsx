@@ -31,7 +31,7 @@ vi.mock('@xyflow/react', () => ({
   useNodesInitialized: () => true,
 }));
 
-import { HIDDEN_WEBVIEW_SIZE, REVEAL_MARGIN, canvasInsets, gentlePan, isBehindAnotherTab, revealGently } from '../../webview/lib/gentleReveal';
+import { HIDDEN_WEBVIEW_SIZE, REVEAL_MARGIN, canvasInsets, gentlePan, isBehindAnotherTab, revealGently, uncoverFromDetailPanel } from '../../webview/lib/gentleReveal';
 import { useRevealTable } from '../../webview/hooks/useRevealTable';
 import { REVEAL_SETTLE_MS, useRevealRelationship } from '../../webview/hooks/useRevealRelationship';
 import { useEditorStore } from '../../webview/store/editorStore';
@@ -131,6 +131,35 @@ describe('revealGently', () => {
     flow.boxes.a = { x: 400, y: 0, w: 200, h: 100 };
     revealGently(useReactFlowMock(), ['a']);
     expect(flow.setViewport.mock.calls[0][0]).toEqual({ x: 0, y: 60 + REVEAL_MARGIN, zoom: 1 });
+  });
+});
+
+describe('uncoverFromDetailPanel (a clicked table)', () => {
+  beforeEach(() => {
+    flow.viewport = { x: 0, y: 0, zoom: 1 };
+    flow.boxes = {};
+    flow.setViewport.mockClear();
+  });
+
+  it('slides a table out from under the panel, sideways only', () => {
+    mountCanvas(true);
+    // Under the panel (640 on) and taller than the canvas: only the panel is dodged.
+    flow.boxes.a = { x: 700, y: 80, w: 200, h: 900 };
+    expect(uncoverFromDetailPanel(useReactFlowMock(), 'a')).toBe(true);
+    expect(flow.setViewport.mock.calls[0][0]).toEqual({ x: 640 - REVEAL_MARGIN - 900, y: 0, zoom: 1 });
+  });
+
+  it('leaves a table the panel does not touch, even one partly off the left edge', () => {
+    mountCanvas(true);
+    flow.boxes.a = { x: -100, y: 200, w: 200, h: 100 };
+    expect(uncoverFromDetailPanel(useReactFlowMock(), 'a')).toBe(false);
+    expect(flow.setViewport).not.toHaveBeenCalled();
+  });
+
+  it('does nothing with the panel closed', () => {
+    mountCanvas(false);
+    flow.boxes.a = { x: 700, y: 200, w: 200, h: 100 };
+    expect(uncoverFromDetailPanel(useReactFlowMock(), 'a')).toBe(false);
   });
 });
 

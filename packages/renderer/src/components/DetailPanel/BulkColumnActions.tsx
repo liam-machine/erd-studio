@@ -4,7 +4,8 @@
  * Shown when multiple columns are selected in the ColumnEditor: a floating
  * glass action bar that sticks to the foot of the detail panel while the
  * column list scrolls (the count and Clear on top, the actions below).
- * Supports bulk delete, key type toggling, and data type setting.
+ * Supports bulk delete, key type toggling, and data type setting; each posts
+ * one message, so each is one undo step.
  */
 
 import { useCallback, useState } from 'react';
@@ -55,25 +56,17 @@ export function BulkColumnActions({
 
   // Bulk delete
   const handleBulkDelete = useCallback(() => {
-    for (const colName of selectedColumns) {
-      send({
-        type: 'removeColumn',
-        payload: { modelName, columnName: colName },
-      });
-    }
+    send({ type: 'removeColumns', payload: { modelName, columnNames: selectedColumns } });
     onClearSelection();
   }, [selectedColumns, modelName, send, onClearSelection]);
 
   // Bulk toggle key type
   const handleBulkToggleKey = useCallback(
     (keyType: ColumnKeyType, currentMajority: boolean) => {
-      const newValue = !currentMajority;
-      for (const colName of selectedColumns) {
-        send({
-          type: 'toggleColumnKey',
-          payload: { modelName, columnName: colName, keyType, value: newValue },
-        });
-      }
+      send({
+        type: 'updateColumns',
+        payload: { modelName, columnNames: selectedColumns, key: { keyType, value: !currentMajority } },
+      });
     },
     [selectedColumns, modelName, send],
   );
@@ -81,28 +74,10 @@ export function BulkColumnActions({
   // Bulk set data type
   const handleBulkSetType = useCallback(
     (newType: string) => {
-      for (const col of selectedColumnData) {
-        send({
-          type: 'updateColumn',
-          payload: {
-            modelName,
-            oldColumnName: col.name,
-            column: {
-              name: col.name,
-              dataType: newType,
-              description: col.description,
-              isPrimaryKey: col.isPrimaryKey,
-              isForeignKey: col.isForeignKey,
-              isNaturalKey: col.isNaturalKey,
-              ...(col.scdType != null ? { scdType: col.scdType } : {}),
-              ...(col.additiveType ? { additiveType: col.additiveType } : {}),
-            },
-          },
-        });
-      }
+      send({ type: 'updateColumns', payload: { modelName, columnNames: selectedColumns, dataType: newType } });
       setShowTypeSelect(false);
     },
-    [selectedColumnData, modelName, send],
+    [selectedColumns, modelName, send],
   );
 
   return (

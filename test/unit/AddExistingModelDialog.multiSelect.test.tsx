@@ -49,6 +49,17 @@ describe('AddExistingTableDialog multi-select (#160)', () => {
     expect(mockPostMessage).toHaveBeenCalledWith({ type: 'addExistingModels', payload: { modelNames: ['sap_a', 'sap_b'] } });
   });
 
+  it('shows where a table comes from only in a dbt project', () => {
+    const { unmount } = render(<AddExistingTableDialog />);
+    expect(screen.getAllByText('Logical').length).toBeGreaterThan(1);
+    unmount();
+    act(() => useEditorStore.setState({ logicalOnly: true }));
+    render(<AddExistingTableDialog />);
+    expect(screen.getByText('sap_a')).toBeTruthy();
+    expect(screen.queryByText('Logical')).toBeNull();
+    act(() => useEditorStore.setState({ logicalOnly: false }));
+  });
+
   it('a single pick still posts addExistingModel', () => {
     render(<AddExistingTableDialog />);
     fireEvent.click(screen.getByText('other'));

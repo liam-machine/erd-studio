@@ -299,12 +299,7 @@ export function useCanvasShortcuts(): void {
         // Priority 1: Delete selected columns (immediate)
         if (deleteTarget === 'columns' && selectedNode) {
           e.preventDefault();
-          for (const colName of selectedColumns) {
-            post({
-              type: 'removeColumn',
-              payload: { modelName: selectedNode, columnName: colName },
-            });
-          }
+          post({ type: 'removeColumns', payload: { modelName: selectedNode, columnNames: selectedColumns } });
           s.clearColumnSelection();
           return;
         }

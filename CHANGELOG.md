@@ -8,6 +8,22 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **New Diagram and New Table are always in sight in the sidebar.** The **+** on Diagrams and Table Library used to appear only while you pointed at the heading.
+- **Compare says what differs in plain words.** Its summary labels are no longer cut off, and a table with differences now says how many ("6 differences") instead of "matched" with a green dot.
+- **Removing a table from a diagram no longer suggests deleting its file.** The question afterwards now has **Keep File** as its main button, with **Delete Table File** beside it.
+- **Add Existing Tables is simpler without dbt.** The "Logical" badge on every row and the filter with one choice are gone from projects that don't use dbt.
+
+### Fixed
+
+- **Clicking a table no longer hides it behind its own detail panel.** When the panel would cover the table, the canvas slides sideways just far enough to keep it in sight. The zoom stays as it was.
+- **Changing several columns at once is one undo step.** Deleting ticked columns, or setting their key or data type together, used to need one undo per column.
+- **"This project has N ERD Studio diagrams" goes away once you open a diagram.** It used to stay over the diagram you had just opened.
+- **The empty diagram's AI hint names the right tab.** It said "Welcome panel"; the tab is called ERD Studio Tour.
+
 ## 2.0.21 — 2026-12-17
 
 - Release 2.0.21: a tab that stays blank after Reload says so, and a slow open says "Still opening" (#445)

@@ -6313,7 +6313,6 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     if (latest) activationPrompts.set('diagramsNudge', async () => {
       await context.workspaceState.update(DIAGRAMS_NUDGE_SHOWN_KEY, true);
       const open = `Open ${latest.domain}`;
-      telemetry.feature('diagramsNudgeShown');
       const openLatest = (): void => {
         telemetry.feature('diagramsNudgeOpened');
         void vscode.commands.executeCommand('erdStudio.openDomain', latest.filePath);
@@ -6335,6 +6334,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         goesNowhere: () => dbmlConversionGoesNowhere(context.workspaceState, workspaceRoot, semanticDir),
       });
       if (offerConvert) {
+        telemetry.feature('diagramsNudgeShown');
         telemetry.feature('convertToDbmlOffered');
         // Three buttons and no Not now (closing it is not now): Convert first, then the
         // diagram, then the same diagram with the guide.
@@ -6346,12 +6346,25 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         });
         return;
       }
+      // A diagram was opened while activation ran: there is nothing left to point out.
+      if (hasOpenSubjectAreaCanvas()) return;
+      telemetry.feature('diagramsNudgeShown');
+      // A diagram opened another way (the sidebar, the Explorer) answers the notice, which
+      // would otherwise sit over that diagram. An extension cannot close its own notification,
+      // so VS Code is asked to put its pop-ups away: they stay in the notification bell.
+      const answered = vscode.window.tabGroups.onDidChangeTabs(() => {
+        if (!hasOpenSubjectAreaCanvas()) return;
+        answered.dispose();
+        void vscode.commands.executeCommand('notifications.hideToasts').then(undefined, () => undefined);
+      });
+      context.subscriptions.push(answered);
       void vscode.window.showInformationMessage(
         `This project has ${domains.length} ERD Studio diagram${domains.length === 1 ? '' : 's'}.`,
         open,
         SHOW_ME_AROUND_LABEL,
         'Not now',
       ).then((choice) => {
+        answered.dispose();
         if (choice === open) openLatest();
         else if (choice === SHOW_ME_AROUND_LABEL) showMeAround();
       });
