@@ -250,6 +250,7 @@ export class YmlParserService {
     let counted = { yml: 0, source: 0 };
     return timedSync(
       dbtLog,
+      'dbtYml',
       `Read the dbt project's schema yml files in ${projectPath}`,
       () => this.parseAllYmlFilesNow(projectPath, (yml, source) => { counted = { yml, source }; }),
       (data) => `${counted.yml} yml file(s), ${counted.source} model/seed/snapshot file(s) listed, ${data.models.size} model(s), ${data.sources?.length ?? 0} source table(s)`,

@@ -741,7 +741,7 @@ export class SubjectAreaTreeProvider
     }));
     this.summariesByLayer = { byLayer, unread: new Set(layers.map((l) => l.id)) };
     this.diagramTotal = layerNodes.reduce((sum, n) => sum + (n.diagramCount ?? 0), 0);
-    took(treeLog, start, () => `Listed ${plural(layers.length, 'layer')}`);
+    took(treeLog, 'sidePanel', start, () => `Listed ${plural(layers.length, 'layer')}`);
     // Not filtered: the view's title shows the total (`SidebarFilter`).
     this._onDidFilter.fire(undefined);
     // Only alongside real content: an empty tree must stay empty so the
@@ -791,7 +791,7 @@ export class SubjectAreaTreeProvider
     }
     this.filteredLayers = filtered;
     this.diagramTotal = total;
-    took(treeLog, start, () => `Filtered ${plural(total, 'diagram')} to ${shown}`);
+    took(treeLog, 'sidePanel', start, () => `Filtered ${plural(total, 'diagram')} to ${shown}`);
     this._onDidFilter.fire({ query, shown, total });
     // Nothing matches: one row that clears the filter (an empty view would show "No diagrams yet").
     return rows.length > 0 || layers.length === 0 ? rows : [{ type: 'noMatch' }];
@@ -870,7 +870,7 @@ export class SubjectAreaTreeProvider
       children.push({ type: 'newDomain', layer, first: domainNodes.length === 0 });
     }
 
-    took(treeLog, start, () => `Layer ${layer} listed ${plural(domainNodes.length, 'diagram')}`);
+    took(treeLog, 'sidePanel', start, () => `Layer ${layer} listed ${plural(domainNodes.length, 'diagram')}`);
     return children;
   }
 

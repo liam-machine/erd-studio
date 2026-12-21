@@ -611,7 +611,7 @@ export class TableLibraryIndex {
     this.data = data;
     this.validation = { paths, sigs, racy: isRacyBuild(newest, startedAt) };
     this.builds++;
-    took(indexLog, startedAt, () => `Library index built: ${data.tableFiles.size} table file(s), ${paths.length} folder(s) listed`);
+    took(indexLog, 'library', startedAt, () => `Library index built: ${data.tableFiles.size} table file(s), ${paths.length} folder(s) listed`);
     return data;
   }
 

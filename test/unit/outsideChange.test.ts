@@ -229,6 +229,9 @@ describe('classifyOutsideChange: the rule', () => {
       'slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s',
       // #449: which project Import from dbt found nothing to draw in.
       'drawNoModelsNoColumns', 'drawNoModelsEmpty', 'drawNoModelsCatalogHasColumns',
+      // #450: which kind of work held the host for over 5 s.
+      'hostHeldByOpen', 'hostHeldByEdit', 'hostHeldByLibrary', 'hostHeldByDbtYml', 'hostHeldByManifest', 'hostHeldByCatalog',
+      'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',
     ]);
     // The total stays where it was, and is still a 1.x key.
     expect(FEATURES.indexOf('domainCreatedExternal')).toBeLessThan(FEATURES.indexOf('heartbeatProvisional'));

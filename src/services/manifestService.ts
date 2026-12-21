@@ -443,6 +443,7 @@ export class ManifestService {
         try {
           resolve(timedSync(
             dbtLog,
+            'manifest',
             `Took the worker's reading of ${manifestPath}`,
             () => deserializeWorkerResult(msg as ManifestWorkerResult),
             (data) => `${data.models.size} model(s)`,
@@ -486,7 +487,7 @@ export class ManifestService {
    */
   private async parseManifestInProcess(manifestPath: string): Promise<ManifestData> {
     // All of it on the extension host: timed, so the host-lag monitor names it.
-    return timedSync(dbtLog, `Parsed ${manifestPath} in the extension host (no worker thread)`, () => {
+    return timedSync(dbtLog, 'manifest', `Parsed ${manifestPath} in the extension host (no worker thread)`, () => {
       let result: ManifestWorkerResult;
       try {
         const raw = fs.readFileSync(manifestPath, 'utf-8');

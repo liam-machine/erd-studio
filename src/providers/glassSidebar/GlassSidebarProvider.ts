@@ -1161,7 +1161,7 @@ export class GlassSidebarProvider implements vscode.WebviewViewProvider, vscode.
     if (!this.view || !this.ready || !this.view.visible) return;
     if (this.postTimer) { clearTimeout(this.postTimer); this.postTimer = undefined; }
     // Every shown row, built and compared as JSON in one go: timed, so the host-lag monitor names it.
-    timedSync(sidePanelLog, 'Built the side panel\'s state', () => this.postNow());
+    timedSync(sidePanelLog, 'sidePanel', 'Built the side panel\'s state', () => this.postNow());
   }
 
   private postNow(): void {
