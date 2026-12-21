@@ -1,17 +1,18 @@
 /**
- * ColumnFilterMenu — the toolbar's Columns control: one button that says
- * which columns every table shows, and the checklist it opens.
+ * ColumnChoice — the View menu's Columns: which columns every table shows.
  *
- *   - any of primary keys, foreign keys and natural (business) keys, plus the
- *     columns whose name matches a pattern: a column is shown when it matches
- *     any rule that is ticked
- *   - a pattern of `*`: every column (the `all` level). There is no separate
- *     "All columns" tick (#408): it showed the same columns as `*` by a
- *     second route.
- *   - nothing ticked: table names only
+ *   - All: every column
+ *   - Keys: primary, foreign and natural (business) keys
+ *   - Names only: no columns
+ *   - Custom: any of the three key kinds, plus the columns whose name matches
+ *     a pattern; a column is shown when it matches any rule that is ticked
  *
- * It replaced the Names / Keys / All switch (#359), and drives the same
- * state: the diagram's table detail level (`all`, `keys`, `name`) and, at
+ * One of the four is on, always. Earlier versions had an "All columns" tick
+ * beside the rules, which said the same as a pattern of `*` by a second
+ * route (#408); here All is a choice of its own, and `*` in the box still
+ * shows every column. With no rule on, Custom shows names only.
+ *
+ * It drives the diagram's table detail level (`all`, `keys`, `name`) and, at
  * `keys`, the column filter. A view preference: shown on every stage and on
  * read-only diagrams, kept per diagram in the webview's own state
  * (useStatePersistence) and never posted to the host or written to a file.
@@ -31,8 +32,7 @@ import {
 } from '@erd-studio/renderer/editor';
 
 import { useEditorStore } from '../../store/editorStore';
-import { IconChevronDown } from './toolbarIcons';
-import './ColumnFilterMenu.css';
+import { Segmented, type SegmentedOption } from './Segmented';
 
 /** How long the pattern box waits after the last keystroke before the diagram redraws. */
 export const COLUMN_PATTERN_DEBOUNCE_MS = 150;
@@ -45,6 +45,15 @@ export const COLUMN_FILTER_RULES: ReadonlyArray<{ key: KeyRule; label: string; b
   { key: 'primaryKeys', label: 'Primary keys', badge: 'PK' },
   { key: 'foreignKeys', label: 'Foreign keys', badge: 'FK' },
   { key: 'naturalKeys', label: 'Natural (business) keys', badge: 'NK' },
+];
+
+type Choice = TableDetail | 'custom';
+
+const CHOICES: ReadonlyArray<SegmentedOption<Choice>> = [
+  { value: 'all', label: 'All', title: 'Every column' },
+  { value: 'keys', label: 'Keys', title: 'Primary, foreign and natural keys' },
+  { value: 'name', label: 'Names only', title: 'Table names, no columns' },
+  { value: 'custom', label: 'Custom', title: 'Choose the kinds of key, or columns by name' },
 ];
 
 const NO_RULES: Rules = { primaryKeys: false, foreignKeys: false, naturalKeys: false, namePattern: '' };
@@ -77,7 +86,7 @@ function hasNoRule(rules: Rules): boolean {
   return !rules.primaryKeys && !rules.foreignKeys && !rules.naturalKeys && columnNameTerms(rules.namePattern).length === 0;
 }
 
-/** What the tables show, in a few words (the button's text). */
+/** What the tables show, in a few words (the View button's hover text). */
 export function describeColumns(level: TableDetail | null, filter: ColumnFilter | null): string {
   if (level === null) return '';
   if (level === 'all') return 'All';
@@ -93,7 +102,7 @@ export function describeColumns(level: TableDetail | null, filter: ColumnFilter 
 
 const NO_NODES: never[] = [];
 
-function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
+export function ColumnChoice() {
   const level = useEditorStore((s) => s.tableDetail ?? null);
   const filter = useEditorStore((s) => s.columnFilter ?? null);
   const setColumnFilter = useEditorStore((s) => s.setColumnFilter);
@@ -103,7 +112,11 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
 
   // The box keeps its own text and hands it on shortly after the last
   // keystroke, so a large diagram redraws once per pause, not once per letter.
-  const [text, setText] = useState(current.namePattern);
+  const [text, setText] = useState(filter?.namePattern ?? '');
+  // Custom stays on while its rules are changed, even where they come to the
+  // same as another choice (all three keys, or nothing ticked).
+  const [custom, setCustom] = useState(false);
+  const choice: Choice | null = custom || (level === 'keys' && filter !== null) ? 'custom' : level;
   const timerRef = useRef<number | null>(null);
   const cancelTimer = () => {
     if (timerRef.current !== null) {
@@ -176,11 +189,13 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
     apply({ ...current, namePattern: text, [key]: !current[key] });
   };
 
-  const keysOnly = () => {
+  const choose = (next: Choice) => {
     cancelTimer();
-    setText('');
-    setColumnFilter(null);
-    goTo('keys');
+    setCustom(next === 'custom');
+    // All and Names only keep the rules, so Custom comes back to them.
+    if (next === 'keys') setColumnFilter(null);
+    setText(next === 'keys' ? '' : filter?.namePattern ?? '');
+    goTo(next === 'custom' ? 'keys' : next);
   };
 
   // Where the choice lands: the same call every table makes for its rows.
@@ -206,116 +221,49 @@ function ColumnFilterPanel({ onClose }: { onClose: () => void }) {
   }, [nodes, level, filter]);
 
   return (
-    <div
-      className="column-filter__panel"
-      role="dialog"
-      aria-label="Columns to show"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          // Escape leaves: a pattern still waiting for its pause is dropped, not applied.
-          cancelTimer();
-          onClose();
-        }
-      }}
-    >
-      <div className="column-filter__heading">Show a column when it is any of:</div>
-      {COLUMN_FILTER_RULES.map((rule) => (
-        <label key={rule.key} className="column-filter__rule">
-          <input
-            type="checkbox"
-            className="column-filter__checkbox"
-            checked={current[rule.key]}
-            onChange={() => toggleRule(rule.key)}
-          />
-          <span className="column-filter__rule-label">{rule.label}</span>
-          <span className="column-filter__badge" aria-hidden="true">{rule.badge}</span>
-        </label>
-      ))}
-      <label className="column-filter__pattern">
-        <span className="column-filter__pattern-label">Name matches</span>
-        <input
-          type="text"
-          className="column-filter__input"
-          value={text}
-          maxLength={COLUMN_NAME_PATTERN_MAX}
-          placeholder="e.g. date, *_at, etl_*"
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(e) => onTextChange(e.target.value)}
-          onBlur={() => commitText(text)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commitText(text);
-            // The caret keys stay in the box (the canvas has shortcuts of its own).
-            if (e.key !== 'Escape') e.stopPropagation();
-          }}
-        />
-      </label>
-      <div className="column-filter__hint">
-        A name matches anywhere in the column name. Separate names with commas;{' '}
-        <code>*</code> stands for any text, <code>?</code> for one character, so <code>*</code> on
-        its own shows every column. With nothing ticked, tables show their names only.
-      </div>
-      <div className="column-filter__footer">
-        <span className="column-filter__summary" role="status">
-          {summary.columns} {summary.columns === 1 ? 'column' : 'columns'} in {summary.tables} of {summary.total}{' '}
-          {summary.total === 1 ? 'table' : 'tables'}
-        </span>
-        <button
-          type="button"
-          className="column-filter__reset"
-          onClick={keysOnly}
-          disabled={level === 'keys' && filter === null && text === ''}
-          title="Show primary, foreign and natural keys"
-        >
-          Keys only
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export function ColumnFilterMenu() {
-  // Until the diagram has loaded there is no level, and the button says only "Columns".
-  const level = useEditorStore((s) => s.tableDetail ?? null);
-  const filter = useEditorStore((s) => s.columnFilter ?? null);
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onMouseDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [open]);
-
-  const close = useCallback(() => {
-    setOpen(false);
-    buttonRef.current?.focus();
-  }, []);
-
-  const shown = describeColumns(level, filter);
-
-  return (
-    <div className="column-filter" ref={rootRef}>
-      <button
-        ref={buttonRef}
-        type="button"
-        className={`column-filter__button${open ? ' column-filter__button--open' : ''}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={shown ? `Columns: ${shown}` : 'Columns'}
-        title="Choose the columns every table shows"
-        onClick={() => setOpen((o) => !o)}
-      >
-        <span className="column-filter__button-label">Columns</span>
-        {shown && <span className="column-filter__button-value">{shown}</span>}
-        <span className="column-filter__button-arrow"><IconChevronDown size={11} /></span>
-      </button>
-      {open && <ColumnFilterPanel onClose={close} />}
+    <div className="view-menu__group">
+      <span className="view-menu__label">Columns</span>
+      <Segmented label="Columns" options={CHOICES} value={choice} onChange={choose} />
+      {choice === 'custom' && (
+        <div className="view-menu__custom">
+          {COLUMN_FILTER_RULES.map((rule) => (
+            <label key={rule.key} className="view-menu__rule">
+              <input
+                type="checkbox"
+                className="view-menu__checkbox"
+                checked={current[rule.key]}
+                onChange={() => toggleRule(rule.key)}
+              />
+              <span className="view-menu__rule-label">{rule.label}</span>
+              <span className="view-menu__badge" aria-hidden="true">{rule.badge}</span>
+            </label>
+          ))}
+          <label className="view-menu__rule">
+            <span>Name matches</span>
+            <input
+              type="text"
+              className="view-menu__input"
+              value={text}
+              maxLength={COLUMN_NAME_PATTERN_MAX}
+              placeholder="date, *_at"
+              title="Matches anywhere in a column's name. Separate names with commas; * stands for any text, ? for one character."
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => onTextChange(e.target.value)}
+              onBlur={() => commitText(text)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitText(text);
+                // The caret keys stay in the box (the canvas has shortcuts of its own).
+                e.stopPropagation();
+              }}
+            />
+          </label>
+        </div>
+      )}
+      <span className="view-menu__summary" role="status">
+        {summary.columns} {summary.columns === 1 ? 'column' : 'columns'} in{' '}
+        {summary.tables === summary.total ? '' : `${summary.tables} of `}{summary.total} {summary.total === 1 ? 'table' : 'tables'}
+      </span>
     </div>
   );
 }

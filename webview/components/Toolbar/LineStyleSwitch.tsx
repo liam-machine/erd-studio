@@ -1,5 +1,5 @@
 /**
- * LineStyleSwitch — the toolbar's two-option control for how relationship
+ * LineStyleSwitch — the View menu's two-option control for how relationship
  * lines are drawn: Curved or Hops (`erdStudio.canvas.lineStyle`).
  *
  * A view preference, not an edit: shown on every stage and on read-only
@@ -13,7 +13,7 @@ import { LINE_STYLES, type LineStyle } from '@erd-studio/renderer/editor';
 
 import { useEditorStore } from '../../store/editorStore';
 import { useSend } from '../../hooks/useMessageBus';
-import './LineStyleSwitch.css';
+import { Segmented } from './Segmented';
 
 /** Each option's label and hover text. */
 export const LINE_STYLE_LABELS: Record<LineStyle, { label: string; title: string }> = {
@@ -23,18 +23,16 @@ export const LINE_STYLE_LABELS: Record<LineStyle, { label: string; title: string
 
 /**
  * Each option's glyph, drawn in the button's text colour (16 × 16): a line
- * that turns a soft corner, and a line that hops over another. Glyphs keep
- * the switch as narrow as the toolbar's other icon buttons; the name is the
- * button's aria-label and hover text.
+ * that turns a soft corner, and a line that hops over another.
  */
 const LINE_STYLE_ICONS: Record<LineStyle, JSX.Element> = {
   curved: (
-    <svg className="line-style-switch__icon" viewBox="0 0 16 16" aria-hidden="true">
+    <svg className="view-menu__line-icon" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M2 13 V9 C2 5 4.5 3 8.5 3 H14" />
     </svg>
   ),
   hops: (
-    <svg className="line-style-switch__icon" viewBox="0 0 16 16" aria-hidden="true">
+    <svg className="view-menu__line-icon" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M8 2 V14" />
       <path d="M2 9 H5.5 A2.5 2.5 0 0 1 10.5 9 H14" />
     </svg>
@@ -56,24 +54,11 @@ export function LineStyleSwitch() {
   );
 
   return (
-    <div className="line-style-switch" role="radiogroup" aria-label="Line style">
-      {LINE_STYLES.map((style) => {
-        const on = style === lineStyle;
-        return (
-          <button
-            key={style}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            className={`line-style-switch__option${on ? ' line-style-switch__option--on' : ''}`}
-            aria-label={LINE_STYLE_LABELS[style].label}
-            title={LINE_STYLE_LABELS[style].title}
-            onClick={() => choose(style)}
-          >
-            {LINE_STYLE_ICONS[style]}
-          </button>
-        );
-      })}
-    </div>
+    <Segmented
+      label="Relationship lines"
+      value={lineStyle ?? null}
+      onChange={choose}
+      options={LINE_STYLES.map((style) => ({ value: style, ...LINE_STYLE_LABELS[style], icon: LINE_STYLE_ICONS[style] }))}
+    />
   );
 }

@@ -720,7 +720,7 @@ body.vscode-high-contrast-light {
 
      top-left    (free)              top-center  .toolbar-container   top-right  .toolbar__corner
                                                                                  .detail-panel (below the corner)
-     bottom-left .legend-toggle / .legend, .status-bar beside it
+     bottom-left .legend-toggle / .legend, the editor's .zoom-controls, .status-bar beside them
      bottom-center .drag-hint        bottom-right .react-flow__minimap (slides left of an open detail panel)
 
    Shared by the editor (webview/App.tsx) and the viewer (ErdCanvas); both

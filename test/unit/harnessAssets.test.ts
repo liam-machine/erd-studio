@@ -187,12 +187,14 @@ describe('harnessAssets', () => {
     });
 
     it("names the canvas's real button labels", () => {
-      const toolbar = fs.readFileSync(path.resolve(__dirname, '../../webview/components/Toolbar/Toolbar.tsx'), 'utf-8');
+      const compare = fs.readFileSync(path.resolve(__dirname, '../../webview/components/Toolbar/useCompare.ts'), 'utf-8');
+      const menu = fs.readFileSync(path.resolve(__dirname, '../../webview/components/Toolbar/DbtMenu.tsx'), 'utf-8');
       const panel = fs.readFileSync(path.resolve(__dirname, '../../webview/components/DiscrepancyPanel/DiscrepancyPanel.tsx'), 'utf-8');
-      expect(toolbar).toContain("'Compare with dbt'");
+      expect(compare).toContain("'Compare with dbt'");
+      expect(menu).toContain('<span className="toolbar__label">dbt</span>');
       expect(panel).toContain('⊕ Sync');
       const all = CLAUDE_SETUP_SKILL_FILES.map((a) => a.content).join('\n');
-      expect(all).toContain('**Compare with dbt**');
+      expect(all).toContain("**Compare with dbt** in the canvas toolbar's **dbt** menu");
       expect(all).not.toMatch(/⊕ Diff|Compare to Physical|\*\*Compare\*\*|All Physical/);
     });
 

@@ -39,7 +39,7 @@ ERD Studio never connects to dbdiagram.io itself. It only writes the files; you 
 
 ### Just one diagram
 
-**ERD Studio: Export Diagram…** (also in a diagram's right-click menu, and the canvas toolbar's **Export** button) exports the diagram you are looking at. Choose **Rich DBML**, then **Save As…**, **Copy to Clipboard** or **Open in Editor**: each gives the same single file, positions included.
+**ERD Studio: Export Diagram…** (also in a diagram's right-click menu, and in the **…** menu at the canvas's top right) exports the diagram you are looking at. Choose **Rich DBML**, then **Save As…**, **Copy to Clipboard** or **Open in Editor**: each gives the same single file, positions included.
 
 The plain **DBML** choice is for older DBML tools: it opens anywhere, but ERD Studio's fields go into notes, and it has no positions. Use **Rich DBML** whenever the tool reads DBML 9.1 or later, as dbdiagram.io and dbdocs do.
 

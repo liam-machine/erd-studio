@@ -1,0 +1,60 @@
+/* ZoomControls — a quiet glass pill at the bottom left, the same height and
+   material as the counts pill it sits beside. Its left margin and width are
+   set inline (the renderer's lib/canvasChrome.ts). Tokens only (theme.css). */
+
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--control-height);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  background: var(--glass-surface-1);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--glass-elevation-1);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  box-sizing: border-box;
+}
+
+.zoom-controls__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.zoom-controls__button:hover {
+  background: var(--control-fill-hover);
+  border-color: var(--control-border-hover);
+  color: var(--text-primary);
+}
+
+.zoom-controls__button:active {
+  background: var(--control-fill-active);
+}
+
+.zoom-controls__button:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.zoom-controls__level {
+  min-width: 36px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

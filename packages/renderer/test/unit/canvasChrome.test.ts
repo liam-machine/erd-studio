@@ -14,6 +14,7 @@ import {
   MINIMAP_MAX,
   MINIMAP_HIDE_BELOW,
   MINIMAP_MIN_WIDTH,
+  ZOOM_CONTROLS_WIDTH,
 } from '../../src/lib/canvasChrome';
 
 const VIEWER = { viewer: true, editorPanelShown: false, legendOpen: false };
@@ -68,14 +69,26 @@ describe('canvasChrome', () => {
     expect(c.statusBarLeft).toBe(15 + 28 + 10);
     expect(c.statusBarRoom).toBe(760 - 53 - (15 + c.minimap!.width + 10));
     const editorPanel = canvasChrome({ width: 1400, height: 900 }, { ...EDITOR, editorPanelShown: true });
-    expect(editorPanel.statusBarRoom).toBe(1400 - 53 - (15 + 340 + 10 + editorPanel.minimap!.width + 10));
+    expect(editorPanel.statusBarRoom).toBe(1400 - (53 + ZOOM_CONTROLS_WIDTH + 10) - (15 + 340 + 10 + editorPanel.minimap!.width + 10));
   });
 
   it('the pill moves beside the open legend', () => {
     const c = canvasChrome({ width: 1200, height: 800 }, { ...VIEWER, legendOpen: true });
     expect(c.statusBarLeft).toBe(15 + 260 + 10);
     // The editor's too: the open legend covers the corner.
-    expect(canvasChrome({ width: 1200, height: 800 }, { ...EDITOR, legendOpen: true }).statusBarLeft).toBe(15 + 260 + 10);
+    expect(canvasChrome({ width: 1200, height: 800 }, { ...EDITOR, legendOpen: true }).statusBarLeft).toBe(285 + ZOOM_CONTROLS_WIDTH + 10);
+  });
+
+  it('the editor\'s zoom controls sit between the ? button and the pill; the viewer has none', () => {
+    expect(canvasChrome({ width: 1200, height: 800 }, EDITOR).zoomControls).toEqual({ left: 53, width: ZOOM_CONTROLS_WIDTH });
+    expect(canvasChrome({ width: 1200, height: 800 }, { ...EDITOR, legendOpen: true }).zoomControls?.left).toBe(285);
+    expect(canvasChrome({ width: 0, height: 0 }, EDITOR).zoomControls).not.toBeNull();
+    expect(canvasChrome({ width: 1200, height: 800 }, VIEWER).zoomControls).toBeNull();
+    expect(canvasChrome({ width: 412, height: 800 }, EDITOR).zoomControls).not.toBeNull();
+    // An open detail panel on a narrow editor leaves no room.
+    const cramped = canvasChrome({ width: 500, height: 800 }, { ...EDITOR, editorPanelShown: true });
+    expect(cramped.zoomControls).toBeNull();
+    expect(cramped.statusBarLeft).toBe(53);
   });
 
   it('the legend is never taller than its canvas; the viewer\'s panel leaves the minimap row free', () => {

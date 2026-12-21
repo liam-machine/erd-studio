@@ -1307,7 +1307,7 @@ export function validateTableActionPayload(value: unknown): string | null {
 }
 
 /**
- * The toolbar's dbt command menu (`copyDbtCommand`): `{ verb, tables? }`,
+ * The toolbar's dbt menu (`copyDbtCommand`): `{ verb, tables? }`,
  * `verb` one of build / run / test, `tables` (optional) a list of at most
  * `DBT_COMMAND_TABLES_LIMIT` table names, each held to the path-safety rule.
  * Whether each name is on the diagram is the handler's check

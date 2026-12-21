@@ -22,7 +22,7 @@
  *                         canvasFrame (where the canvas sits on screen)
  *                         dropShown (a timed drop's table is on screen; timing only),
  *                         canvasPainted (the first diagram's first paint; timing only),
- *                         copyDbtCommand (the toolbar's dbt command menu; copies, runs nothing)
+ *                         copyDbtCommand (the toolbar's dbt menu; copies, runs nothing)
  *
  * All message types use a discriminated union pattern with a `type` field,
  * enabling exhaustive switch handling in message handlers.
@@ -526,8 +526,8 @@ export interface FilesNotShownMessage {
  * `importsAddedMessage`), and an add of tables (a drop, Add to Diagram…, Add
  * Existing Tables) that found some or all of them on the diagram already
  * (`alreadyOnDiagramMessage`, `addedWithAlreadyMessage`), and a pick in the
- * toolbar's Under name menu that a workspace setting outranks
- * (`TABLE_SUBTITLE_WORKSPACE_NOTE`), and what the toolbar's dbt command menu
+ * View menu's Under each name list that a workspace setting outranks
+ * (`TABLE_SUBTITLE_WORKSPACE_NOTE`), and what the toolbar's dbt menu
  * copied, or why it copied nothing (`copyDbtCommand`). Plain words, never an error.
  */
 export interface CanvasNoticeMessage {
@@ -1764,7 +1764,7 @@ export interface RevealTableInLibraryMessage {
 }
 
 /**
- * The toolbar's **dbt command** menu (a dbt project only; GitHub #378): put
+ * The toolbar's **dbt** menu (a dbt project only; GitHub #378): put
  * `dbt <verb> --select …` for the diagram's tables on the clipboard — the
  * `tables` named when some are selected, else every table on the diagram —
  * and say what was copied in a `canvasNotice`. The host names each table as
