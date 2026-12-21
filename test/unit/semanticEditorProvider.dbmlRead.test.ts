@@ -245,8 +245,8 @@ describe('removing a DBML table from a JSON diagram (D16)', () => {
     }, null, 2)}\n`);
     const provider = buildProvider(root);
     const panel = await resolve(provider, openDoc('gold/mixed.json'));
-    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (m: string, ...items: string[]) =>
-      (String(m).includes('Delete its table file') ? items[0] : undefined)) as never);
+    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (m: string) =>
+      (String(m).includes('Delete its table file') ? 'Delete Table File' : undefined)) as never);
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_customer'] } });
     await vi.waitFor(() => expect(fs.existsSync(at('gold/tables/gold/dim_customer.dbml'))).toBe(false));
@@ -262,7 +262,7 @@ describe('removing a DBML table from a JSON diagram (D16)', () => {
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_yaml'] } });
     await vi.waitFor(() => expect(fs.existsSync(at('logical-models/dim_yaml.yml'))).toBe(false));
     expect(info.mock.calls.filter((c) => String(c[0]).includes('Delete its table file') && String(c[0]).includes('dim_yaml'))).toEqual([
-      ['Removed "dim_yaml" from this diagram. It stays in the Table Library for other diagrams. Delete its table file too?', 'Delete Table File', 'Keep File'],
+      ['Removed "dim_yaml" from this diagram. It stays in the Table Library for other diagrams. Delete its table file too?', 'Keep File', 'Delete Table File'],
     ]);
   });
 });

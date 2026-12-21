@@ -32,6 +32,17 @@ export interface RemoveColumnMessage {
 }
 
 /**
+ * Request to remove several columns of one model in one edit (one undo step).
+ */
+export interface RemoveColumnsMessage {
+  type: 'removeColumns';
+  payload: {
+    modelName: string;
+    columnNames: string[];
+  };
+}
+
+/**
  * Column shape accepted by `updateColumn`.
  *
  * `scdType` / `additiveType` are three-state so that edit surfaces which only
@@ -127,6 +138,20 @@ export interface ToggleColumnKeyMessage {
     columnName: string;
     keyType: ColumnKeyType;
     value: boolean;
+  };
+}
+
+/**
+ * Request to set the data type, or one key type, of several columns of one
+ * model in one edit (one undo step). What it does not name is kept.
+ */
+export interface UpdateColumnsMessage {
+  type: 'updateColumns';
+  payload: {
+    modelName: string;
+    columnNames: string[];
+    dataType?: string;
+    key?: { keyType: ColumnKeyType; value: boolean };
   };
 }
 
@@ -379,6 +404,8 @@ export type CanvasEditMessage =
   | RemoveRelationshipMessage
   | UpdateRelationshipMessage
   | ToggleColumnKeyMessage
+  | RemoveColumnsMessage
+  | UpdateColumnsMessage
   | UpdateModelRationaleMessage
   | UpdateModelDescriptionMessage
   | UpdateModelGrainMessage

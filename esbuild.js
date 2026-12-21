@@ -39,13 +39,22 @@ if (!fs.existsSync(distDir)) {
   fs.mkdirSync(distDir, { recursive: true });
 }
 
-// Read ELK Web Worker code for blob URL injection into the webview bundle.
+// Read ELK Web Worker code for blob URL injection into the webview pages.
 // VS Code webviews cannot use importScripts() or load workers from URLs,
-// so the worker code is inlined as a string constant at build time.
+// so the worker code reaches the page as a string: `dist/elkWorker.js`, a
+// plain script declaring the global `__ELK_WORKER_CODE__`. The canvas and the
+// draft page both load it before their own bundle, so the 1.6 MB ships once.
 const elkWorkerCode = fs.readFileSync(
   path.resolve(__dirname, 'node_modules/elkjs/lib/elk-worker.min.js'),
   'utf-8',
 );
+
+function writeElkWorkerScript() {
+  fs.writeFileSync(
+    path.join(distDir, 'elkWorker.js'),
+    `var __ELK_WORKER_CODE__=${JSON.stringify(elkWorkerCode)};\n`,
+  );
+}
 
 // The line-routing worker (packages/renderer/scripts/edgeRoutingWorker.cjs),
 // inlined the same way for the canvas in the webview and the draft page.
@@ -214,7 +223,6 @@ const webviewConfig = {
   banner: { js: 'var __erdScriptStartMs=typeof performance!=="undefined"?performance.now():void 0;' },
   define: {
     'process.env.NODE_ENV': isProduction ? '"production"' : '"development"',
-    '__ELK_WORKER_CODE__': JSON.stringify(elkWorkerCode),
     ...edgeRoutingWorker,
   },
   plugins: [problemMatcherPlugin],
@@ -223,21 +231,21 @@ const webviewConfig = {
 // Draft preview page — `dist/draft.js` + `dist/draft.css`, shown by
 // src/providers/DraftPreviewPanel.ts (docs/dev/draft-first.md). Its own
 // bundle, so the editor webview's protocol stays untouched: React, React
-// Flow, the renderer and the ELK worker (the page lays a draft out with the
-// canvas's own options) are repeated here.
+// Flow and the renderer are repeated here; the ELK worker (the page lays a
+// draft out with the canvas's own options) is the shared dist/elkWorker.js.
 const draftConfig = {
   ...webviewConfig,
   entryPoints: ['./webview-draft/index.tsx'],
   outfile: './dist/draft.js',
   define: {
     'process.env.NODE_ENV': isProduction ? '"production"' : '"development"',
-    '__ELK_WORKER_CODE__': JSON.stringify(elkWorkerCode),
     ...edgeRoutingWorker,
   },
 };
 
 async function build() {
   console.log(`Building [${isProduction ? 'production' : 'development'}]...`);
+  writeElkWorkerScript();
 
   if (isWatch) {
     const contexts = await Promise.all([

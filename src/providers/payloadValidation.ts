@@ -1328,3 +1328,39 @@ export function validateCopyDbtCommandPayload(value: unknown): string | null {
   }
   return null;
 }
+
+/** The most columns one bulk column edit may name. */
+export const BULK_COLUMNS_LIMIT = 5000;
+
+/** The table and the columns a bulk column edit names. */
+function validateColumnNames(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return 'Missing payload.';
+  const { modelName, columnNames } = payload as { modelName?: unknown; columnNames?: unknown };
+  const nameError = validateTableNameSafety(modelName);
+  if (nameError) return nameError;
+  if (!Array.isArray(columnNames) || columnNames.length === 0 || columnNames.length > BULK_COLUMNS_LIMIT
+    || !columnNames.every((c) => typeof c === 'string' && c.trim())) {
+    return 'Column names must be a list of non-empty strings.';
+  }
+  return null;
+}
+
+/** Validate a `removeColumns` payload. */
+export function validateRemoveColumnsPayload(payload: unknown): string | null {
+  return validateColumnNames(payload);
+}
+
+/** Validate an `updateColumns` payload: the columns, and a data type or one key type to set on them. */
+export function validateUpdateColumnsPayload(payload: unknown): string | null {
+  const namesError = validateColumnNames(payload);
+  if (namesError) return namesError;
+  const { dataType, key } = payload as { dataType?: unknown; key?: unknown };
+  if (dataType === undefined && key === undefined) return 'Nothing to change on the columns.';
+  if (dataType !== undefined && (typeof dataType !== 'string' || !dataType.trim())) return 'Data type is required.';
+  if (key !== undefined) {
+    const { keyType, value } = (key ?? {}) as { keyType?: unknown; value?: unknown };
+    if (!isValidKeyType(keyType)) return `Unknown key type "${String(keyType)}".`;
+    if (typeof value !== 'boolean') return 'A key must be set on or off.';
+  }
+  return null;
+}

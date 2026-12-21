@@ -221,6 +221,54 @@ describe('table edits (applyTableEdit): the table file is spliced, the diagram k
     expect(table('fct_order').columns.map((c) => c.name)).not.toContain('ship_date_key');
   });
 
+  it('removeColumns: several columns and their Refs go in one edit', async () => {
+    const r = await run({ type: 'removeColumns', payload: { modelName: 'fct_order', columnNames: ['ship_date_key', 'amount', 'gone_already'] } });
+    expectWrote(r, ['gold/diagrams/sales.dbml', 'gold/relationships/gold.dbml', 'gold/tables/gold/fct_order.dbml']);
+    expect(r.after['gold/relationships/gold.dbml']).not.toContain('ship date');
+    const names = table('fct_order').columns.map((c) => c.name);
+    expect(names).not.toContain('ship_date_key');
+    expect(names).not.toContain('amount');
+    expect(names).toContain('customer_key');
+  });
+
+  it('removeColumns leaves the files as removing the columns one at a time does', async () => {
+    const together = await run({ type: 'removeColumns', payload: { modelName: 'fct_order', columnNames: ['customer_key', 'ship_date_key'] } });
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.cpSync(NATIVE, root, { recursive: true });
+    await run({ type: 'removeColumn', payload: { modelName: 'fct_order', columnName: 'customer_key' } });
+    const apart = await run({ type: 'removeColumn', payload: { modelName: 'fct_order', columnName: 'ship_date_key' } });
+    expect(together.errors).toEqual([]);
+    expect(together.after).toEqual(apart.after);
+  });
+
+  it('updateColumns: a data type, then a key, on several columns, one edit each, the rest of each column kept', async () => {
+    const before = table('dim_date').columns;
+    const picked = ['calendar_date', 'is_weekend'];
+    const typed = await run({ type: 'updateColumns', payload: { modelName: 'dim_date', columnNames: picked, dataType: 'VARCHAR(20)' } });
+    expectWrote(typed, ['gold/diagrams/sales.dbml', 'silver/tables/calendar/dim_date.dbml']);
+    expect(table('dim_date').columns).toEqual(before.map((c) => (picked.includes(c.name) ? { ...c, dataType: 'VARCHAR(20)' } : c)));
+    const keyed = await run({ type: 'updateColumns', payload: { modelName: 'dim_date', columnNames: picked, key: { keyType: 'NK', value: true } } });
+    expectWrote(keyed, ['gold/diagrams/sales.dbml', 'silver/tables/calendar/dim_date.dbml']);
+    expect(table('dim_date').columns.filter((c) => c.isNaturalKey).map((c) => c.name)).toEqual(expect.arrayContaining(picked));
+  });
+
+  it('updateColumns naming a column the table lacks writes nothing', async () => {
+    const r = await run({ type: 'updateColumns', payload: { modelName: 'dim_date', columnNames: ['calendar_date', 'nope'], dataType: 'DATE' } });
+    expect(r.errors.join()).toContain('Column "nope" not found.');
+    expect(r.after).toEqual(r.before);
+  });
+
+  it.each([
+    ['removeColumns', { modelName: 'dim_date', columnNames: [] }],
+    ['removeColumns', { modelName: 'dim_date', columnNames: 'calendar_date' }],
+    ['updateColumns', { modelName: 'dim_date', columnNames: ['calendar_date'] }],
+    ['updateColumns', { modelName: 'dim_date', columnNames: ['calendar_date'], key: { keyType: 'XX', value: true } }],
+  ])('%s refuses a malformed payload', async (type, payload) => {
+    const r = await run({ type, payload });
+    expect(r.errors).toHaveLength(1);
+    expect(r.after).toEqual(r.before);
+  });
+
   it('toggleColumnKey', async () => {
     const r = await run({ type: 'toggleColumnKey', payload: { modelName: 'dim_region', columnName: 'region_name', keyType: 'NK', value: true } });
     expectWrote(r, ['gold/diagrams/sales.dbml', 'gold/tables/gold/dim_region.dbml']);

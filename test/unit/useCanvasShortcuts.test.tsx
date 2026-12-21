@@ -123,6 +123,14 @@ describe('useCanvasShortcuts', () => {
     expect(removeSpy.mock.calls.filter((c) => c[0] === 'keydown')).toHaveLength(1);
   });
 
+  it('Delete with several columns ticked sends one removeColumns', () => {
+    renderHook(() => useCanvasShortcuts());
+    act(() => useEditorStore.setState({ selectedNode: 'a', detailPanelOpen: true, selectedColumns: ['id', 'b_id'] }));
+    press('Delete');
+    expect(sent()).toEqual([{ type: 'removeColumns', payload: { modelName: 'a', columnNames: ['id', 'b_id'] } }]);
+    expect(useEditorStore.getState().selectedColumns).toEqual([]);
+  });
+
   it('Delete on a mixed multi-selection sends ONE batched message per kind (H27)', () => {
     renderHook(() => useCanvasShortcuts());
     act(() => {

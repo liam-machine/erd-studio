@@ -5,11 +5,12 @@ name: Close issues on merge to develop
 # comment naming the PR, so a merge from GitHub mobile finishes the job
 # (.claude/skills/issue-to-pr/SKILL.md, step 8).
 
-# pull_request_target, so a merged fork PR gets a token that can close issues. It is safe here:
-# nothing from the PR is checked out or run, and the body is only searched for issue numbers.
+# A push to develop, never pull_request_target: GitHub blocks that event by default in public
+# repositories since 2 December 2026, and every run then failed at startup. A push also has a
+# token that can close issues when the PR came from a fork. Nothing from the PR is run, and its
+# body is only searched for issue numbers.
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [develop]
 
 permissions:
@@ -18,7 +19,6 @@ permissions:
 
 jobs:
   close:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -26,10 +26,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.sha }}
         run: |
+          # The PR this push merged. A commit pushed straight to develop has none. GitHub can take
+          # a moment to link the two, so an empty answer is asked for again.
+          for wait in 0 10 20; do
+            sleep "$wait"
+            PR=$(gh api "repos/$GH_REPO/commits/$SHA/pulls" \
+              --jq 'map(select(.merged_at and .base.ref == "develop" and .merge_commit_sha == env.SHA)) | .[0].number // empty')
+            [ -z "$PR" ] || break
+          done
+          if [ -z "$PR" ]; then
+            echo "No pull request was merged by $SHA."
+            exit 0
+          fi
           # The body is read through the API, never interpolated into this script.
-          body=$(gh pr view "$PR" --json body --jq .body)
+          body=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '.body // ""')
           nums=$(grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+#[0-9]+' <<< "$body" \
             | grep -oE '[0-9]+$' | sort -un)
           for n in $nums; do

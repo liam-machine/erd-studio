@@ -53,6 +53,8 @@ export interface DraftPreviewHtmlInput {
   nonce: string;
   /** `dist/draft.js` as a webview URI. */
   scriptUri: string;
+  /** `dist/elkWorker.js` (the layout worker's code, shared with the canvas) as a webview URI. */
+  elkWorkerUri: string;
   /** `dist/draft.css` as a webview URI. */
   styleUri: string;
   /** The tab's title (the document's `<title>`). */
@@ -85,8 +87,9 @@ export function draftPreviewCsp(cspSource: string, nonce: string): string {
 }
 
 /**
- * The page: the CSP, the bundled stylesheet and script (both nonced), and an
- * empty root. No inline script, style or handler; nothing but the two
+ * The page: the CSP, the bundled stylesheet and scripts (all nonced; the
+ * layout worker's code before the bundle that reads it), and an empty root.
+ * No inline script, style or handler; nothing but the three
  * `cspSource` URLs.
  */
 export function buildDraftPreviewHtml(input: DraftPreviewHtmlInput): string {
@@ -103,6 +106,7 @@ export function buildDraftPreviewHtml(input: DraftPreviewHtmlInput): string {
 </head>
 <body>
   <div id="root" class="draft-root"></div>
+  <script nonce="${nonce}" src="${escapeHtml(input.elkWorkerUri)}"></script>
   <script nonce="${nonce}" src="${escapeHtml(input.scriptUri)}"></script>
 </body>
 </html>`;
@@ -269,6 +273,7 @@ export class DraftPreviewPanel {
       cspSource: webview.cspSource,
       nonce: crypto.randomBytes(16).toString('base64'),
       scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(this.dist, 'draft.js')).toString(),
+      elkWorkerUri: webview.asWebviewUri(vscode.Uri.joinPath(this.dist, 'elkWorker.js')).toString(),
       styleUri: webview.asWebviewUri(vscode.Uri.joinPath(this.dist, 'draft.css')).toString(),
       title: this.draft.title,
     });

@@ -618,8 +618,9 @@ describe('removeModels offers only the files of tables it took off the diagram (
     await vi.waitFor(() => expect(info).toHaveBeenCalled());
     expect(info.mock.calls[0]).toEqual([
       'Removed "dim_task" from this diagram. It stays in the Table Library for other diagrams. Delete its table file too?',
-      'Delete Table File',
+      // The first button is the main one: it deletes nothing.
       'Keep File',
+      'Delete Table File',
     ]);
     expect(readSubjectArea(file).logical.models).not.toContain('dim_task');
   });

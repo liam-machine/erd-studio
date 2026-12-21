@@ -65,6 +65,8 @@ import type {
   RemoveRelationshipMessage,
   UpdateRelationshipMessage,
   ToggleColumnKeyMessage,
+  RemoveColumnsMessage,
+  UpdateColumnsMessage,
   UpdateModelRationaleMessage,
   UpdateModelDescriptionMessage,
   UpdateModelGrainMessage,
@@ -96,6 +98,8 @@ export type {
   UpdateRelationshipMessage,
   ColumnKeyType,
   ToggleColumnKeyMessage,
+  RemoveColumnsMessage,
+  UpdateColumnsMessage,
   UpdateModelRationaleMessage,
   UpdateModelDescriptionMessage,
   UpdateModelGrainMessage,
@@ -1640,6 +1644,8 @@ export type WebviewMessage =
   | UndoMessage
   | RedoMessage
   | ToggleColumnKeyMessage
+  | RemoveColumnsMessage
+  | UpdateColumnsMessage
   | UpdateModelRationaleMessage
   | UpdateModelDescriptionMessage
   | UpdateModelGrainMessage

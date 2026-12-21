@@ -97,12 +97,12 @@ Seven esbuild targets (`esbuild.js`, each in both build and watch branches):
 | Target | Source → output | Notes |
 |---|---|---|
 | Extension host | `src/` → `dist/extension.js` | Node, CJS |
-| Webview | `webview/` → `dist/webview.js` + `.css` | browser IIFE, React; ELK worker injected via `define` (`importScripts()` is unavailable in webviews) |
+| Webview | `webview/` → `dist/webview.js` + `.css` | browser IIFE, React; the ELK worker's code comes from `dist/elkWorker.js`, a plain script `esbuild.js` writes and both pages load first (`importScripts()` is unavailable in webviews) |
 | Manifest worker | `src/workers/manifestWorker.ts` → `dist/manifestWorker.js` | worker thread, plain `JSON.parse` |
 | CLI | `src/cli/index.ts` → `dist/cli.js` | Node 18, **no `external`**: an `import 'vscode'` anywhere in its graph breaks the build (`test/unit/cli.noVscode.test.ts`) |
 | SQL importer | `src/services/sqlImportEngine.ts` → `dist/sqlImport.js` | Node 18, `@dbml/core`'s SQL grammars (Oracle stubbed); `require`d at run time by `sqlImportLoader.ts` on the first **Import SQL DDL…**. Never import `sqlImportEngine.ts` from host code (`test/unit/sqlDdlImport.test.ts` checks the bundles' inputs) |
 | SQL import worker | `src/workers/sqlImportWorker.ts` → `dist/sqlImportWorker.js` | worker thread for every Import SQL DDL… conversion (progress, Cancel, time limit), started by `workerSqlConverter` (`src/services/sqlConverter.ts`); small: it `require`s `dist/sqlImport.js` itself. No `external`. Without it the conversion runs in-process |
-| Draft preview | `webview-draft/` → `dist/draft.js` + `.css` | browser IIFE, React, the renderer's `ErdCanvas` (viewer) and the ELK worker `define`; its own page and protocol (`src/types/draft.ts`, `parseDraftToHost`), nonce-only CSP with no `unsafe-inline`; writes nothing (`docs/dev/draft-first.md`) |
+| Draft preview | `webview-draft/` → `dist/draft.js` + `.css` | browser IIFE, React, the renderer's `ErdCanvas` (viewer) and the shared `dist/elkWorker.js`; its own page and protocol (`src/types/draft.ts`, `parseDraftToHost`), nonce-only CSP with no `unsafe-inline`; writes nothing (`docs/dev/draft-first.md`) |
 
 - Two tsconfigs: `tsconfig.json` (Node) and `tsconfig.webview.json` (DOM, includes `src/types/**`). `@types/vscode` is pinned to `1.85.0` to match `engines.vscode` — **use no newer VS Code APIs**.
 - **Packages are built from source** in the extension: tsconfig `paths` and vitest aliases point `@erd-studio/core` / `@erd-studio/renderer` at `packages/*/src`; their `exports` point only at `dist/`. Core owns the pure raw-files → `DisplaySubjectArea` pipeline and the Mermaid / DBML exporters; host services delegate to it and keep only file access, caching and messaging. The renderer owns the canvas; its components post edits through `CanvasHost`, never `acquireVsCodeApi()`.

@@ -1,12 +1,11 @@
 /**
- * Build-time constants injected by esbuild via the `define` option.
- *
- * These are replaced at compile time with their actual values.
+ * Globals the page has before the bundle runs.
  */
 
 /**
- * ELK Web Worker source code (minified), injected from
- * `node_modules/elkjs/lib/elk-worker.min.js` at build time.
+ * ELK Web Worker source code (minified), from
+ * `node_modules/elkjs/lib/elk-worker.min.js`. Declared by `dist/elkWorker.js`
+ * (written by `esbuild.js`), which the page loads before its bundle.
  *
  * Used by `elkLayout.ts` to create a blob URL Worker for non-blocking
  * graph layout computation.

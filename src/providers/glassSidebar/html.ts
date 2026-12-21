@@ -570,20 +570,24 @@ body.vscode-high-contrast-light .gs-section__progress::before {
 
 /* Title actions take no room until shown (the header hovered, keyboard
    focus in the header, or their menu open), so a narrow view keeps its
-   titles whole: pointing at the card's rows leaves its title alone.
-   Hidden with display, not opacity: the buttons are in the Tab order only
+   titles whole: pointing at the card's rows leaves its title alone. The
+   "+" is the exception: it always shows, so what a section can create
+   (New Diagram, New Table) is never found only by pointing at its header.
+   Hidden with display, not opacity: the others are in the Tab order only
    once the header has focus, as on VS Code's own view headers. */
 .gs-section__actions {
-  display: none;
+  display: flex;
   align-items: center;
   gap: 1px;
   flex: none;
 }
 
-.gs-section__header:hover .gs-section__actions,
-.gs-section__header:focus-within .gs-section__actions,
-.gs-section__actions.is-open {
-  display: flex;
+.gs-section__actions > .gs-iconbtn:not(.gs-iconbtn--create) { display: none; }
+
+.gs-section__header:hover .gs-section__actions > .gs-iconbtn:not(.gs-iconbtn--create),
+.gs-section__header:focus-within .gs-section__actions > .gs-iconbtn:not(.gs-iconbtn--create),
+.gs-section__actions.is-open > .gs-iconbtn:not(.gs-iconbtn--create) {
+  display: inline-flex;
   animation: gs-fade-in var(--duration-fast) var(--ease-standard);
 }
 
@@ -1993,7 +1997,7 @@ export const GLASS_SIDEBAR_SCRIPT = String.raw`
     }
     if (collapseBtn && addCount === 0) actions.appendChild(collapseBtn);
     nav.forEach(function (a, i) {
-      var b = el('button', 'gs-iconbtn' + (a.icon ? '' : ' gs-iconbtn--text'));
+      var b = el('button', 'gs-iconbtn' + (i < addCount ? ' gs-iconbtn--create' : '') + (a.icon ? '' : ' gs-iconbtn--text'));
       b.type = 'button';
       b.title = a.title.replace(/…$/, '');
       b.setAttribute('aria-label', a.title);

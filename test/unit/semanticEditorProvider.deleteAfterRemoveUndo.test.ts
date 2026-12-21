@@ -115,9 +115,9 @@ describe('#274 item 1: Delete Table File after Remove from Diagram, then Undo on
       recorded.push({ ops: [...(edit as unknown as { _ops: Op[] })._ops], canvasTextBefore: sales.getText() });
       return applyEdit(edit);
     });
-    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation(((m: string, ...items: string[]) =>
+    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation(((m: string) =>
       String(m).includes('Delete its table file too')
-        ? new Promise((resolve) => answer(() => resolve(items[0]), panel, provider))
+        ? new Promise((resolve) => answer(() => resolve('Delete Table File'), panel, provider))
         : Promise.resolve(undefined)) as never);
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: [table] } });

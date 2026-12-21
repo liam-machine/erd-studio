@@ -369,7 +369,7 @@ export function AddExistingTableDialog() {
             disabled={allShownSelected || atLimit}
             title={overLimit
               ? `At most ${ADD_EXISTING_TABLES_LIMIT} tables can be added at once`
-              : 'Tick every table the search and filters show'}
+              : logicalOnly ? 'Tick every table the search shows' : 'Tick every table the search and filters show'}
           >
             {overLimit ? `Select first ${ADD_EXISTING_TABLES_LIMIT} shown` : `Select all ${filteredModels.length} shown`}
           </button>
@@ -382,8 +382,8 @@ export function AddExistingTableDialog() {
           </button>
         </div>}
 
-        {/* Source filter chips */}
-        <div className="add-existing-model-dialog__filters">
+        {/* Source filter chips. Without dbt every table is from the Table Library: nothing to filter by. */}
+        {!logicalOnly && <div className="add-existing-model-dialog__filters">
           {(Object.keys(SOURCE_CONFIG) as SourceKey[]).map((source) => {
             const count = sourceCounts[source];
             if (count === 0) return null;
@@ -400,13 +400,13 @@ export function AddExistingTableDialog() {
               </button>
             );
           })}
-        </div>
+        </div>}
 
         {/* Model List */}
         <div className="add-existing-model-dialog__list" role="listbox" aria-multiselectable={canPickMany} aria-label="Tables">
           {filteredModels.length === 0 ? (
             <div className="add-existing-model-dialog__no-results">
-              No tables match your search or filters
+              {logicalOnly ? 'No tables match your search' : 'No tables match your search or filters'}
             </div>
           ) : (
             filteredModels.map((model) => {
@@ -421,6 +421,7 @@ export function AddExistingTableDialog() {
                   sourcePath={sourcePath}
                   isSelected={visibleSelected.includes(rowKey(model))}
                   showCheck={canPickMany}
+                  showSource={!logicalOnly}
                   onToggle={handleToggle}
                   onDoubleClick={handleDoubleClick}
                 />
@@ -462,11 +463,13 @@ interface TableItemProps {
   sourcePath?: string;
   isSelected: boolean;
   showCheck: boolean;
+  /** Where the row comes from (its badge): only told apart in a dbt project. */
+  showSource: boolean;
   onToggle: (name: string) => void;
   onDoubleClick: (name: string) => void;
 }
 
-function TableItem({ model, rowKey: key, source, sourcePath, isSelected, showCheck, onToggle, onDoubleClick }: TableItemProps) {
+function TableItem({ model, rowKey: key, source, sourcePath, isSelected, showCheck, showSource, onToggle, onDoubleClick }: TableItemProps) {
   const handleClick = useCallback(() => {
     onToggle(key);
   }, [onToggle, key]);
@@ -493,9 +496,9 @@ function TableItem({ model, rowKey: key, source, sourcePath, isSelected, showChe
           aria-hidden="true"
         />}
         <span className="add-existing-model-dialog__item-name">{model.name}</span>
-        <span className={`add-existing-model-dialog__item-source add-existing-model-dialog__item-source--${source}`}>
+        {showSource && <span className={`add-existing-model-dialog__item-source add-existing-model-dialog__item-source--${source}`}>
           {SOURCE_CONFIG[source].label}
-        </span>
+        </span>}
         {model.schema && (
           <span className="add-existing-model-dialog__item-schema">{model.schema}</span>
         )}

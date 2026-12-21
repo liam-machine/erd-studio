@@ -90,7 +90,7 @@ Manual publishing (rare) must follow the same order so `main` never falls behind
    source .env && npx @vscode/vsce package --no-dependencies -o erd-studio.vsix && npx @vscode/vsce publish --packagePath erd-studio.vsix --pat "$AZURE_PAT" && npx ovsx publish --packagePath erd-studio.vsix --pat "$OVSX_PAT" && rm erd-studio.vsix
    ```
 
-`npx @vscode/vsce ls --no-dependencies` shows exactly what will ship; CI fails if it lists more than 60 files. `.vscodeignore` excludes everything except `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `media/` icons, `media/onboarding/` (the video and its poster, about 8 MB) and `dist/` (the four bundles incl. `cli.js`, no sourcemaps) and `schemas/*.schema.json`; `media/walkthrough/*.svg` (the walkthrough illustrations) ship because `media/` is not excluded.
+`npx @vscode/vsce ls --no-dependencies` shows exactly what will ship; CI fails if it lists more than 60 files. `.vscodeignore` excludes everything except `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `media/` icons, `media/onboarding/` (the two tour videos and their posters, about 12.5 MB: most of the download, so keep them under the 8 MiB ceiling each) and `dist/` (the four bundles incl. `cli.js`, no sourcemaps) and `schemas/*.schema.json`; `media/walkthrough/*.svg` (the walkthrough illustrations) ship because `media/` is not excluded.
 
 PATs are stored in `.env` as `AZURE_PAT` (Marketplace) and `OVSX_PAT` (Open VSX, also a GitHub Actions secret). The Azure PAT **must** be scoped to "All accessible organizations" (not a single org) — the marketplace sits outside any specific Azure DevOps org.
 
