@@ -10,22 +10,26 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ## 2.0.21 — 2026-12-17
 
-- Release 2.0.21: a tab that stays blank after Reload says so, and a slow open says "Still opening" (#445)
-
-## 2.0.20 — 2026-12-16
-
 ### Fixed
 
-- **A diagram in a folder that isn't one of the project's layers now says so, and offers the fix.** It used to open to "ERD Studio can't read this diagram's file … invalid layer … Fix it and save", but the file was fine: a DBML diagram's layer is its folder, so no edit to it helped. The screen now reads "This diagram's folder is not one of the project's layers", names the folder and the layers that do open (or says the project has no `layers.json`), and offers **New Layer…**, already filled in with the folder's name, **Open layers.json** and **Retry**. Once the layer is added the diagram opens in the same tab. A `layers.json` with a mistake in it is named as the thing to fix, and a JSON diagram whose own `layer` is wrong is told to change that, add the layer or move the file. Exporting or renaming such a diagram says the same. (#439)
 - **A diagram that still won't open after Reload now says so, and offers Reload Window.** When a diagram or draft tab stayed blank for 30 seconds and you pressed **Reload** on "This diagram didn't open.", nothing watched the new page: if it stayed blank too, the tab just sat there. Now the new page gets 30 seconds of its own, and if it doesn't open you're told once more, "This diagram still didn't open. … Reloading the window usually fixes it.", with **Reload Window** and **Send Feedback**. There is never a third notice. (#442)
 - **The "ERD Studio was updated" page no longer gets "This diagram didn't open … a problem in ERD Studio" on top of it.** That page shows when an update removed the running version's files, so it can't run; it now comes with a **Reload Window** button in a notification, and is no longer reported as a diagram that failed to open. (#442)
 - **A diagram that takes more than 10 seconds to start now says it's still opening.** Before its page has started, the tab used to show only a spinner until the 30-second notice. It now shows "Still opening. VS Code may be busy starting up, which can take a minute." from 10 seconds. (#442)
 
 ### Changed
 
-- **Usage telemetry says which refusal kept a diagram from opening.** Beside `domainLoadInvalid`, one of `domainLoadInvalidLayer` (the folder is not a layer), `domainLoadInvalidShape` (a JSON diagram that is not an object or has no `schemaVersion`) or `domainLoadInvalidVersion` (a DBML `erd_schema_version` that is not a whole number). Fixed keys only, never the folder, layer or message. (#439)
 - **Usage telemetry says whether Reload got a blank tab open.** After **Reload** on the no-ready notice or a blank tab's crash screen: `noReadyReloadReady` (it opened), the error `noReadyAfterReload` (it stayed blank too) or `noReadyReloadClosed` (the tab was closed first); and `canvasUpdatedPage` for the "ERD Studio was updated" page, which is no longer counted as `webviewNoReadyCanvas`. Fixed keys only. (#442)
 - **Usage telemetry says where a slow diagram open's time went.** Each part over 10 seconds is counted: `slowOpenScriptOver10s` (the page's script was slow to start), `slowOpenMountOver10s` (the page was slow to get ready) or `slowOpenOutsidePageOver10s` (the wait was outside the page, such as a busy extension host). Never a time; the ERD Studio output channel logs the times on a slow open. (#442)
+
+## 2.0.20 — 2026-12-16
+
+### Fixed
+
+- **A diagram in a folder that isn't one of the project's layers now says so, and offers the fix.** It used to open to "ERD Studio can't read this diagram's file … invalid layer … Fix it and save", but the file was fine: a DBML diagram's layer is its folder, so no edit to it helped. The screen now reads "This diagram's folder is not one of the project's layers", names the folder and the layers that do open (or says the project has no `layers.json`), and offers **New Layer…**, already filled in with the folder's name, **Open layers.json** and **Retry**. Once the layer is added the diagram opens in the same tab. A `layers.json` with a mistake in it is named as the thing to fix, and a JSON diagram whose own `layer` is wrong is told to change that, add the layer or move the file. Exporting or renaming such a diagram says the same. (#439)
+
+### Changed
+
+- **Usage telemetry says which refusal kept a diagram from opening.** Beside `domainLoadInvalid`, one of `domainLoadInvalidLayer` (the folder is not a layer), `domainLoadInvalidShape` (a JSON diagram that is not an object or has no `schemaVersion`) or `domainLoadInvalidVersion` (a DBML `erd_schema_version` that is not a whole number). Fixed keys only, never the folder, layer or message. (#439)
 
 ## 2.0.19 — 2026-12-14
 

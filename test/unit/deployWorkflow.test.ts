@@ -282,6 +282,34 @@ describe('deploy.yml', () => {
   });
 });
 
+describe('the misfiled-notes check (#447)', () => {
+  const ci = parse(readFileSync(resolve(ROOT, '.github/workflows/ci.yml'), 'utf8')) as Workflow;
+  const deploySteps = workflow.jobs.deploy.steps ?? [];
+  const runs = {
+    deploy: { steps: deploySteps, run: deploySteps.find((s) => s.name === 'Update CHANGELOG')?.run ?? '' },
+    ci: { steps: ci.jobs.changelog.steps ?? [], run: ci.jobs.changelog.steps?.at(-1)?.run ?? '' },
+  };
+
+  it.each(Object.entries(runs))('%s compares with the last release, with the history to find it', (_name, { steps, run }) => {
+    // Not the merge's parent: after a release that failed, that already holds the misfiled notes.
+    expect(run).toContain("--grep='^chore: bump version to v.* \\[deploy\\]$'");
+    // An empty commit would make `git show :CHANGELOG.md` read the index, which compares equal.
+    expect(run).toContain('[ -n "$BASE" ] ||');
+    expect(run).toContain('--base "${RUNNER_TEMP}/changelog-base.md"');
+    expect(steps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['fetch-depth']).toBe(0);
+  });
+
+  it('runs before the bump is committed', () => {
+    const at = (text: string) => deploySteps.findIndex((s) => s.run?.includes(text));
+    expect(at('release.mjs changelog')).toBeGreaterThan(-1);
+    expect(at('release.mjs changelog')).toBeLessThan(at('git push origin HEAD:main'));
+  });
+
+  it('runs on every pull request, not only those into main', () => {
+    expect(ci.jobs.changelog.if).toBeUndefined();
+  });
+});
+
 // Kept here, beside deploy.yml's checks, because this file never starts a release.
 describe('issue-to-routine.yml', () => {
   const routine = parse(readFileSync(resolve(ROOT, '.github/workflows/issue-to-routine.yml'), 'utf8')) as {
