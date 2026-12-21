@@ -16,10 +16,12 @@ import * as vscode from 'vscode';
 import {
   FEATURES,
   HEARTBEAT_SOFT_LIMIT,
+  HOST_HELD_FEATURES,
   HOST_WAIT_FEATURES,
   buildHeartbeat,
   emptyCounters,
   heartbeatBytes,
+  hostHeldFeature,
   hostWaitFeature,
   provisionalBody,
   trimHeartbeat,
@@ -60,13 +62,27 @@ describe('hostWaitFeature: the ranges', () => {
   });
 });
 
+describe('hostHeldFeature: what held it (#450)', () => {
+  it('one key per ERD Studio hold over 5 s, and none for a shorter, a starved or another extension\'s', () => {
+    for (const [heldBy, key] of Object.entries(HOST_HELD_FEATURES)) {
+      expect(hostHeldFeature({ ...busy(5001, true), heldBy: heldBy as keyof typeof HOST_HELD_FEATURES })).toBe(key);
+    }
+    expect(hostHeldFeature({ ...busy(5000, true), heldBy: 'open' })).toBeUndefined();
+    expect(hostHeldFeature({ ...idle(9000), erdStudioWorking: true, heldBy: 'open' })).toBeUndefined();
+    expect(hostHeldFeature(busy(9000, false))).toBeUndefined();
+    expect(hostHeldFeature({ ...busy(9000, true), heldBy: 'toString' as 'open' })).toBeUndefined();
+    expect(hostHeldFeature({ ...busy(Number.NaN, true), heldBy: 'open' })).toBeUndefined();
+  });
+});
+
 describe('the keys on both sides of the contract', () => {
   it('FEATURES and the Worker list hold the nine keys after dbtLookLongerFound, in order', () => {
     const after = FEATURES.indexOf('dbtLookLongerFound') + 1;
     expect(FEATURES.slice(after, after + HOST_WAIT_FEATURES.length)).toEqual([...HOST_WAIT_FEATURES]);
     const worker = fs.readFileSync(path.join(REPO_ROOT, 'telemetry/src/index.js'), 'utf8');
     const block = worker.slice(worker.indexOf("'dbtLookLongerFound',"), worker.indexOf('];', worker.indexOf("'dbtLookLongerFound',")));
-    expect([...block.matchAll(/'(host\w+)'/g)].map((m) => m[1])).toEqual([...HOST_WAIT_FEATURES]);
+    expect([...block.matchAll(/'(host\w+)'/g)].map((m) => m[1])).toEqual([...HOST_WAIT_FEATURES, ...Object.values(HOST_HELD_FEATURES)]);
+    expect(FEATURES.slice(FEATURES.indexOf('drawNoModelsCatalogHasColumns') + 1)).toEqual(Object.values(HOST_HELD_FEATURES));
   });
 
   it('an oversized day keeps them', () => {
@@ -77,7 +93,7 @@ describe('the keys on both sides of the contract', () => {
     expect(heartbeatBytes(body)).toBeGreaterThan(HEARTBEAT_SOFT_LIMIT);
     const trimmed = trimHeartbeat(body);
     expect(heartbeatBytes(trimmed)).toBeLessThanOrEqual(HEARTBEAT_SOFT_LIMIT);
-    for (const key of HOST_WAIT_FEATURES) expect(trimmed.features[key], key).toBe(1);
+    for (const key of [...HOST_WAIT_FEATURES, ...Object.values(HOST_HELD_FEATURES)]) expect(trimmed.features[key], key).toBe(1);
   });
 });
 
@@ -124,14 +140,14 @@ describe('telemetry.hostWait', () => {
     telemetry.activation('project_found', true, 1);
     telemetry.hostWait(busy(2000, true));
     telemetry.hostWait(busy(3000, true));
-    telemetry.hostWait(busy(45_000, true));
+    telemetry.hostWait({ ...busy(45_000, true), heldBy: 'selectors' });
     telemetry.hostWait(busy(1500, false));
     telemetry.hostWait(idle(10_000));
     telemetry.hostWait(idle(3_600_000));
     telemetry.hostWait(busy(500, true));
     const body = await sent();
     const keys = Object.fromEntries(Object.entries(body.features).filter(([k]) => k.startsWith('host')));
-    expect(keys).toEqual({ hostBusyErd1to5s: 2, hostBusyErd30to120s: 1, hostBusyOther1to5s: 1, hostStarved: 1 });
+    expect(keys).toEqual({ hostBusyErd1to5s: 2, hostBusyErd30to120s: 1, hostBusyOther1to5s: 1, hostStarved: 1, hostHeldBySelectors: 1 });
     expect(body.trail?.map(([event]) => event)).toEqual(['windowOpened']);
     const json = JSON.stringify(body);
     for (const leak of ['45000', '3600000', 'cpu', 'span']) expect(json).not.toContain(leak);

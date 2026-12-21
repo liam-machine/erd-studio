@@ -102,12 +102,14 @@ describe('manifest watcher notification and Run dbt parse', () => {
     expect(getDbtRunHost()?.storageDir).toBe(path.join(ws, '.global-storage'));
   });
 
-  it('shows the notification when no dbt run is going', async () => {
+  it('shows the notification when a diagram is open and no dbt run is going', async () => {
+    vi.spyOn(provider, 'hasOpenCanvas').mockReturnValue(true);
     change();
     await vi.waitFor(() => expect(info).toHaveBeenCalledWith(UPDATED), { timeout: 4000, interval: 10 });
   });
 
   it('skips it while a Run dbt parse run is going, even when the refresh outlasts the grace', async () => {
+    vi.spyOn(provider, 'hasOpenCanvas').mockReturnValue(true);
     const run = activeRun(ws);
     let refreshed = false;
     const real = provider.refreshAllOpenSubjectAreas.bind(provider);

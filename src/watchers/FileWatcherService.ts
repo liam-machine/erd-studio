@@ -720,7 +720,7 @@ export class FileWatcherService implements vscode.Disposable {
     const timer = setTimeout(() => {
       try {
         // What the change set off, when it held the host (the asynchronous work it starts says so itself).
-        timedSync(watcherLog, `Handled the file change "${key}"`, fn);
+        timedSync(watcherLog, 'watcher', `Handled the file change "${key}"`, fn);
       } finally {
         // Delete timer after callback completes to prevent race conditions —
         // unless the callback debounced the key again (see debounceOwnWrite).

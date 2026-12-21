@@ -325,7 +325,7 @@ export class SemanticFileDecorationProvider implements vscode.FileDecorationProv
     if (this.disposed) return;
     // Its own time is spread over slices; the line is for a read that keeps coming back (each one makes VS Code
     // ask for every decoration again) or that a slow disk stretches.
-    took(explorerLog, startedAt, () =>
+    took(explorerLog, 'other', startedAt, () =>
       `Read the Explorer's counts for ${listed} table file(s) (read ${this.factReads} in this window; ` +
       `VS Code asked for ${askedBefore} decoration(s) since the one before${this.again ? '; asked again meanwhile, so another follows' : ''})`);
     this._onDidChangeFileDecorations.fire(undefined);

@@ -21,6 +21,8 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 - **Compare says what differs in plain words.** Its summary labels are no longer cut off, and a table with differences now says how many ("6 differences") instead of "matched" with a green dot.
 - **Removing a table from a diagram no longer suggests deleting its file.** The question afterwards now has **Keep File** as its main button, with **Delete Table File** beside it.
 - **Add Existing Tables is simpler without dbt.** The "Logical" badge on every row and the filter with one choice are gone from projects that don't use dbt.
+- **Less work beside dbt.** A dbt run no longer makes ERD Studio read every diagram again to check `selectors.yml`, unless a diagram has tables whose name two schema folders share. A diagram, table or layer that changes is still checked. (#450)
+- Usage telemetry counts which kind of ERD Studio work held VS Code for more than 5 seconds, as a fixed word: never a name, a path or a time. (#450)
 
 ### Fixed
 
@@ -29,6 +31,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 - **Changing several columns at once is one undo step.** Deleting ticked columns, or setting their key or data type together, used to need one undo per column.
 - **"This project has N ERD Studio diagrams" goes away once you open a diagram.** It used to stay over the diagram you had just opened.
 - **The empty diagram's AI hint names the right tab.** It said "Welcome panel"; the tab is called ERD Studio Tour.
+- With no diagram open, a change to dbt's `manifest.json` no longer shows "dbt manifest updated. Graphs refreshed…", which also appeared when the file had been deleted or was half written. (#450)
 
 ## 2.0.21 — 2026-12-17
 

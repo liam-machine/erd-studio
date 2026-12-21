@@ -527,7 +527,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     const overview = buildRelationshipsOverview(tables, diagrams);
     this.builds++;
     this.data = { signature, overview, identityKeys: byRef?.keys ?? new Map(), libraryHomes: byRef?.homes };
-    took(treeLog, start, () => `Listed ${plural(overview.entries.length, 'relationship')} across ${plural(overview.tables.length, 'table')}`);
+    took(treeLog, 'sidePanel', start, () => `Listed ${plural(overview.entries.length, 'relationship')} across ${plural(overview.tables.length, 'table')}`);
   }
 
   /**
@@ -1170,7 +1170,7 @@ export class RelationshipsTreeProvider implements vscode.TreeDataProvider<Relati
     try {
       const taken = await prefetchReadings(service as TableLibraryService, pool, jobs, { cancellation, priority: 'background' });
       this.prefetches++;
-      took(treeLog, start, () => `Parsed ${plural(taken, 'file')} of ${jobs.length} off the host thread`);
+      took(treeLog, 'sidePanel', start, () => `Parsed ${plural(taken, 'file')} of ${jobs.length} off the host thread`);
     } catch {
       // The build reads what is not cached, here.
     } finally {

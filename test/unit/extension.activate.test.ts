@@ -2298,6 +2298,7 @@ describe('selectors.yml at activation: checked, never written', () => {
   it('the check loads the dbt data first only when a diagram has a table whose name two schema folders share', async () => {
     // Activation itself loads no schema yml or manifest; dbtModelsOf reads only what is loaded.
     const { SelectorsService } = await import('../../src/services/selectorsService');
+    const { TableLibraryService } = await import('../../src/services/logicalModelService');
     const { SubjectAreaService } = await import('../../src/services/domainService');
     const { YmlParserService } = await import('../../src/services/ymlParserService');
     const { ManifestService } = await import('../../src/services/manifestService');
@@ -2315,6 +2316,7 @@ describe('selectors.yml at activation: checked, never written', () => {
     expect(loadManifest).not.toHaveBeenCalled();
 
     vi.spyOn(SubjectAreaService.prototype, 'hasSharedNameTable').mockReturnValue(true);
+    vi.spyOn(TableLibraryService.prototype, 'hasSharedNames').mockReturnValue(true);
     await hooks!.prepareCheck!();
     expect(loadYml).toHaveBeenCalledWith(dbt);
     expect(loadManifest).toHaveBeenCalledWith(dbt);
@@ -2322,6 +2324,7 @@ describe('selectors.yml at activation: checked, never written', () => {
 
   it('Regenerate dbt selectors.yml loads the dbt data the check reads before it writes, so the check agrees with it', async () => {
     const { SelectorsService } = await import('../../src/services/selectorsService');
+    const { TableLibraryService } = await import('../../src/services/logicalModelService');
     const { SubjectAreaService } = await import('../../src/services/domainService');
     const { YmlParserService } = await import('../../src/services/ymlParserService');
     vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue(undefined as never);
@@ -2329,6 +2332,7 @@ describe('selectors.yml at activation: checked, never written', () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     vi.spyOn(SubjectAreaService.prototype, 'hasSharedNameTable').mockReturnValue(true);
+    vi.spyOn(TableLibraryService.prototype, 'hasSharedNames').mockReturnValue(true);
     const order: string[] = [];
     const load = YmlParserService.prototype.loadYmlData;
     vi.spyOn(YmlParserService.prototype, 'loadYmlData').mockImplementation(function (this: InstanceType<typeof YmlParserService>, ...args: Parameters<typeof load>) {
