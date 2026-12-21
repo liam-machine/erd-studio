@@ -28,7 +28,7 @@ The draft is a starting point for your design: it is saved as ordinary ERD Studi
 
 A dbt model needs no `columns:` to run, so a young project often lists none. **Import from dbt** then tells you how many models it found, and there are two ways on.
 
-**Draw what the warehouse has.** Once dbt has built your models, `dbt docs generate` writes their real columns and types to `target/catalog.json`. Run it, then **Import from dbt** again and choose **Draw from catalog.json**. The message and the draft say when the file was written, because a table changed since then has changed columns too. This is offered only while no model lists its columns.
+**Draw what the warehouse has.** Once dbt has built your models, `dbt docs generate` writes their real columns and types to `target/catalog.json`. Run it, then **Import from dbt** again and choose **Draw from catalog**. The message and the draft say when the file was written, because a table changed since then has changed columns too. This is offered only while no model lists its columns.
 
 **List the columns yourself,** in a `.yml` file beside your models:
 

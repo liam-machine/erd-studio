@@ -2053,9 +2053,9 @@ says which kind of project it was, and the third can come beside the first:
 
 - `drawNoModelsNoColumns` — the project has dbt models, but none lists its columns in a schema yml (or the manifest).
 - `drawNoModelsEmpty` — it has no models dbt builds (none at all, or every one disabled).
-- `drawNoModelsCatalogHasColumns` — with `drawNoModelsNoColumns`: `catalog.json` has columns for at least one of the models, so the message offered **Draw from catalog.json**.
+- `drawNoModelsCatalogHasColumns` — with `drawNoModelsNoColumns`: `catalog.json` has columns for at least one of the models, so the message offered **Draw from catalog**.
 
-Choosing **Draw from catalog.json** starts the import again: it counts a second
+Choosing **Draw from catalog** starts the import again: it counts a second
 `drawStarted` and its own import outcome, after the first run's `importOutcomeDbtFail`.
 
 **Reading `importCauseDuplicate`** (added after 2.0.12, #358). A SQL import

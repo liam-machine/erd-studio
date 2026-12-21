@@ -12,11 +12,11 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Added
 
-- **Import from dbt can draw from `catalog.json` when no model lists its columns.** If `dbt docs generate` has written your warehouse's columns to `target/catalog.json`, the message now offers **Draw from catalog.json**: a draft of your models with their real columns and types, which says when the file was written. **Add Tables from dbt** on a diagram offers the same. A project where some models list their columns imports as before. (#449)
+- **Import from dbt can draw from `catalog.json` when no model lists its columns.** If `dbt docs generate` has written your warehouse's columns to `target/catalog.json`, the message now offers **Draw from catalog**: a draft of your models with their real columns and types, which says when the file was written. **Add Tables from dbt** on a diagram offers the same. A project where some models list their columns imports as before. (#449)
 
 ### Fixed
 
-- **Import from dbt with nothing to draw now says why, and what to do next.** It used to say "No dbt models with columns found" with no button, whatever the reason. It now says how many models it found and that none lists its columns in a schema `.yml` file, or that the project has no models yet (or only disabled ones), with **Open the dbt Guide** (which has a new section on listing columns) and **More ways to start…**. The import guide's dbt section says which tables are drawn. (#449)
+- **Import from dbt with nothing to draw now says why, and what to do next.** It used to say "No dbt models with columns found" with no button, whatever the reason. It now says how many models it found and that none lists its columns in a schema `.yml` file, or that the project has no models yet (or only disabled ones), with **dbt Guide** (which has a new section on listing columns) and **More ways to start…**. The import guide's dbt section says which tables are drawn. (#449)
 
 ### Changed
 

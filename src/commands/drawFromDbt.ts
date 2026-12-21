@@ -105,10 +105,13 @@ export const DRAW_FROM_DBT_COMMAND = 'erdStudio.drawFromDbt';
 
 const TITLE = 'Import from dbt';
 
-/** Draws the models that list no columns with the ones catalog.json has. */
-export const DRAW_FROM_CATALOG_BUTTON = 'Draw from catalog.json';
+/**
+ * Draws the models that list no columns with the ones catalog.json has. The labels are
+ * short because VS Code cuts them off when three do not fit side by side.
+ */
+export const DRAW_FROM_CATALOG_BUTTON = 'Draw from catalog';
 /** Opens the section of the dbt guide that shows a `columns:` block. */
-export const DBT_GUIDE_BUTTON = 'Open the dbt Guide';
+export const DBT_GUIDE_BUTTON = 'dbt Guide';
 export const DBT_COLUMNS_GUIDE_URL = 'https://github.com/liam-machine/erd-studio/blob/main/docs/dbt.md#models-that-list-no-columns';
 
 /**

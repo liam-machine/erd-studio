@@ -197,7 +197,7 @@ describe('Import from dbt when no model lists its columns (#449)', () => {
   });
 });
 
-describe('Draw from catalog.json (#449)', () => {
+describe('Draw from catalog (#449)', () => {
   const drawn = (preview: ReturnType<typeof fakeDraftPreview>): Record<string, string[]> =>
     Object.fromEntries(preview.last!.display.models.map((m) => [m.name, m.columns.map((c) => c.name)]));
 
