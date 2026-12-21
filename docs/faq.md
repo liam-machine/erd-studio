@@ -2,6 +2,8 @@
 
 Answers about [ERD Studio](../README.md): logical data modelling in Git, stored as DBML.
 
+Deciding whether to install it? [Is ERD Studio the right tool?](choosing-erd-studio.md) answers what it is, what it imports and where it stops.
+
 ## Upgrading to 2.0
 
 ERD Studio 2.0 starts every new project as DBML, an open format.
