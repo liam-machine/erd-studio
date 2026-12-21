@@ -81,7 +81,11 @@ function TableEntry({ model, sourceStage, targetStage, onNavigate }: TableEntryP
 
   if (!hasIssues) return null;
 
-  const modelStatusLabel = statusLabel(model.status, sourceStage, targetStage);
+  // A table both stages have is only listed for its columns: say how many differ, never "matched".
+  const inBoth = model.status === 'matched';
+  const modelStatusLabel = inBoth
+    ? `${issues.length} difference${issues.length === 1 ? '' : 's'}`
+    : statusLabel(model.status, sourceStage, targetStage);
 
   return (
     <div className="disc-panel__model">
@@ -90,7 +94,7 @@ function TableEntry({ model, sourceStage, targetStage, onNavigate }: TableEntryP
         onClick={() => onNavigate(model.name)}
         title={`Navigate to ${model.name}`}
       >
-        <span className={`disc-panel__model-status disc-panel__model-status--${model.status}`} />
+        <span className={`disc-panel__model-status disc-panel__model-status--${inBoth ? 'differs' : model.status}`} />
         <span className="disc-panel__model-name">{model.name}</span>
         <span className="disc-panel__model-label">{modelStatusLabel}</span>
       </button>
@@ -337,7 +341,7 @@ export function DiscrepancyPanel() {
         <div className="disc-panel__summary">
           <div className="disc-panel__stat">
             <span className="disc-panel__stat-value">{summary.matchedModels}</span>
-            <span className="disc-panel__stat-label">matched</span>
+            <span className="disc-panel__stat-label">tables in both</span>
           </div>
           {summary.extraModels > 0 && (
             <div className="disc-panel__stat disc-panel__stat--extra">
@@ -360,7 +364,7 @@ export function DiscrepancyPanel() {
           {summary.undeclaredColumns > 0 && (
             <div className="disc-panel__stat disc-panel__stat--undeclared">
               <span className="disc-panel__stat-value">{summary.undeclaredColumns}</span>
-              <span className="disc-panel__stat-label">undeclared</span>
+              <span className="disc-panel__stat-label">types missing</span>
             </div>
           )}
           {(summary.extraColumns > 0 || summary.missingColumns > 0) && (
@@ -368,13 +372,13 @@ export function DiscrepancyPanel() {
               <span className="disc-panel__stat-value">
                 {summary.extraColumns + summary.missingColumns}
               </span>
-              <span className="disc-panel__stat-label">col diff{(summary.extraColumns + summary.missingColumns) !== 1 ? 's' : ''}</span>
+              <span className="disc-panel__stat-label">column diff{(summary.extraColumns + summary.missingColumns) !== 1 ? 's' : ''}</span>
             </div>
           )}
           {relIssueCount > 0 && (
             <div className="disc-panel__stat disc-panel__stat--mismatch">
               <span className="disc-panel__stat-value">{relIssueCount}</span>
-              <span className="disc-panel__stat-label">rel diff{relIssueCount !== 1 ? 's' : ''}</span>
+              <span className="disc-panel__stat-label">relationship diff{relIssueCount !== 1 ? 's' : ''}</span>
             </div>
           )}
         </div>

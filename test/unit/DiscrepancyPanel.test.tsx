@@ -76,6 +76,13 @@ afterEach(() => {
 });
 
 describe('DiscrepancyPanel beside the Detail Panel', () => {
+  it('says how many columns differ on a table both stages have, never "matched"', () => {
+    render(<DiscrepancyPanel />);
+    expect(screen.getByText('1 difference')).toBeTruthy();
+    expect(screen.queryByText('matched')).toBeNull();
+    expect(document.querySelector('.disc-panel__model-status--differs')).toBeTruthy();
+  });
+
   it('sits in its own corner while the Detail Panel is closed', () => {
     render(<DiscrepancyPanel />);
     expect(panel().className).not.toContain('disc-panel--beside-detail');

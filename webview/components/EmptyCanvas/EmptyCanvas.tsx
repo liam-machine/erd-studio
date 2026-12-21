@@ -6,7 +6,7 @@
  * from the dbt project (`addModelsFromDbt` — the host asks which ones with a
  * QuickPick and lays the result out), or draw one by hand with the same
  * New Table dialog the toolbar's "+ Add" menu opens. The AI route
- * points at the Welcome panel rather than naming a command: the setup skill
+ * points at the ERD Studio Tour rather than naming a command: the setup skill
  * may not be installed yet, and each assistant invokes it differently — the
  * panel knows both.
  *
@@ -121,7 +121,7 @@ export const EmptyCanvas: React.FC = () => {
             className="empty-canvas__link"
             onClick={() => send({ type: 'openGettingStarted' })}
           >
-            set it up in the Welcome panel
+            set it up in the ERD Studio Tour
           </button>
         </p>
       </section>
