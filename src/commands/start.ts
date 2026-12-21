@@ -11,6 +11,7 @@ import {
   START_ACTION_LABELS,
   moreStartsFor,
   parseStartArgs,
+  isOtherStartsArg,
   parseStartPickArgs,
   startActionArgs,
   startActionsFor,
@@ -115,7 +116,8 @@ export function recordStart(action: StartAction, from: StartSurface): void {
  * alone is a surface's **More ways to start…** link: the starts other than
  * that surface's button (`moreStartsFor`), then **Import Your Data Model…**
  * (the import guide), the pick counted as that surface's start (or the
- * guide's `importGuideFrom<Surface>`). Anything else (a stray link, an old
+ * guide's `importGuideFrom<Surface>`). `OTHER_STARTS_ARG` offers the same
+ * starts from a message, counting no start. Anything else (a stray link, an old
  * keybinding) shows every start that applies here and the guide, and counts
  * no start (the guide counts `importGuideFromStartPick`).
  * A direct import runs its quick path and Import from dbt its folder draft
@@ -132,7 +134,7 @@ export async function runStart(arg: unknown, deps: StartDeps): Promise<void> {
   // "More ways to start…" under a surface's button: the other starts, counted as that surface's.
   const from = parseStartPickArgs(arg);
   const ctx = deps.context();
-  const actions = from ? moreStartsFor(ctx) : startActionsFor(ctx);
+  const actions = from || isOtherStartsArg(arg) ? moreStartsFor(ctx) : startActionsFor(ctx);
   const choice = await deps.pick([...actions.map((action): StartPickItem => ({ ...START_PICK_ITEMS[action], action })), START_PICK_GUIDE_ITEM]);
   if (!choice) return;
   if ('guide' in choice) {

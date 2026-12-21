@@ -26,6 +26,7 @@ import {
   isStartIntent,
   moreStartsCommandLink,
   moreStartsFor,
+  OTHER_STARTS_ARG,
   parseStartArgs,
   parseStartPickArgs,
   startActionsFor,
@@ -289,6 +290,13 @@ describe('erdStudio.start', () => {
     await runStart({ from: 'walkthrough' }, { context: () => ({ hasProject: true, hasDbt: true }), executeCommand: ran, pick: guide });
     expect(guide.mock.calls[0][0].map((i) => ('action' in i ? i.action : 'guide'))).toEqual(['blank', 'import', 'example', 'guide']);
     expect(ran.mock.calls).toEqual([['erdStudio.showImportGuide', { from: 'walkthrough' }]]);
+
+    // A message whose own start came to nothing (#449): the others too, and no surface counted.
+    feature.mockClear();
+    const others = vi.fn(async (items: Array<StartPickItem | StartPickGuideItem>) => items[0]);
+    await runStart(OTHER_STARTS_ARG, { context: () => ({ hasProject: true, hasDbt: true }), executeCommand: vi.fn(async () => undefined), pick: others });
+    expect(others.mock.calls[0][0].map((i) => ('action' in i ? i.action : 'guide'))).toEqual(['blank', 'import', 'example', 'guide']);
+    expect(feature).not.toHaveBeenCalled();
 
     // An empty window: its button is Open Folder…, so the pick keeps the example.
     expect(moreStartsFor({ hasProject: false, hasDbt: false })).toEqual(['example']);

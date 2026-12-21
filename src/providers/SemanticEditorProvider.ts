@@ -81,7 +81,8 @@ import { findVenvDir } from '../services/dbtEnv';
 import { claudeTerminalLaunch } from './GettingStartedPanel';
 import { runDbtParse } from '../commands/runDbtParse';
 import { runDbtCompile } from '../commands/runDbtCompile';
-import { NO_DBT_MODELS_MESSAGE } from '../commands/drawFromDbt';
+import { nothingToDraw, withCatalogColumns } from '../services/dbtNoColumns';
+import { showNothingToDraw } from '../commands/drawFromDbt';
 import { IMPORT_DBML_COMMAND } from '../commands/importDbml';
 import { EXPORT_DIAGRAM_COMMAND } from '../commands/exportDiagram';
 import { SEND_FEEDBACK_BUTTON, crashFeedbackPrefill, noReadyFeedbackPrefill, describeDbmlMistake, describeDiagramFileProblem, describeJsonMistake, feedbackPrefill, handlerFailureMessage, oursMessage, projectRelative, reportNotOpenedMessage, showErrorWithActions, type FeedbackPrefill, type HandlerFailureWords } from '../services/commandErrors';
@@ -11211,6 +11212,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     document: vscode.TextDocument,
     webview: vscode.Webview,
     panelKey: string,
+    /** The user chose the catalog's columns, because no model lists its own (#449). */
+    columnsFromCatalog = false,
   ): Promise<void> {
     telemetry.feature('addFromDbtStarted');
     try {
@@ -11228,19 +11231,32 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const inDomain = ((this.getStageSection(parsed, 'logical').models ?? []) as string[])
         .filter((name) => this.tableLibraryService.tableExists(name));
 
-      const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
+      const readYml = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
       const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
+      const { modelPaths } = readDbtProjectConfig(this.workspaceRoot);
+      const ymlData = columnsFromCatalog
+        ? withCatalogColumns({ ymlData: readYml, manifest, catalog: await this.loadCatalog(), modelPaths }) ?? readYml
+        : readYml;
       const source = {
         ymlData,
         manifest,
         projectRoot: this.workspaceRoot,
-        modelPaths: readDbtProjectConfig(this.workspaceRoot).modelPaths,
+        modelPaths,
         layerIds: this.layerService.getValidLayerIds(),
       };
       const models = listDraftModels(source);
       if (models.length === 0) {
         telemetry.feature('addFromDbtNoModels');
-        void vscode.window.showInformationMessage(NO_DBT_MODELS_MESSAGE);
+        const found = nothingToDraw({ ymlData, manifest, catalog: await this.loadCatalog(), modelPaths });
+        showNothingToDraw(found, () => {
+          // The message outlives the canvas and its stage: the pick may come after either is gone.
+          if (this.disposedWebviews.has(webview)) return undefined;
+          if (this.openPanels.get(panelKey)?.activeStage === 'physical') {
+            this.post(webview, { type: 'error', payload: { message: 'The Physical stage is read-only. Switch to Logical, then add the tables from dbt again.' } });
+            return undefined;
+          }
+          return this.handleAddModelsFromDbt(document, webview, panelKey, true);
+        });
         return;
       }
       const excluded = new Set(inDomain.map(normaliseName));
