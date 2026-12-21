@@ -52,8 +52,7 @@ export default story({
       await s.ui.openSidebar('ERD Studio');
       // Nothing found: the example draft, once per machine, the Diagrams view keeping the focus.
       draft = await waitForDraft(s, 'Example: Coffee shop');
-      s.assert.deepEqual(draft.primary, ['New Diagram…'], 'New Diagram… is the example draft\'s primary');
-      s.expect(draft.buttons.includes('Import Your Data Model…'), `the draft should offer Import Your Data Model…: ${draft.buttons.join(', ')}`);
+      s.assert.deepEqual(draft.primary, ['Import Your Data Model…'], 'Import Your Data Model… is the example draft\'s primary');
       s.expectNoFile('.erd-studio');
       await draft.page.highlight(DRAFT.button('Import Your Data Model…'));
       await s.pause(2000);

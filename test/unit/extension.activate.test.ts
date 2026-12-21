@@ -4912,7 +4912,7 @@ describe('draft-first (docs/dev/draft-first.md)', () => {
     expect(draft.trigger).toBe('sidebar');
     // #328: Import Your Data Model… leads, toward the user's own model.
     expect(draft.banner.primary).toBe('guide');
-    expect(draft.banner.detail).toMatch(/^Import Your Data Model… brings in your own: SQL scripts, DBML, Power BI and more\. Keep This Example saves this one as /);
+    expect(draft.banner.detail).toBe('Not saved. Bring in your own model when you are ready.');
     expect(draft.banner.keepLabel).toBe('Keep This Example');
     expect(flagWhenShown).toBe(true);
     expect(draftPanels()[0]._column).toMatchObject({ preserveFocus: true });

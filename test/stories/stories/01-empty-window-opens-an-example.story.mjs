@@ -3,7 +3,7 @@
 // is a command link with JSON arguments (command:erdStudio.start?[{"from":"sidebar"}])
 // that opens the other starts in a quick pick: this story proves the argument
 // reaches erdStudio.start in a real VS Code. Open an Example… shows a finished
-// example as a read-only draft (the coffee shop first, an Example switcher
+// example as a read-only draft (the coffee shop first, the others in its … menu
 // over the bundled projects); switching to the Medallion lakehouse offers
 // Save This Example…, which copies it to a folder of its own and opens it
 // there, on its gold sales diagram.
@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { DRAFT, chooseScope, waitForDraft } from '../lib/draft.mjs';
+import { DRAFT, chooseExample, waitForDraft } from '../lib/draft.mjs';
 import { story } from '../lib/story.mjs';
 
 export default story({
@@ -67,8 +67,8 @@ export default story({
     let draft;
     await s.step('A finished example opens, and I can switch to others', async () => {
       draft = await waitForDraft(s, 'Example: Coffee shop');
-      s.assert.equal(await draft.page.ev(DRAFT.scopeLabel), 'Example');
-      s.expect(draft.scopes.some((o) => o.startsWith('Medallion lakehouse')), `the switcher should offer Medallion lakehouse: ${draft.scopes.join(' | ')}`);
+      s.assert.equal(draft.headline, 'Example: coffee shop');
+      s.assert.deepEqual(draft.buttons, ['Open Folder…', '…'], 'one button, and the … menu');
       s.assert.deepEqual(draft.primary, ['Open Folder…'], 'with no folder open, Open Folder… is the draft\'s primary');
       await s.wb.highlight(s.sel.activeEditor);
       await s.pause(1500);
@@ -76,7 +76,7 @@ export default story({
     }, { say: 'A finished example opens, a coffee shop. And I can switch to others.' });
 
     await s.step('I switch to "Medallion lakehouse"', async () => {
-      await chooseScope(s, draft.page, 'Medallion lakehouse');
+      await chooseExample(s, draft.page, 'Medallion lakehouse');
       await s.ui.waitForActiveTab('Example: Medallion lakehouse', { timeout: 45000 });
       draft.page.close();
       draft = await waitForDraft(s, 'Example: Medallion lakehouse');

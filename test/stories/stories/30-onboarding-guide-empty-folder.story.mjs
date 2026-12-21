@@ -13,7 +13,7 @@
 // the host's log line (ERD_STUDIO_STORIES_NO_BROWSER keeps the browser shut).
 // Every callout is checked to sit on the page, clear of what it points at.
 
-import { DRAFT, waitForDraft } from '../lib/draft.mjs';
+import { waitForDraft } from '../lib/draft.mjs';
 import { givenVSCode, installStep, nothingPopsUp } from '../lib/firstMinute.mjs';
 import { markButton, nextMark, restOnEmptyCanvas, waitForMark } from '../lib/guide.mjs';
 import { story } from '../lib/story.mjs';
@@ -38,25 +38,21 @@ export default story({
     await s.step('The ERD Studio icon: an example, and the guide says why (1 of 3)', async () => {
       await s.ui.openSidebar('ERD Studio');
       draft = await waitForDraft(s, 'Example: Coffee shop');
-      s.assert.deepEqual(draft.buttons, ['Import Your Data Model…', 'New Diagram…', 'Keep This Example', 'More ways to start', 'Discard']);
-      const mark = await waitForMark(s, draft.page, 'An example', { progress: 'Part 1 · 1 of 3' });
+      s.assert.deepEqual(draft.buttons, ['New Diagram…', 'Import Your Data Model…', '…']);
+      const mark = await waitForMark(s, draft.page, 'An example', { progress: '1 of 3' });
       s.assert.equal(mark.text, 'Nothing here to draw from yet, so this is an example: 6 tables, 8 relationships. Nothing is saved yet.');
       s.expectNoFile('.erd-studio');
       await s.pause(2000);
     }, { say: 'I click the ERD Studio icon. An example opens as a draft, and a short guide starts on it. There is nothing here to draw from yet, so this is an example: 6 tables and 8 relationships. Nothing is saved.' });
 
-    await s.step('2 of 3, More ways to start: how to bring my own data model in', async () => {
-      const mark = await nextMark(s, draft.page, 'More ways to start', { progress: 'Part 1 · 2 of 3' });
-      s.assert.equal(mark.text, 'Is your data model somewhere else? Import… reads SQL scripts, Power BI and Fabric models, and DBML. Import Your Data Model… shows how to get it out of Databricks, Snowflake, SQL Server, Fabric and more, into an open format.');
-      await s.pause(1500);
-      // The other start it names, beside the menu it points at.
-      await draft.page.highlight(DRAFT.button('Import Your Data Model…'));
-      await s.pause(2000);
-      await s.wb.unhighlight();
-    }, { say: 'Next, how to bring my own data model in. Import reads SQL scripts, Power BI and Fabric models, and DBML. Import Your Data Model shows how to get it out of Databricks, Snowflake, SQL Server and more, into an open format.' });
+    await s.step('2 of 3: how to bring my own data model in', async () => {
+      const mark = await nextMark(s, draft.page, 'Bring in your own model', { progress: '2 of 3' });
+      s.assert.equal(mark.text, 'Import Your Data Model… shows how to get it out of Databricks, Snowflake, SQL Server, Fabric and more. Files already here? Import… in the … menu reads SQL scripts, Power BI models and DBML.');
+      await s.pause(3500);
+    }, { say: 'Next, how to bring my own data model in. Import Your Data Model shows how to get it out of Databricks, Snowflake, SQL Server and more.' });
 
     await s.step('3 of 3, Keep it: I keep the example, to learn on it', async () => {
-      const mark = await nextMark(s, draft.page, 'Keep it to continue', { progress: 'Part 1 · 3 of 3' });
+      const mark = await nextMark(s, draft.page, 'Keep it to continue', { progress: '3 of 3' });
       s.assert.equal(mark.text, 'Keep This Example makes it a diagram in this folder: one DBML file per table in .erd-studio/, ready to commit. Press Keep This Example to continue the guide on the diagram.');
       s.assert.deepEqual(mark.buttons, ['Back', 'Keep This Example', 'Skip guide'], 'the card has the button that continues');
       await s.pause(1800);

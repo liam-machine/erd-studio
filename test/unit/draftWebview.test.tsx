@@ -15,6 +15,7 @@ import { DraftApp } from '../../webview-draft/DraftApp';
 import { getDraftHost } from '../../webview-draft/lib/draftHost';
 import { parseDraftToHost, type DraftToHost, type DraftToWebview, type DraftView } from '../../src/types/draft';
 import { draftGuideSteps, guideTargetSelector } from '../../src/types/onboardingGuide';
+import { EXAMPLE_MENU } from '../../webview-draft/lib/wording';
 import type { DisplaySubjectArea } from '../../src/types/display';
 import type { NodePosition } from '../../src/types/semantic';
 
@@ -310,28 +311,32 @@ describe('dbt (a folder switcher)', () => {
 });
 
 describe('example with no folder open', () => {
-  it('has Open Folder… as the one primary, Discard, no Keep, no menu and no Change options…', async () => {
+  it('has Open Folder… as the one button, on one line, with the example switcher and Discard in the … menu', async () => {
     const { container, posts } = renderPage(fixture('example-no-folder'), vi.fn<Layout>(async () => ({})));
     await act(async () => {});
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Example: a coffee-shop star schema · 2 tables, 1 relationship · not saved');
-    expect(screen.getByText('Open a folder to keep a copy of it.')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Example: coffee shop');
+    expect(screen.getByText('Not saved. Open your folder when you are ready to bring in your own model.')).toBeTruthy();
     expect(primaries(container)).toHaveLength(1);
     expect(primaries(container)[0].textContent).toBe('Open Folder…');
     const labels = buttons().map((b) => b.textContent);
     expect(labels).not.toContain('Change options…');
-    expect(labels.some((l) => /Keep/.test(l ?? ''))).toBe(false);
+    expect(labels).not.toContain('Discard');
     expect(labels.some((l) => /More ways to start/.test(l ?? ''))).toBe(false);
-    expect(labels).toContain('Discard');
-    expect((screen.getByLabelText('Example') as HTMLSelectElement).value).toBe('example:coffee-shop');
+    expect(container.querySelector('select')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: EXAMPLE_MENU }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Try Another Example…', 'Discard']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Discard' }));
+    expect(posts.at(-1)).toEqual({ type: 'discard' });
+    expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(primaries(container)[0]);
     expect(posts.at(-1)).toEqual({ type: 'otherStart', start: 'openFolder' });
   });
 
-  it('example in a folder: Import Your Data Model… primary (#328), New Diagram… beside it, Keep This Example quiet, Import… in the menu; the guide\'s marks are all there', () => {
+  it('example in a folder: Import Your Data Model… primary (#328), New Diagram… beside it, Keep This Example and Import… in the … menu; the guide\'s marks are all there', () => {
     const base = fixture('example-no-folder');
     const view: DraftView = {
       ...base,
-      banner: { ...base.banner, keepLabel: 'Keep This Example', primary: 'guide', shownStarts: ['blank'] },
+      banner: { ...base.banner, keepLabel: 'Keep This Example', keepDetail: 'Saves it in this folder, as coffee-shop in the Main layer.', primary: 'guide', shownStarts: ['blank'] },
       otherStarts: [
         { id: 'blank', label: 'New Diagram…' },
         { id: 'guide', label: 'Import Your Data Model…' },
@@ -346,18 +351,52 @@ describe('example with no folder open', () => {
       if (step.anchor.kind !== 'target') continue;
       expect(step.anchor.targets.some((t) => container.querySelector(guideTargetSelector(t))), step.id).toBe(true);
     }
-    const keep = screen.getByRole('button', { name: 'Keep This Example' });
-    expect(keep.classList.contains('draft-button--quiet')).toBe(true);
-    fireEvent.click(keep);
+    expect(buttons().map((b) => b.textContent)).not.toContain('Keep This Example');
+    const openMenu = () => fireEvent.click(screen.getByRole('button', { name: EXAMPLE_MENU }));
+    openMenu();
+    const items = screen.getAllByRole('menuitem');
+    expect(items.map((i) => i.textContent)).toEqual([
+      'Keep This ExampleSaves it in this folder, as coffee-shop in the Main layer.', 'Try Another Example…', 'Import…', 'Discard',
+    ]);
+    fireEvent.click(items[0]);
     expect(posts.at(-1)).toEqual({ type: 'keep' });
     fireEvent.click(screen.getByRole('button', { name: 'New Diagram…' }));
     expect(posts.at(-1)).toEqual({ type: 'otherStart', start: 'blank' });
     fireEvent.click(primaries(container)[0]);
     expect(posts.at(-1)).toEqual({ type: 'otherStart', start: 'guide' });
     // Every button's message is one the host accepts (it takes only the starts the draft offers).
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Import…' }));
+    expect(posts.at(-1)).toEqual({ type: 'otherStart', start: 'import' });
     const allowed = { keepable: true, changeOptions: false, importReport: false, otherStarts: new Set(view.otherStarts.map((s) => s.id)), scopeIds: new Set<string>() };
     for (const m of posts) expect(parseDraftToHost(m, allowed), JSON.stringify(m)).toEqual(m);
-    fireEvent.click(screen.getByRole('button', { name: /More ways to start/ }));
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Import…']);
+  });
+
+  it('Try Another Example… unfolds the examples in the menu, the one on show ticked, and a pick switches the draft', () => {
+    const { posts } = renderPage(fixture('example-no-folder'), vi.fn<Layout>(async () => ({})));
+    fireEvent.click(screen.getByRole('button', { name: EXAMPLE_MENU }));
+    const another = screen.getByRole('menuitem', { name: 'Try Another Example…' });
+    expect(another.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(another);
+    expect(screen.getByRole('menuitem', { name: 'Try Another Example…' }).getAttribute('aria-expanded')).toBe('true');
+    const choices = screen.getAllByRole('menuitemradio');
+    expect(choices.map((c) => [c.getAttribute('aria-checked'), c.textContent])).toEqual([
+      ['true', 'Coffee shop · 6 tables'], ['false', 'Retail · 31 tables'],
+    ]);
+    fireEvent.click(choices[1]);
+    expect(posts.at(-1)).toEqual({ type: 'scope', scopeId: 'exampleProject:retail' });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('the … menu works from the keyboard: the arrows move, Escape closes it and gives the button focus back', () => {
+    renderPage(fixture('example-no-folder'), vi.fn<Layout>(async () => ({})));
+    const button = screen.getByRole('button', { name: EXAMPLE_MENU });
+    fireEvent.click(button);
+    expect(document.activeElement?.textContent).toBe('Try Another Example…');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(document.activeElement?.textContent).toBe('Discard');
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(button);
   });
 });

@@ -28,6 +28,9 @@ export function layingOutLabel(tables: number): string {
 
 export const OTHER_WAYS_TO_START = 'More ways to start';
 export const DISCARD = 'Discard';
+/** The example banner's … menu (its name for a screen reader, and its hint). */
+export const EXAMPLE_MENU = 'More for this example';
+export const TRY_ANOTHER_EXAMPLE = 'Try Another Example…';
 export const CHANGE_OPTIONS = 'Change options…';
 export const SHOW_DETAILS = 'Show details';
 /** The banner's link to the import's report (the host's `SHOW_IMPORT_REPORT_LABEL`, one label per action). */

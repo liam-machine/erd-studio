@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { DRAFT, chooseScope, waitForDraft } from '../lib/draft.mjs';
+import { DRAFT, chooseExample, waitForDraft } from '../lib/draft.mjs';
 import { story } from '../lib/story.mjs';
 
 const OPEN_EXAMPLE = `[...doc.querySelectorAll('[data-action="start"][data-start="example"]')].find(b => b.offsetParent)`;
@@ -62,18 +62,17 @@ export default story({
     });
 
     let draft;
-    await s.step('When I click it, an example opens, with a switcher for the others', async () => {
+    await s.step('When I click it, an example opens, with the others in its … menu', async () => {
       await tour.click(OPEN_EXAMPLE);
       tour.close();
       draft = await waitForDraft(s, 'Example: Coffee shop');
-      s.expect(draft.scopes.some((o) => o.startsWith('Kimball bus matrix')), `Kimball bus matrix is not offered: ${draft.scopes.join(' | ')}`);
-      await draft.page.highlight(DRAFT.select);
+      await draft.page.highlight(DRAFT.exampleMenu);
       await s.pause(1500);
       await s.wb.unhighlight();
     });
 
     await s.step('I switch to "Kimball bus matrix": the retail sales star', async () => {
-      await chooseScope(s, draft.page, 'Kimball bus matrix');
+      await chooseExample(s, draft.page, 'Kimball bus matrix');
       await s.ui.waitForActiveTab('Example: Kimball bus matrix', { timeout: 45000 });
       draft.page.close();
       draft = await waitForDraft(s, 'Example: Kimball bus matrix');

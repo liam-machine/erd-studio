@@ -169,11 +169,6 @@ export function guideProgress(index: number, total: number): string {
   return `${index + 1} of ${total}`;
 }
 
-/** "Part 1 · 3 of 3", on the draft page: its last step is not the guide's end (it carries on on the diagram). */
-export function draftGuideProgress(index: number, total: number): string {
-  return `Part 1 · ${guideProgress(index, total)}`;
-}
-
 const thousands = (n: number): string => n.toLocaleString('en-US');
 const plural = (n: number, one: string, many = `${one}s`): string => `${thousands(n)} ${n === 1 ? one : many}`;
 const countOrNo = (n: number, one: string, many = `${one}s`): string => (n === 0 ? `no ${many}` : plural(n, one, many));
@@ -224,6 +219,11 @@ function moreWaysText(starts: ReadonlySet<DraftOtherStart>): string | undefined 
   return `Is your data model somewhere else? ${parts.join(' ')}`;
 }
 
+/** The same step on an example, whose main button is the import guide: short, because the button is on show. */
+function ownModelText(starts: ReadonlySet<DraftOtherStart>): string {
+  return `Import Your Data Model… shows how to get it out of Databricks, Snowflake, SQL Server, Fabric and more.${starts.has('import') ? ' Files already here? Import… in the … menu reads SQL scripts, Power BI models and DBML.' : ''}`;
+}
+
 /**
  * Phase A's steps for the draft on show (1–3): the banner, More ways to
  * start (when the draft offers Import… or the import guide), and the control
@@ -253,13 +253,14 @@ export function draftGuideSteps(input: DraftGuideInput): GuideStep[] {
 
   // 2. More ways to start: where to import their data from.
   const offered = new Set(view.otherStarts.map((s) => s.id));
-  const more = input.resumed ? undefined : moreWaysText(offered);
+  const more = input.resumed ? undefined : example && offered.has('guide') ? ownModelText(offered) : moreWaysText(offered);
   if (more) {
     steps.push({
       id: 'draftMoreWays',
-      title: 'More ways to start',
+      title: example ? 'Bring in your own model' : 'More ways to start',
       text: more,
-      anchor: { kind: 'target', targets: [GUIDE_TARGETS.draftMore, GUIDE_TARGETS.draftGuideStart] },
+      // An example's primary button is the import itself; a find's imports are in the menu.
+      anchor: { kind: 'target', targets: view.banner.primary === 'guide' ? [GUIDE_TARGETS.draftPrimary] : [GUIDE_TARGETS.draftMore, GUIDE_TARGETS.draftGuideStart] },
     });
   }
 
@@ -287,7 +288,7 @@ export function draftGuideSteps(input: DraftGuideInput): GuideStep[] {
       id: 'draftKeep',
       title: 'Keep it to continue',
       text: `${keepLabel} makes it ${what}: one DBML file per table in ${dir}, ready to commit. Press ${keepLabel} to continue the guide on the diagram.`,
-      anchor: { kind: 'target', targets: [GUIDE_TARGETS.draftKeep, GUIDE_TARGETS.draftPrimary] },
+      anchor: { kind: 'target', targets: view.source === 'example' ? [GUIDE_TARGETS.draftMore] : [GUIDE_TARGETS.draftKeep, GUIDE_TARGETS.draftPrimary] },
       press: { action: 'keep', label: keepLabel },
     });
   }

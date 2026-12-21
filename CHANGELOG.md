@@ -8,6 +8,13 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **The example you see first has one main button.** Its banner is one line: **Import Your Data Model…**, with **New Diagram…** beside it. Keeping the example, trying another one and discarding it are in the **…** menu.
+- **Show Me Around stays in one corner on a draft** instead of moving about over it, and highlights the button each step is about.
+
 ## 2.0.27 — 2026-12-23
 
 ### Added

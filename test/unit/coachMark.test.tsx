@@ -241,7 +241,7 @@ describe('phase A on the draft page', () => {
     expect(guidePosts(posts)).toEqual([{ type: 'guide', action: 'step', step: 'draftBanner' }]);
   });
 
-  it('anchors each step to its control: the banner, More ways to start, then Keep as Diagram', async () => {
+  it('sits in the canvas\'s bottom-left corner and rings each step\'s control: the banner, More ways to start, then Keep as Diagram', async () => {
     const rects: Record<string, GuideRect> = {
       'draft-banner': { left: 10, top: 10, width: 600, height: 60 },
       'draft-more': { left: 700, top: 40, width: 140, height: 24 },
@@ -254,19 +254,27 @@ describe('phase A on the draft page', () => {
     const { container } = await renderDraft(fixture('small'));
     sendToPage({ type: 'guide' });
     const mark = () => container.querySelector('.guide-mark') as HTMLElement;
+    const ringX = () => (container.querySelector('.guide-ring') as HTMLElement).style.getPropertyValue('--guide-ring-x');
     await screen.findByRole('dialog');
-    expect(mark().style.getPropertyValue('--guide-y')).toBe('82px');
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(mark().dataset.side).toBe('corner');
+    const place = () => [mark().style.getPropertyValue('--guide-x'), mark().style.getPropertyValue('--guide-y')];
+    const corner = place();
+    expect(ringX()).toBe('6px');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(mark().textContent).toContain('Import… reads SQL scripts, Power BI and Fabric models, and DBML.');
     act(() => { window.dispatchEvent(new Event('resize')); });
-    expect(mark().style.getPropertyValue('--guide-x')).toBe('770px');
+    expect(ringX()).toBe('696px');
+    expect(place()).toEqual(corner);
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(mark().textContent).toContain('Keep as Diagram makes it your first logical model');
     expect(mark().textContent).toContain('3 of 3');
     // Keep, on the card or in the banner, is the way on: no Next.
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
     act(() => { window.dispatchEvent(new Event('resize')); });
-    expect(mark().style.getPropertyValue('--guide-x')).toBe('610px');
+    expect(ringX()).toBe('546px');
+    // The card itself never moves between steps.
+    expect(place()).toEqual(corner);
   });
 
   it('pressing Keep (the real button) is the step: the guide steps aside while the host saves, and is back if it did not', async () => {
@@ -318,7 +326,7 @@ describe('phase A on the draft page', () => {
     expect(mark.textContent).toContain('No folder is open, so this is an example: 2 tables, 1 relationship.');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByRole('dialog').textContent).toContain('Open Folder… opens the folder your data model lives in');
-    expect(screen.getByRole('dialog').textContent).toContain('Part 1 · 2 of 2');
+    expect(screen.getByRole('dialog').textContent).toContain('2 of 2');
     const open = [...container.querySelectorAll('.guide-mark button')].find((b) => b.textContent === 'Open Folder…')!;
     fireEvent.click(open);
     expect(posts.at(-1)).toEqual({ type: 'otherStart', start: 'openFolder' });
@@ -468,6 +476,25 @@ describe('phase B on the canvas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(guideMessages().at(-1)).toEqual({ action: 'complete' });
     expect(onEnd).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('placeCallout: in a corner (the draft page)', () => {
+  const area: GuideRect = { left: 0, top: 0, width: VIEWPORT.width, height: VIEWPORT.height };
+
+  it('sits bottom left, clear of the legend and counts, wherever the anchor is, and still rings it', () => {
+    const y = VIEWPORT.height - SIZE.height - 64;
+    for (const anchor of [{ left: 10, top: 10, width: 600, height: 60 }, { left: 700, top: 400, width: 100, height: 24 }]) {
+      const p = placeCallout(anchor, SIZE, VIEWPORT, { corner: area });
+      expect(p).toMatchObject({ side: 'corner', x: 16, y });
+      expect(p.ring).toEqual({ left: anchor.left - 4, top: anchor.top - 4, width: anchor.width + 8, height: anchor.height + 8 });
+    }
+  });
+
+  it('with no anchor to ring it stays in the corner, and a page too short keeps it on the page', () => {
+    expect(placeCallout(null, SIZE, VIEWPORT, { corner: area })).toMatchObject({ side: 'corner', x: 16 });
+    const short = { width: VIEWPORT.width, height: SIZE.height + 20 };
+    expect(placeCallout(null, SIZE, short, { corner: { ...area, height: short.height } }).y).toBe(8);
   });
 });
 

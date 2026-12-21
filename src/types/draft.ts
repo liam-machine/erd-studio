@@ -173,7 +173,7 @@ export interface DraftDetailSection {
 
 /** The banner across the top of the preview. Every string is final text (built by the pure services). */
 export interface DraftBanner {
-  /** `Draft from 4 SQL files (PostgreSQL) · 24 tables, 31 relationships · not saved`. */
+  /** `Draft from 4 SQL files (PostgreSQL) · 24 tables, 31 relationships · not saved`; an example's is its name (`Example: coffee shop`). */
   headline: string;
   /**
    * The source phrase alone, `from 4 SQL files (PostgreSQL)` (the onboarding
@@ -185,11 +185,13 @@ export interface DraftBanner {
   detail: string;
   /** Keep's label (`Keep as Diagram`, `Keep This Example`, `Save This Example…`); absent: nothing can be kept here. */
   keepLabel?: string;
+  /** An example's Keep, said under its menu item: where it saves it. */
+  keepDetail?: string;
   /** Which action is the one primary button: Keep, or one of `otherStarts` (an example: New Diagram…). */
   primary: 'keep' | DraftOtherStart;
   /** Show the `Change options…` link (the step-by-step flow, preselected). */
   changeOptions: boolean;
-  /** Other starts drawn as buttons beside the primary; the rest go in `More ways to start ▾`. */
+  /** Other starts drawn as buttons beside the primary; the rest go in `More ways to start ▾` (an example: its `…` menu). */
   shownStarts: DraftOtherStart[];
   /** A one-off line under the detail (`Your ERD Studio files changed, so the draft was redrawn. Check it and keep it again.`). */
   notice?: string;
