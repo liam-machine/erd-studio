@@ -355,7 +355,8 @@ jobs:
     steps:
       # The tested commit, not whatever main is now; fetch-depth 0 for main's
       # tip (the rerun check below) and the bump's rebase. Blobless is enough:
-      # nothing here reads an old file's contents (rebase fetches what it needs).
+      # the one old file read here (the last release's CHANGELOG.md) and what the
+      # rebase needs are fetched on demand.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.changes.outputs.sha }}
@@ -442,12 +443,20 @@ jobs:
           echo "NEW_VERSION=${NEW_VERSION}" >> "$GITHUB_ENV"
           echo "Releasing v${NEW_VERSION}"
 
+      # Compared with the changelog of the last release's bump commit, not of
+      # this merge's parent: when a release fails here or is superseded, its
+      # misfiled notes are already in the next merge's parent. Fails before
+      # anything is committed or published by this job (#447).
       - name: Update CHANGELOG
         if: env.RECOVER_EXISTING_RELEASE != 'true'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: node scripts/release.mjs changelog --version "$NEW_VERSION"
+        run: |
+          BASE=$(git log -1 --topo-order --format=%H --grep='^chore: bump version to v.* \[deploy\]$')
+          [ -n "$BASE" ] || { echo "::error::No version bump commit found to compare CHANGELOG.md with"; exit 1; }
+          git show "${BASE}:CHANGELOG.md" > "${RUNNER_TEMP}/changelog-base.md"
+          node scripts/release.mjs changelog --version "$NEW_VERSION" --base "${RUNNER_TEMP}/changelog-base.md"
 
       # Commit and push the bump BEFORE publishing so a failed publish never
       # leaves main behind the marketplace.

@@ -81,7 +81,8 @@ import { findVenvDir } from '../services/dbtEnv';
 import { claudeTerminalLaunch } from './GettingStartedPanel';
 import { runDbtParse } from '../commands/runDbtParse';
 import { runDbtCompile } from '../commands/runDbtCompile';
-import { NO_DBT_MODELS_MESSAGE } from '../commands/drawFromDbt';
+import { nothingToDraw, withCatalogColumns } from '../services/dbtNoColumns';
+import { showNothingToDraw } from '../commands/drawFromDbt';
 import { IMPORT_DBML_COMMAND } from '../commands/importDbml';
 import { EXPORT_DIAGRAM_COMMAND } from '../commands/exportDiagram';
 import { SEND_FEEDBACK_BUTTON, crashFeedbackPrefill, noReadyFeedbackPrefill, describeDbmlMistake, describeDiagramFileProblem, describeJsonMistake, feedbackPrefill, handlerFailureMessage, oursMessage, projectRelative, reportNotOpenedMessage, showErrorWithActions, type FeedbackPrefill, type HandlerFailureWords } from '../services/commandErrors';
@@ -1983,7 +1984,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * never throws.
    */
   private async sendCanvasContext(...args: Parameters<SemanticEditorProvider['sendCanvasContextNow']>): ReturnType<SemanticEditorProvider['sendCanvasContextNow']> {
-    return inSpan(canvasLog, 'Canvas context (related tables and relationships not on the diagram)', () => this.sendCanvasContextNow(...args));
+    return inSpan(canvasLog, 'Canvas context (related tables and relationships not on the diagram)', () => this.sendCanvasContextNow(...args), { group: 'open' });
   }
 
   /** {@link sendCanvasContext}, without its span. */
@@ -2084,7 +2085,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * drift), so it costs a stat per file. Reads only; never throws.
    */
   private async sendFilesNotShown(...args: Parameters<SemanticEditorProvider['sendFilesNotShownNow']>): ReturnType<SemanticEditorProvider['sendFilesNotShownNow']> {
-    return inSpan(canvasLog, 'Files the diagram does not show', () => this.sendFilesNotShownNow(...args));
+    return inSpan(canvasLog, 'Files the diagram does not show', () => this.sendFilesNotShownNow(...args), { group: 'open' });
   }
 
   /** {@link sendFilesNotShown}, without its span. */
@@ -2508,7 +2509,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * edits. Each canvas is its own edit and its own undo step. Never throws.
    */
   private async settleImportsAfterSave(...args: Parameters<SemanticEditorProvider['settleImportsAfterSaveNow']>): ReturnType<SemanticEditorProvider['settleImportsAfterSaveNow']> {
-    return inSpan(canvasLog, 'Settle imports after a relationships file was saved', () => this.settleImportsAfterSaveNow(...args));
+    return inSpan(canvasLog, 'Settle imports after a relationships file was saved', () => this.settleImportsAfterSaveNow(...args), { group: 'edit' });
   }
 
   /** {@link settleImportsAfterSave}, without its span. */
@@ -3114,7 +3115,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     // `ready`) is the page loading, or the extension host being too busy to hear it. The span says each
     // step when the open took a second or more (every open, at the debug log level).
     canvasLog.info(`Tab opened for ${document.uri.fsPath}; loading its page`);
-    const openSpan = startSpan(canvasLog, `Open ${document.uri.fsPath}`);
+    const openSpan = startSpan(canvasLog, `Open ${document.uri.fsPath}`, { group: 'open' });
     openSpan.step('waiting for the page to say ready');
     const updatedPage = this.drawPage(webviewPanel.webview);
     // A canvas is opening: the background read of the library waits.
@@ -5082,7 +5083,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * diagram's relationships drawn backwards (#163).
    */
   private async offerRelationshipPrompts(...args: Parameters<SemanticEditorProvider['offerRelationshipPromptsNow']>): ReturnType<SemanticEditorProvider['offerRelationshipPromptsNow']> {
-    return inSpan(canvasLog, 'Relationship offers and survey', () => this.offerRelationshipPromptsNow(...args));
+    return inSpan(canvasLog, 'Relationship offers and survey', () => this.offerRelationshipPromptsNow(...args), { group: 'open' });
   }
 
   /** {@link offerRelationshipPrompts}, without its span. */
@@ -5679,7 +5680,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   }
 
   private async applyTableEdit(...args: Parameters<SemanticEditorProvider['applyTableEditNow']>): ReturnType<SemanticEditorProvider['applyTableEditNow']> {
-    return inSpan(canvasLog, 'Edit a table file', () => this.applyTableEditNow(...args));
+    return inSpan(canvasLog, 'Edit a table file', () => this.applyTableEditNow(...args), { group: 'edit' });
   }
 
   /** {@link applyTableEdit}, without its span. */
@@ -6025,7 +6026,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    *   name, before anything is written; an unreadable one is left alone.
    */
   private async applySubjectAreaEdit(...args: Parameters<SemanticEditorProvider['applySubjectAreaEditNow']>): ReturnType<SemanticEditorProvider['applySubjectAreaEditNow']> {
-    return inSpan(canvasLog, `Edit ${path.basename(args[0].uri.fsPath)}${args[2].errorLabel ? ` (${args[2].errorLabel})` : ''}`, () => this.applySubjectAreaEditNow(...args));
+    return inSpan(canvasLog, `Edit ${path.basename(args[0].uri.fsPath)}${args[2].errorLabel ? ` (${args[2].errorLabel})` : ''}`, () => this.applySubjectAreaEditNow(...args), { group: 'edit' });
   }
 
   /** {@link applySubjectAreaEdit}, without its span. */
@@ -6431,7 +6432,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * as one.
    */
   private async applyStorageEdit(...args: Parameters<SemanticEditorProvider['applyStorageEditNow']>): ReturnType<SemanticEditorProvider['applyStorageEditNow']> {
-    return inSpan(canvasLog, 'Edit the library files', () => this.applyStorageEditNow(...args));
+    return inSpan(canvasLog, 'Edit the library files', () => this.applyStorageEditNow(...args), { group: 'edit' });
   }
 
   /** {@link applyStorageEdit}, without its span. */
@@ -7394,7 +7395,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * (the `ready` path's #371 telemetry: which step held a slow open).
    */
   private async sendSubjectAreaData(...args: Parameters<SemanticEditorProvider['sendSubjectAreaDataNow']>): ReturnType<SemanticEditorProvider['sendSubjectAreaDataNow']> {
-    return inSpan(canvasLog, `Read and post ${path.basename(args[0].uri.fsPath)}${args[3]?.firstLoad ? ' (first load)' : ' (refresh)'}`, () => this.sendSubjectAreaDataNow(...args));
+    return inSpan(canvasLog, `Read and post ${path.basename(args[0].uri.fsPath)}${args[3]?.firstLoad ? ' (first load)' : ' (refresh)'}`, () => this.sendSubjectAreaDataNow(...args), { group: 'open' });
   }
 
   /** {@link sendSubjectAreaData}, without its span. */
@@ -8195,7 +8196,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * Stage-aware: panels viewing physical stage get physical data.
    */
   async refreshAllOpenSubjectAreas(...args: Parameters<SemanticEditorProvider['refreshAllOpenSubjectAreasNow']>): ReturnType<SemanticEditorProvider['refreshAllOpenSubjectAreasNow']> {
-    return inSpan(canvasLog, `Refresh ${this.openPanels.size} open canvas(es)`, () => this.refreshAllOpenSubjectAreasNow(...args));
+    return inSpan(canvasLog, `Refresh ${this.openPanels.size} open canvas(es)`, () => this.refreshAllOpenSubjectAreasNow(...args), { group: 'open' });
+  }
+
+  /** Whether any diagram is open on a canvas, so a refresh has something to redraw. */
+  hasOpenCanvas(): boolean {
+    return this.openPanels.size > 0;
   }
 
   /** {@link refreshAllOpenSubjectAreas}, without its span. */
@@ -11129,6 +11135,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     document: vscode.TextDocument,
     webview: vscode.Webview,
     panelKey: string,
+    /** The user chose the catalog's columns, because no model lists its own (#449). */
+    columnsFromCatalog = false,
   ): Promise<void> {
     telemetry.feature('addFromDbtStarted');
     try {
@@ -11146,19 +11154,32 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const inDomain = ((this.getStageSection(parsed, 'logical').models ?? []) as string[])
         .filter((name) => this.tableLibraryService.tableExists(name));
 
-      const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
+      const readYml = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
       const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
+      const { modelPaths } = readDbtProjectConfig(this.workspaceRoot);
+      const ymlData = columnsFromCatalog
+        ? withCatalogColumns({ ymlData: readYml, manifest, catalog: await this.loadCatalog(), modelPaths }) ?? readYml
+        : readYml;
       const source = {
         ymlData,
         manifest,
         projectRoot: this.workspaceRoot,
-        modelPaths: readDbtProjectConfig(this.workspaceRoot).modelPaths,
+        modelPaths,
         layerIds: this.layerService.getValidLayerIds(),
       };
       const models = listDraftModels(source);
       if (models.length === 0) {
         telemetry.feature('addFromDbtNoModels');
-        void vscode.window.showInformationMessage(NO_DBT_MODELS_MESSAGE);
+        const found = nothingToDraw({ ymlData, manifest, catalog: await this.loadCatalog(), modelPaths });
+        showNothingToDraw(found, () => {
+          // The message outlives the canvas and its stage: the pick may come after either is gone.
+          if (this.disposedWebviews.has(webview)) return undefined;
+          if (this.openPanels.get(panelKey)?.activeStage === 'physical') {
+            this.post(webview, { type: 'error', payload: { message: 'The Physical stage is read-only. Switch to Logical, then add the tables from dbt again.' } });
+            return undefined;
+          }
+          return this.handleAddModelsFromDbt(document, webview, panelKey, true);
+        });
         return;
       }
       const excluded = new Set(inDomain.map(normaliseName));

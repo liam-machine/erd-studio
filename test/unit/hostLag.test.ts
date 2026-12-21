@@ -4,9 +4,9 @@
  * doing then.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hostLagLine, startHostLagMonitor } from '../../src/services/hostLag';
+import { hostLagLine, startHostLagMonitor, type HostBlock } from '../../src/services/hostLag';
 import { setLogLevel, setLogSink, type Logger, type LogSink } from '../../src/services/logger';
-import { formatBytes, formatMs, inSpanSync, resetSpans, spansDuring, startSpan } from '../../src/services/trace';
+import { formatBytes, formatMs, inSpanSync, resetSpans, spansDuring, startSpan, type SpanGroup } from '../../src/services/trace';
 
 function capture(): { logger: Logger; lines: string[] } {
   const lines: string[] = [];
@@ -191,10 +191,63 @@ describe('what telemetry may count', () => {
     clock.at += 250; fire();
     clock.at += 250 + 65_000; clock.cpu += 40; fire();
     expect(blocks).toEqual([
-      { gapMs: 3000, cpuMs: 2900, kind: 'busy', erdStudioWorking: true },
+      { gapMs: 3000, cpuMs: 2900, kind: 'busy', erdStudioWorking: true, heldBy: 'other' },
       { gapMs: 65_000, cpuMs: 40, kind: 'idle', erdStudioWorking: false },
     ]);
     expect(JSON.stringify(blocks)).not.toContain('secret-name');
+  });
+});
+
+describe('which work held the host (#450)', () => {
+  /** What one 6 s hold (the tick at 250 ms to the one at 6500 ms) is put down to, given the spans open during it. */
+  function heldByOf(spans: Array<{ group?: SpanGroup; from: number; to: number }>): HostBlock['heldBy'] {
+    resetSpans();
+    const { logger } = capture();
+    const clock = { at: 0, cpu: 0 };
+    const blocks: HostBlock[] = [];
+    let fire: () => void = () => {};
+    startHostLagMonitor({
+      logger, now: () => clock.at, cpuMs: () => clock.cpu, memory: () => '',
+      setInterval: (fn) => { fire = fn; return {}; }, clearInterval: () => {}, onBlock: (b) => blocks.push(b),
+    });
+    clock.at = 250; fire();
+    for (const { group, from, to } of spans) {
+      let t = from;
+      const span = startSpan(logger, 'C:/repo/secret.yml', { group, now: () => t });
+      t = to;
+      span.end();
+    }
+    clock.at = 6500; clock.cpu = 6000; fire();
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ gapMs: 6000, kind: 'busy', erdStudioWorking: spans.length > 0 });
+    expect(JSON.stringify(blocks)).not.toContain('secret');
+    return blocks[0].heldBy;
+  }
+
+  it('a span that only touched someone else\'s hold is unclear, never its holder', () => {
+    expect(heldByOf([{ group: 'open', from: 260, to: 260 }])).toBe('unclear');
+    // Long, but over before the hold: only what falls inside it counts.
+    expect(heldByOf([{ group: 'edit', from: -9000, to: 300 }])).toBe('unclear');
+  });
+
+  it('nothing of ours: no group at all', () => {
+    expect(heldByOf([])).toBeUndefined();
+  });
+
+  it('the most specific work covering half of the hold is named, not the handler around it', () => {
+    expect(heldByOf([{ group: 'watcher', from: 260, to: 6500 }, { group: 'library', from: 400, to: 5000 }])).toBe('library');
+    expect(heldByOf([{ group: 'watcher', from: 260, to: 6500 }, { group: 'library', from: 400, to: 900 }])).toBe('watcher');
+    expect(heldByOf([{ from: 260, to: 6500 }])).toBe('other');
+  });
+
+  it('two pieces of one kind add up, overlaps counted once', () => {
+    // #450's own case: the two reads of a selectors.yml check, neither half on its own.
+    expect(heldByOf([{ group: 'selectors', from: 260, to: 2700 }, { group: 'selectors', from: 2700, to: 5200 }])).toBe('selectors');
+    expect(heldByOf([{ group: 'selectors', from: 260, to: 2700 }, { group: 'selectors', from: 260, to: 2700 }])).toBe('unclear');
+  });
+
+  it('several kinds that only together cover half: the largest', () => {
+    expect(heldByOf([{ group: 'manifest', from: 260, to: 2000 }, { group: 'dbtYml', from: 2000, to: 4500 }])).toBe('dbtYml');
   });
 });
 
@@ -203,16 +256,16 @@ describe('work that is usually instant', () => {
     const { timedSync, took } = await import('../../src/services/trace');
     const { logger, lines } = capture();
     setLogLevel('debug');
-    expect(timedSync(logger, 'Quick', () => 7)).toBe(7);
+    expect(timedSync(logger, 'library', 'Quick', () => 7)).toBe(7);
     expect(lines).toEqual([]);
     const until = Date.now() + 130;
-    timedSync(logger, 'Parsed big.dbml', () => { while (Date.now() < until) { /* busy */ } return 3; }, (n) => `${n} Refs`);
+    timedSync(logger, 'library', 'Parsed big.dbml', () => { while (Date.now() < until) { /* busy */ } return 3; }, (n) => `${n} Refs`);
     expect(lines[0]).toMatch(/^\[debug\] Parsed big\.dbml in \d+ ms in the extension host: 3 Refs$/);
     expect(spansDuring(0, performance.now()).map((s) => s.name)).toEqual(['Parsed big.dbml']);
-    took(logger, Date.now() - 2500, () => 'Listed 2202 rows');
+    took(logger, 'sidePanel', Date.now() - 2500, () => 'Listed 2202 rows');
     expect(lines[1]).toMatch(/^\[info\] Listed 2202 rows in 25\d\d ms$/);
     setLogLevel('info');
-    took(logger, Date.now() - 5, () => { throw new Error('never built'); });
+    took(logger, 'sidePanel', Date.now() - 5, () => { throw new Error('never built'); });
     expect(lines).toHaveLength(2);
   });
 });

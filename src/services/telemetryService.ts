@@ -71,6 +71,7 @@ import {
   TRAIL_AWAY_MIN_MS,
   trailError,
   utcDay,
+  hostHeldFeature,
   hostWaitFeature,
   type HostWait,
   type ActivationOutcome,
@@ -941,13 +942,16 @@ export const telemetry = {
   },
   /**
    * One gap the host-lag monitor saw (`hostLag.ts`'s `onBlock`): counted under
-   * one fixed range key (`hostWaitFeature`), never the time; an idle gap over
+   * one fixed range key (`hostWaitFeature`), and, for ERD Studio's own over 5 s,
+   * under which kind of work held it (`hostHeldFeature`), never the time; an idle gap over
    * 2 min (sleep) and one under 1 s count nothing. Off the onboarding trail.
    * Gaps before the service exists are not counted.
    */
   hostWait(wait: HostWait): void {
     const key = hostWaitFeature(wait);
     if (key) active?.update((s) => recordFeature(s, key));
+    const held = hostHeldFeature(wait);
+    if (held) active?.update((s) => recordFeature(s, held));
   },
   /** Whether anything would be recorded now, so a caller can skip work whose only use is telemetry. */
   enabled(): boolean {

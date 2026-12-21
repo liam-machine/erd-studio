@@ -14,13 +14,26 @@
  *   parser message and never a cell value (the sample-rows rule, D37).
  * - No `vscode` import: the CLI bundles services that open spans.
  *
- * Nothing here reaches telemetry (`test/unit/loggerBoundary.test.ts`).
+ * Nothing here reaches telemetry (`test/unit/loggerBoundary.test.ts`) but a
+ * span's {@link SpanGroup}: a fixed word saying which kind of work it was, never
+ * its name (which may hold a path).
  */
 import { logLevelEnabled, type Logger } from './logger';
 
 export type SpanLevel = 'info' | 'debug' | 'trace';
 
+/**
+ * Which kind of work a span is, for the count of what held the extension host
+ * (#450): opening or redrawing a diagram, an edit, reading the table library,
+ * dbt's schema yml files, its manifest, its catalog, checking or writing
+ * selectors.yml, handling a file change, the side panel's trees, anything else.
+ */
+export type SpanGroup =
+  | 'open' | 'edit' | 'library' | 'dbtYml' | 'manifest' | 'catalog' | 'selectors' | 'watcher' | 'sidePanel' | 'other';
+
 export interface SpanOptions {
+  /** Which kind of work it is ({@link SpanGroup}). Default `other`. */
+  group?: SpanGroup;
   /** The level the span's closing line is logged at. Default `debug`. */
   level?: SpanLevel;
   /** A span that took at least this long is logged at `info` whatever its level. Default 1000 ms. */
@@ -50,6 +63,7 @@ export interface Span {
 
 interface LiveSpan {
   name: string;
+  group: SpanGroup;
   startedAt: number;
   endedAt?: number;
   step?: string;
@@ -118,7 +132,7 @@ export function startSpan(logger: Logger, name: string, options: SpanOptions = {
   const now = options.now ?? clock;
   const level = options.level ?? 'debug';
   const slowMs = options.slowMs ?? 1000;
-  const live: LiveSpan = { name, startedAt: now() };
+  const live: LiveSpan = { name, group: options.group ?? 'other', startedAt: now() };
   const fsBefore = fsChecksSoFar();
   open.add(live);
   const steps: { name: string; ms: number }[] = [];
@@ -207,10 +221,11 @@ export const TIMED_QUIET_MS = 100;
  * only when it took {@link TIMED_QUIET_MS} or more: logged at `debug`, at
  * `info` from a second, and remembered for the host-lag monitor, which runs
  * after the work that blocked it has ended. Costs two clock reads otherwise,
- * so it may wrap a function called once per table. `detail` is built only
- * for a line that is written.
+ * so it may wrap a function called once per table. `group` says which kind of
+ * work it is ({@link SpanGroup}). `detail` is built only for a line that is
+ * written.
  */
-export function timedSync<T>(logger: Logger, name: string, fn: () => T, detail?: (result: T) => string): T {
+export function timedSync<T>(logger: Logger, group: SpanGroup, name: string, fn: () => T, detail?: (result: T) => string): T {
   const startedAt = clock();
   const fsBefore = fsTotals.checks === 0 ? { checks: 0, ms: 0 } : { checks: fsTotals.checks, ms: fsTotals.ms };
   let result: T | undefined;
@@ -223,7 +238,7 @@ export function timedSync<T>(logger: Logger, name: string, fn: () => T, detail?:
     const endedAt = clock();
     const ms = endedAt - startedAt;
     if (ms >= TIMED_QUIET_MS) {
-      ended.push({ name, startedAt, endedAt });
+      ended.push({ name, group, startedAt, endedAt });
       while (ended.length > ENDED_CAPACITY) ended.shift();
       const level: SpanLevel = ms >= 1000 ? 'info' : 'debug';
       if (logLevelEnabled(level)) {
@@ -247,7 +262,7 @@ export function timedSync<T>(logger: Logger, name: string, fn: () => T, detail?:
  * built only for a line that is written; `after` follows the time. For work
  * that already times itself.
  */
-export function took(logger: Logger, startedAt: number, text: () => string, after = ''): void {
+export function took(logger: Logger, group: SpanGroup, startedAt: number, text: () => string, after = ''): void {
   const ms = Date.now() - startedAt;
   const level: SpanLevel = ms >= 1000 ? 'info' : 'debug';
   if (ms < TIMED_QUIET_MS && !logLevelEnabled(level)) return;
@@ -259,7 +274,7 @@ export function took(logger: Logger, startedAt: number, text: () => string, afte
   }
   if (ms >= TIMED_QUIET_MS) {
     const endedAt = clock();
-    ended.push({ name: said, startedAt: endedAt - ms, endedAt });
+    ended.push({ name: said, group, startedAt: endedAt - ms, endedAt });
     while (ended.length > ENDED_CAPACITY) ended.shift();
   }
   if (logLevelEnabled(level)) logger[level](`${said} in ${formatMs(ms)}${after}`);
@@ -289,6 +304,48 @@ export function spansDuring(from: number, to: number, now: number = clock()): Sp
     }
   }
   return seen.sort((a, b) => Number(b.open) - Number(a.open) || b.ms - a.ms);
+}
+
+/**
+ * Which kind of work held the host for `[from, to]`, a stretch `heldMs` of
+ * which it did not answer (#450). Undefined when no span overlapped it;
+ * `unclear` when the ones that did cover under half of `heldMs`: a span that
+ * only touched the hold, so most of it was another extension's work or work
+ * not remembered (`timedSync` forgets what took under {@link TIMED_QUIET_MS}).
+ *
+ * Else the group covering the least while still covering half, since work is
+ * nested (a file change's handler holds the read it started: the read is the
+ * answer), or, when only several groups together cover half, the largest. An
+ * asynchronous span counts while it waits, so `open` and `edit` can cover a
+ * hold that was someone else's.
+ */
+export function heldBy(from: number, to: number, heldMs: number): SpanGroup | 'unclear' | undefined {
+  const byGroup = new Map<SpanGroup, Array<[number, number]>>();
+  const all: Array<[number, number]> = [];
+  for (const span of [...open, ...ended]) {
+    const end = span.endedAt ?? to;
+    if (span.startedAt > to || end < from) continue;
+    const part: [number, number] = [Math.max(span.startedAt, from), Math.min(end, to)];
+    all.push(part);
+    byGroup.set(span.group, [...(byGroup.get(span.group) ?? []), part]);
+  }
+  if (all.length === 0) return undefined;
+  const half = heldMs / 2;
+  if (coveredMs(all) < half) return 'unclear';
+  const groups = [...byGroup].map(([group, parts]) => ({ group, ms: coveredMs(parts) })).sort((a, b) => a.ms - b.ms);
+  return (groups.find((g) => g.ms >= half) ?? groups[groups.length - 1]).group;
+}
+
+/** The time the stretches cover together, overlaps counted once. */
+function coveredMs(parts: Array<[number, number]>): number {
+  let total = 0;
+  let reached = -Infinity;
+  for (const [start, end] of [...parts].sort((a, b) => a[0] - b[0])) {
+    if (end <= reached) continue;
+    total += end - Math.max(start, reached);
+    reached = end;
+  }
+  return total;
 }
 
 /** Forget every span (tests). */

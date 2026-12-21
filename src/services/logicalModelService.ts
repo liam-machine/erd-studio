@@ -1316,6 +1316,7 @@ export class TableLibraryService {
     try {
       reading = timedSync(
         libraryLog,
+        'library',
         `Parsed ${filePath} (no reading of it was cached)`,
         () => readRelationshipsText(text ?? fs.readFileSync(filePath, 'utf-8')),
         (read) => `${read.refs.length} Ref(s)`,
@@ -1471,6 +1472,7 @@ export class TableLibraryService {
       const json = result.readingJson;
       reading = timedSync(
         libraryLog,
+        'library',
         `Took a worker's reading of ${filePath}`,
         () => JSON.parse(json) as DbmlRelationshipsReading,
         (read) => `${read.refs.length} Ref(s), ${json.length} characters of JSON`,
@@ -1761,6 +1763,7 @@ export class TableLibraryService {
     // One look at the listing for every table it asks about (each one's identity and library reference).
     return timedSync(
       libraryLog,
+      'library',
       'Attached every relationship to its table (the whole library)',
       () => this.index.withSnapshot(() => this.libraryAttachmentNow()),
       () => `${this.listRelationshipsFiles().length} relationships file(s), ${this.tableFileReadCount} table file(s) read so far in this window`,
@@ -2186,7 +2189,7 @@ export class TableLibraryService {
 
   /** The project's relationships files as one index (`relationshipsIndexOf` over {@link dbmlSnapshot}). */
   relationshipsIndex(): RelationshipsIndex {
-    return timedSync(libraryLog, 'Built the relationships index (every table and relationships file)', () => relationshipsIndexOf(this.dbmlSnapshot()));
+    return timedSync(libraryLog, 'library', 'Built the relationships index (every table and relationships file)', () => relationshipsIndexOf(this.dbmlSnapshot()));
   }
 
   /** Whether the library holds a DBML table or a relationships file (`usesLibraryRelationships`' DBML clause, §5.1). */
@@ -2219,6 +2222,7 @@ export class TableLibraryService {
     // One look at the listing for every table it asks about (each one's identity and library reference).
     return timedSync(
       libraryLog,
+      'library',
       'Read the whole library for a write plan or the relationships index',
       () => this.index.withSnapshot(() => this.dbmlSnapshotNow(readText, moved)),
       (snapshot) => `${snapshot.tables.size} table(s), ${this.tableFileReadCount} table file(s) read so far in this window`,

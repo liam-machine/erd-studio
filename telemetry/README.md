@@ -2047,6 +2047,17 @@ An open can count more than one. Kept by the trim (`SLOW_OPEN_FEATURES`).
 Read them per install over a window against `readySlowOver10s`: whichever key
 dominates says where to make opens faster.
 
+**Which project had nothing to draw** (#449). `drawNoModels` counts every
+Import from dbt that found no model to draw; one of the first two keys below
+says which kind of project it was, and the third can come beside the first:
+
+- `drawNoModelsNoColumns` — the project has dbt models, but none lists its columns in a schema yml (or the manifest).
+- `drawNoModelsEmpty` — it has no models dbt builds (none at all, or every one disabled).
+- `drawNoModelsCatalogHasColumns` — with `drawNoModelsNoColumns`: `catalog.json` has columns for at least one of the models, so the message offered **Draw from catalog**.
+
+Choosing **Draw from catalog** starts the import again: it counts a second
+`drawStarted` and its own import outcome, after the first run's `importOutcomeDbtFail`.
+
 **Reading `importCauseDuplicate`** (added after 2.0.12, #358). A SQL import
 that meets a second plain `CREATE TABLE` of a table it already read keeps the
 first definition and reports the second (a `problem`, so the import counts
@@ -2240,8 +2251,9 @@ is counted under one of these keys (`hostWaitFeature` in
 `busy` means the process used CPU for at least a quarter of the gap (the
 thread was really running something); `idle` means it hardly ran at all.
 "ERD Studio work" means a span from `src/services/trace.ts` (a diagram load, a
-save, a library read, …) overlapped the gap; the span's name stays in the
-user's log. Range edges as `canvasLoad*`: the upper edge is in the range.
+save, a library read, …) overlapped the gap, however briefly; the span's name
+stays in the user's log (a hold over 5 s also counts the span's fixed kind,
+`hostHeldBy*` below). Range edges as `canvasLoad*`: the upper edge is in the range.
 Counted each time (up to 100 a key a day), off the onboarding trail; never a
 time, a CPU figure, a span's name, a name or a path. An oversized body's trim
 (`trimHeartbeat`) keeps them (`HOST_WAIT_FEATURES`), like the #364 keys.
@@ -2269,7 +2281,40 @@ How to read them:
 ```bash
 # How often the host was held, by whom and how long, per OS (installs and counts, last 28 days)
 npx wrangler d1 execute erd-studio-telemetry --remote --command \
-  "SELECT h.os, j.key, COUNT(DISTINCT h.install_id) AS installs, SUM(j.value) AS gaps FROM heartbeats h, json_each(h.features) j WHERE h.day >= date('now','-28 days') AND h.day < date('now') AND COALESCE(h.dev, 0) = 0 AND j.key LIKE 'host%' GROUP BY 1, 2 ORDER BY 1, 2"
+  "SELECT h.os, j.key, COUNT(DISTINCT h.install_id) AS installs, SUM(j.value) AS gaps FROM heartbeats h, json_each(h.features) j WHERE h.day >= date('now','-28 days') AND h.day < date('now') AND COALESCE(h.dev, 0) = 0 AND (j.key LIKE 'hostBusy%' OR j.key = 'hostStarved') GROUP BY 1, 2 ORDER BY 1, 2"
+```
+
+**Which work held the host** (added after 2.0.21, #450). `hostBusyErd*` says
+ERD Studio work overlapped a hold, not which, and it counts a hold our work
+only touched. For each `hostBusyErd*` hold over 5 s the client now also counts
+one of these (`hostHeldFeature` in `telemetryPayload.ts`), from the fixed group
+each span carries (`SpanGroup` in `trace.ts`; `heldBy` picks it: the most
+specific group covering at least half of the hold). `hostBusyErd*` keep their
+meaning, so they compare across releases. Counted each time, off the onboarding
+trail, kept by the trim; never a span's name, a path or a time.
+
+- `hostHeldByOpen` — opening, reading or redrawing a diagram, its Physical tab included. An asynchronous span counts while it waits, so it can cover someone else's hold.
+- `hostHeldByEdit` — an edit to a diagram, a table or a relationships file (asynchronous too, as `hostHeldByOpen`).
+- `hostHeldByLibrary` — reading the table library: its index, a relationships file, the whole-library attach.
+- `hostHeldByDbtYml` — reading the dbt project's schema yml files.
+- `hostHeldByManifest` — reading `target/manifest.json`, or taking the worker's reading of it.
+- `hostHeldByCatalog` — reading `target/catalog.json`.
+- `hostHeldBySelectors` — reading the diagrams to check or write `selectors.yml`.
+- `hostHeldByWatcher` — a file change's handler, when nothing more specific inside it covers half of the hold.
+- `hostHeldBySidePanel` — listing or building the side panel's rows.
+- `hostHeldByOther` — ERD Studio work of no group above (a canvas message, the Explorer's counts).
+- `hostHeldUnclear` — ERD Studio work overlapped the hold but covered under half of it: another extension's hold that our work only touched, or many pieces of ours each too short (under 100 ms) to be remembered.
+
+How to read them:
+
+- **They add up to `hostBusyErd5to30s` + `hostBusyErd30to120s` + `hostBusyErdOver120s`** on a day whose every window runs a release that sends them (below the 100-a-day cap). They are not more holds: never add the two families.
+- **One group with most of the count names the fix.** Mostly `hostHeldUnclear` says most of those holds were not ERD Studio's.
+- **From the same release a dbt file change no longer re-reads the diagrams for `selectors.yml`** unless a diagram needs dbt's names, so expect fewer `hostBusyErd*` in dbt projects with a `selectors.yml`.
+
+```bash
+# What held the host for over 5 s, dbt projects apart (installs and holds, last 28 days)
+npx wrangler d1 execute erd-studio-telemetry --remote --command \
+  "SELECT json_extract(h.features,'$.activatedDbt') IS NOT NULL AS dbt, j.key, COUNT(DISTINCT h.install_id) AS installs, SUM(j.value) AS holds FROM heartbeats h, json_each(h.features) j WHERE h.day >= date('now','-28 days') AND h.day < date('now') AND COALESCE(h.dev, 0) = 0 AND j.key LIKE 'hostHeld%' GROUP BY 1, 2 ORDER BY 1, 4 DESC"
 ```
 
 **A table file with no Table in it yet** (added after 2.0.17, #416). The

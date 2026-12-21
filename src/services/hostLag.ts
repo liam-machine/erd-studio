@@ -17,11 +17,12 @@
  * - Little CPU: the host was not running at all. The machine was asleep, or
  *   too busy elsewhere to give the host a turn.
  *
- * No `vscode` import. Nothing here reaches telemetry.
+ * No `vscode` import. Telemetry is told of a gap in numbers and one fixed word
+ * (`HostBlock`), never a span's name.
  */
 import * as os from 'os';
 import type { Logger } from './logger';
-import { formatMs, fsChecksSince, fsChecksSoFar, spansDuring, type SpanSighting } from './trace';
+import { formatMs, fsChecksSince, fsChecksSoFar, heldBy, spansDuring, type SpanGroup, type SpanSighting } from './trace';
 
 export const HOST_LAG_INTERVAL_MS = 250;
 export const HOST_LAG_WARN_MS = 1000;
@@ -41,14 +42,14 @@ export interface HostLagOptions {
   memory?: () => string;
   /**
    * Told of every gap that reached the warn bar, logged or not, in numbers
-   * only (usage telemetry counts them; it never sees a span's name).
+   * and a fixed word (usage telemetry counts them; it never sees a span's name).
    */
   onBlock?: (block: HostBlock) => void;
   setInterval?: (fn: () => void, ms: number) => { unref?: () => void };
   clearInterval?: (handle: unknown) => void;
 }
 
-/** One gap, in numbers only. */
+/** One gap, in numbers and one fixed word. */
 export interface HostBlock {
   /** How late the timer fired, in ms. */
   gapMs: number;
@@ -58,6 +59,11 @@ export interface HostBlock {
   kind: 'busy' | 'idle';
   /** Whether any ERD Studio span overlapped the gap. */
   erdStudioWorking: boolean;
+  /**
+   * Which kind of ERD Studio work held it (`heldBy`), `unclear` when what
+   * overlapped the gap covers under half of it; absent when nothing did.
+   */
+  heldBy?: SpanGroup | 'unclear';
 }
 
 /** Below this share of the gap in CPU, the host was not running at all. */
@@ -123,11 +129,13 @@ export function startHostLagMonitor(options: HostLagOptions): HostLagMonitor {
     longest = Math.max(longest, gap);
     const spans = spansDuring(from, at, at);
     try {
+      const by = heldBy(from, at, gap);
       options.onBlock?.({
         gapMs: gap,
         cpuMs: cpuUsed,
         kind: cpuUsed < gap * IDLE_CPU_SHARE ? 'idle' : 'busy',
         erdStudioWorking: spans.length > 0,
+        ...(by !== undefined ? { heldBy: by } : {}),
       });
     } catch {
       // Counting a block must never break the host.

@@ -2361,6 +2361,9 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
   const malformedSelectorsTooltip = (detail: string): string =>
     `selectors.yml is malformed (${detail.split('\n')[0]}) — fix the YAML, then click to resync.`;
 
+  // Whether what selectors.yml should say depends on dbt's files, as the last
+  // check or write found; undefined before the first, or when a diagram could not be read.
+  let diagramsNeedDbtNames: boolean | undefined;
   const selectorsService = new SelectorsService(
     subjectAreaService,
     workspaceRoot,
@@ -2402,15 +2405,10 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       // out (the command and the post-edit write run this too). Cached after the first load.
       prepareCheck: async () => {
         // Reads every diagram, from a watcher as often as from the user: timed, so the host-lag monitor names it.
-        const needsDbtData = timedSync(createLogger('Selectors'), 'Read every diagram to see whether selectors.yml needs dbt\'s names', () =>
-          subjectAreaService.listSubjectAreas(workspaceRoot, semanticDir).some((summary) => {
-            try {
-              return subjectAreaService.hasSharedNameTable(subjectAreaService.getSubjectArea(summary.filePath));
-            } catch {
-              return false;
-            }
-          }));
-        if (!needsDbtData) return;
+        // Kept before the load below is awaited: a dbt file that changes meanwhile is then checked again.
+        diagramsNeedDbtNames = timedSync(createLogger('Selectors'), 'selectors', 'Read every diagram to see whether selectors.yml needs dbt\'s names', () =>
+          subjectAreaService.anyDiagramNeedsDbtNames(workspaceRoot, semanticDir));
+        if (!diagramsNeedDbtNames) return;
         await ymlParserService.loadYmlData(workspaceRoot);
         await manifestService.loadManifest(workspaceRoot).catch(() => undefined);
       },
@@ -2494,6 +2492,17 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     } finally {
       if (giveUp) clearTimeout(giveUp);
     }
+  };
+  /**
+   * The manifest or a schema yml changed: check selectors.yml again only when
+   * dbt's files can change the answer (#450). dbt rewrites them on every run,
+   * and a check reads every diagram on the extension host, whether or not one
+   * is open. The library is asked now: a table created since the last look may
+   * have made a name shared. A change to a diagram, a table, layers.json or
+   * selectors.yml always checks (`scheduleCheck`).
+   */
+  const scheduleCheckAfterDbtChange = (): void => {
+    if (diagramsNeedDbtNames !== false || tableLibraryService.hasSharedNames()) selectorsService.scheduleCheck();
   };
   const legacyTagCleanupService = new LegacyTagCleanupService(workspaceRoot);
 
@@ -2995,7 +3004,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       const wasMissing = manifestService.isMissing;
       manifestService.invalidate();
       // As for the schema yml: a check reads the manifest a shared-name table is matched by.
-      selectorsService.scheduleCheck();
+      scheduleCheckAfterDbtChange();
       if (!manifestAppearanceCounted) {
         let existsNow = false;
         try { existsNow = fs.existsSync(manifestService.getManifestPath(workspaceRoot)); } catch { /* treat as absent */ }
@@ -3009,6 +3018,11 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
 
       // Superseded by a newer file-change event during the await
       if (gen !== manifestChangeGen) { return; }
+
+      // No diagram open: nothing was redrawn and the manifest was not read, so
+      // there is nothing true to say about either (a deleted or half-written
+      // one would be announced as updated). The next open reads it.
+      if (!editorProvider.hasOpenCanvas()) { return; }
 
       if (manifestService.isMissing) {
         // Definitive (dbt clean / target removed) — no retry, no stale data.
@@ -3448,7 +3462,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     async () => {
       ymlParserService.invalidate();
       // The dbt model a table whose name two schema folders share is written as comes from it.
-      selectorsService.scheduleCheck();
+      scheduleCheckAfterDbtChange();
       await editorProvider.refreshAllOpenSubjectAreas();
     },
   ));

@@ -123,6 +123,7 @@ dbt is optional. Open the folder that holds your `dbt_project.yml` and the start
 
 - [ERD Studio on w2solutions.ai](https://w2solutions.ai/erd-studio): what it does and how to start, on one page
 - [Common questions](docs/faq.md): upgrading to 2.0 and everyday tasks
+- [Choosing ERD Studio](docs/choosing-erd-studio.md): where it fits, and where it doesn't
 - [Choosing the project folder](docs/project-folder.md) · [Glossary](docs/glossary.md)
 - Bug or idea? Run **ERD Studio: Send Feedback**, or [open an issue](https://github.com/liam-machine/erd-studio/issues).
 
