@@ -8,6 +8,12 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **ERD Studio is a much smaller download: about 16 MB instead of 26 MB.** The two tour videos are compressed more tightly and look the same, and the diagram layout engine ships once instead of twice. Nothing was removed, and the tours still play offline.
+
 ## 2.0.22 — 2026-12-21
 
 ### Added
@@ -21,7 +27,6 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Changed
 
-- **ERD Studio is a much smaller download: about 16 MB instead of 26 MB.** The two tour videos are compressed more tightly and look the same, and the diagram layout engine ships once instead of twice. Nothing was removed, and the tours still play offline.
 - **Usage telemetry says why Import from dbt found nothing to draw.** Beside `drawNoModels`: `drawNoModelsNoColumns` (there are models, none listing its columns), `drawNoModelsEmpty` (no models) and `drawNoModelsCatalogHasColumns` (`catalog.json` has columns for some). Fixed keys only, never a model name or a number of models. (#449)
 - **Less work beside dbt.** A dbt run no longer makes ERD Studio read every diagram again to check `selectors.yml`, unless a diagram has tables whose name two schema folders share. A diagram, table or layer that changes is still checked. (#450)
 - Usage telemetry counts which kind of ERD Studio work held VS Code for more than 5 seconds, as a fixed word: never a name, a path or a time. (#450)
