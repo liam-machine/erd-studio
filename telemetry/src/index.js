@@ -1009,6 +1009,19 @@ const FEATURES = [
   'slowOpenScriptOver10s',
   'slowOpenMountOver10s',
   'slowOpenOutsidePageOver10s',
+  // #450: which kind of ERD Studio work held the host, one per hostBusyErd* hold over 5 s;
+  // Unclear when what overlapped it covered under half. A fixed kind, never a name or a time.
+  'hostHeldByOpen',
+  'hostHeldByEdit',
+  'hostHeldByLibrary',
+  'hostHeldByDbtYml',
+  'hostHeldByManifest',
+  'hostHeldByCatalog',
+  'hostHeldBySelectors',
+  'hostHeldByWatcher',
+  'hostHeldBySidePanel',
+  'hostHeldByOther',
+  'hostHeldUnclear',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */

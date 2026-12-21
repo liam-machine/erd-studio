@@ -374,7 +374,7 @@ export class SelectorsService {
     if (!fs.existsSync(filePath)) {
       return { status: 'absent', filePath };
     }
-    const plan = timedSync(selectorsLog, 'Read every diagram to plan selectors.yml', () => this.plan(filePath));
+    const plan = timedSync(selectorsLog, 'selectors', 'Read every diagram to plan selectors.yml', () => this.plan(filePath));
     if (plan.status === 'none') {
       // Only when the file went away between the two looks.
       return { status: 'absent', filePath };
@@ -421,7 +421,7 @@ export class SelectorsService {
    */
   currentSelectorMembersFor(diagramPath: string): { name: string; members: string[] } | undefined {
     if (this.check().status !== 'current') return undefined;
-    const plan = timedSync(selectorsLog, 'Read every diagram to plan selectors.yml', () => this.plan(this.filePath));
+    const plan = timedSync(selectorsLog, 'selectors', 'Read every diagram to plan selectors.yml', () => this.plan(this.filePath));
     if (plan.status !== 'ok') return undefined;
     const key = pathKey(diagramPath);
     const selector = plan.generated.find((g) => pathKey(g.diagramPath) === key);
@@ -489,7 +489,7 @@ export class SelectorsService {
       return result;
     }
 
-    const plan = timedSync(selectorsLog, 'Read every diagram to plan selectors.yml', () => this.plan(filePath));
+    const plan = timedSync(selectorsLog, 'selectors', 'Read every diagram to plan selectors.yml', () => this.plan(filePath));
 
     // Nothing to write and nothing on disk: leave the workspace untouched.
     if (plan.status === 'none') {

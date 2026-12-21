@@ -227,6 +227,9 @@ describe('classifyOutsideChange: the rule', () => {
       'heartbeatPostThrew', 'heartbeatPostRefused', 'heartbeatFinalUnconfirmed', 'heartbeatFinalRetried', 'heartbeatFinalDropped',
       'noReadyReloadReady', 'noReadyReloadClosed', 'canvasUpdatedPage',
       'slowOpenScriptOver10s', 'slowOpenMountOver10s', 'slowOpenOutsidePageOver10s',
+      // #450: which kind of work held the host for over 5 s.
+      'hostHeldByOpen', 'hostHeldByEdit', 'hostHeldByLibrary', 'hostHeldByDbtYml', 'hostHeldByManifest', 'hostHeldByCatalog',
+      'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',
     ]);
     // The total stays where it was, and is still a 1.x key.
     expect(FEATURES.indexOf('domainCreatedExternal')).toBeLessThan(FEATURES.indexOf('heartbeatProvisional'));

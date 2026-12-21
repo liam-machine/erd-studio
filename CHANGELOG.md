@@ -8,6 +8,17 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **Less work beside dbt.** A dbt run no longer makes ERD Studio read every diagram again to check `selectors.yml`, unless a diagram has tables whose name two schema folders share. A diagram, table or layer that changes is still checked. (#450)
+- Usage telemetry counts which kind of ERD Studio work held VS Code for more than 5 seconds, as a fixed word: never a name, a path or a time. (#450)
+
+### Fixed
+
+- With no diagram open, a change to dbt's `manifest.json` no longer shows "dbt manifest updated. Graphs refreshed…", which also appeared when the file had been deleted or was half written. (#450)
+
 ## 2.0.21 — 2026-12-17
 
 - Release 2.0.21: a tab that stays blank after Reload says so, and a slow open says "Still opening" (#445)

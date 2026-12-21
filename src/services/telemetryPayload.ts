@@ -940,6 +940,21 @@ export const FEATURES = [
   'slowOpenScriptOver10s',
   'slowOpenMountOver10s',
   'slowOpenOutsidePageOver10s',
+  // #450: which kind of ERD Studio work held the host, one per hostBusyErd* hold
+  // over 5 s (hostHeldFeature); hostHeldUnclear when the work that overlapped it
+  // covered under half. Never a span's name, a path or a time. Kept by the trim
+  // (HOST_HELD_FEATURES). Off the onboarding trail.
+  'hostHeldByOpen',
+  'hostHeldByEdit',
+  'hostHeldByLibrary',
+  'hostHeldByDbtYml',
+  'hostHeldByManifest',
+  'hostHeldByCatalog',
+  'hostHeldBySelectors',
+  'hostHeldByWatcher',
+  'hostHeldBySidePanel',
+  'hostHeldByOther',
+  'hostHeldUnclear',
 ] as const;
 export type TelemetryFeature = (typeof FEATURES)[number];
 
@@ -2594,7 +2609,27 @@ export const HOST_WAIT_FEATURES = [
 export type HostWaitFeature = (typeof HOST_WAIT_FEATURES)[number];
 
 /**
- * One gap the host-lag monitor saw, in numbers only. The same shape as
+ * Which kind of work a hold over 5 s is put down to (#450). The keys are
+ * trace.ts's `SpanGroup` and `unclear`, spelled here because telemetry never
+ * imports that module; `extension.ts` handing one to the other checks they match.
+ */
+export const HOST_HELD_FEATURES = {
+  open: 'hostHeldByOpen',
+  edit: 'hostHeldByEdit',
+  library: 'hostHeldByLibrary',
+  dbtYml: 'hostHeldByDbtYml',
+  manifest: 'hostHeldByManifest',
+  catalog: 'hostHeldByCatalog',
+  selectors: 'hostHeldBySelectors',
+  watcher: 'hostHeldByWatcher',
+  sidePanel: 'hostHeldBySidePanel',
+  other: 'hostHeldByOther',
+  unclear: 'hostHeldUnclear',
+} as const satisfies Readonly<Record<string, TelemetryFeature>>;
+export type HostHeldFeature = (typeof HOST_HELD_FEATURES)[keyof typeof HOST_HELD_FEATURES];
+
+/**
+ * One gap the host-lag monitor saw, in numbers and one fixed word. The same shape as
  * `HostBlock` in `hostLag.ts`, declared here so telemetry never imports that
  * module (it imports the logger's type, and telemetry must not reach the log).
  */
@@ -2605,12 +2640,16 @@ export interface HostWait {
   kind: 'busy' | 'idle';
   /** Whether an ERD Studio span overlapped the gap. */
   erdStudioWorking: boolean;
+  /** Which kind of ERD Studio work held it, or `unclear`; absent when none overlapped it. */
+  heldBy?: keyof typeof HOST_HELD_FEATURES;
 }
 
 /** Below this a gap is not counted (the monitor's own warn bar). */
 export const HOST_WAIT_MIN_MS = 1000;
 /** An idle gap longer than this is sleep or hibernation, never counted; also the edge of the longest busy range. */
 export const HOST_WAIT_SLEEP_MS = 120_000;
+/** A busy gap longer than this also counts what held it ({@link hostHeldFeature}). */
+export const HOST_HELD_MIN_MS = 5000;
 
 
 /**
@@ -2631,6 +2670,16 @@ export function hostWaitFeature(wait: HostWait): HostWaitFeature | undefined {
   return ours ? 'hostBusyErdOver120s' : 'hostBusyOtherOver120s';
 }
 
+/**
+ * The key saying what held the host in a gap `hostWaitFeature` counts under a
+ * `hostBusyErd*` range over 5 s, one each; `undefined` for any other gap.
+ */
+export function hostHeldFeature(wait: HostWait): HostHeldFeature | undefined {
+  if (wait.kind !== 'busy' || wait.erdStudioWorking !== true || !(wait.gapMs > HOST_HELD_MIN_MS)) return undefined;
+  if (hostWaitFeature(wait) === undefined || wait.heldBy === undefined) return undefined;
+  return Object.hasOwn(HOST_HELD_FEATURES, wait.heldBy) ? HOST_HELD_FEATURES[wait.heldBy] : undefined;
+}
+
 const UNTRIMMED_FEATURES: ReadonlySet<string> = new Set<string>([
   'heartbeatProvisional',
   'heartbeatTrimmed',
@@ -2639,6 +2688,7 @@ const UNTRIMMED_FEATURES: ReadonlySet<string> = new Set<string>([
   ...NO_READY_RELOAD_FEATURES,
   ...SLOW_OPEN_FEATURES,
   ...HOST_WAIT_FEATURES,
+  ...Object.values(HOST_HELD_FEATURES),
   ...LIBRARY_TABLE_FEATURES,
   ...LARGE_DIAGRAM_FEATURES,
   ...OUTSIDE_CHANGE_SOURCE_FEATURES,
