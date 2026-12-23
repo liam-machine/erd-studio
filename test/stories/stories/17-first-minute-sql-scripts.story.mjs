@@ -33,6 +33,8 @@ export default story({
 
     await s.step('One click on "Show Me": the draft of my model', async () => {
       s.noise.expect(/^Draft: /, { kind: 'tab', why: 'Show Me' });
+      // On a busy machine reading the scripts passes the 0.4 s after which the import shows its progress.
+      s.noise.expect(/^Import SQL DDL: reading the scripts/, { kind: 'notification', why: 'Show Me (its progress)' });
       await s.oneClick(() => s.ui.notificationButton(FOUND, 'Show Me'));
       const draft = await waitForDraft(s, 'Draft: sales', { tables: 4 });
       s.assert.deepEqual(draft.primary, ['Keep as Diagram']);
