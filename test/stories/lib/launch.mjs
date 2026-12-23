@@ -257,8 +257,8 @@ export async function launchVSCode({ extDir, folder, root, settings = {}, env: s
   return handle;
 }
 
-/** Start keep-focus.jxa.js for the profile `ud` and wait (briefly) until it watches; a run goes on without it. */
-async function keepFocus(ud, bundle) {
+/** Start keep-focus.jxa.js for the profile `ud` (text its command lines hold) and wait (briefly) until it watches; a run goes on without it. */
+export async function keepFocus(ud, bundle) {
   const id = spawnSync('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], { encoding: 'utf8' }).stdout.trim();
   const p = spawn('osascript', ['-l', 'JavaScript', KEEP_FOCUS, ud, id], { stdio: ['ignore', 'pipe', 'ignore'], detached: true });
   await Promise.race([new Promise((r) => { p.stdout.once('data', r); p.once('exit', r); p.once('error', r); }), sleep(5000)]);
@@ -272,11 +272,15 @@ export function killByProfile(ud) {
     spawnSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${ud}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`]);
     return;
   }
-  spawnSync('pkill', ['-f', '--', ud]);
+  // keep-focus.jxa.js goes last: a window can come to the front while it closes.
+  const running = () => spawnSync('pgrep', ['-f', '--', ud], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+  const isWatcher = (pid) => /osascript\s*$/.test(spawnSync('ps', ['-o', 'comm=', '-p', pid], { encoding: 'utf8' }).stdout ?? '');
+  const end = (pids, signal) => { for (const pid of pids) { try { process.kill(Number(pid), signal); } catch { /* gone */ } } };
+  const watchers = running().filter(isWatcher);
+  const app = () => running().filter((pid) => !watchers.includes(pid));
+  end(app(), 'SIGTERM');
   const until = Date.now() + 4000;
-  while (Date.now() < until) {
-    if (spawnSync('pgrep', ['-f', '--', ud]).status !== 0) return;
-    spawnSync('sleep', ['0.2']);
-  }
-  spawnSync('pkill', ['-9', '-f', '--', ud]);
+  while (Date.now() < until && app().length) spawnSync('sleep', ['0.2']);
+  end(app(), 'SIGKILL');
+  end(watchers, 'SIGTERM');
 }
