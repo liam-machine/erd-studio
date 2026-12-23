@@ -42,6 +42,7 @@ export const SHIPPED_SETUP_REFERENCE_HASHES: Readonly<Record<string, readonly st
     '072b0cb4409383d6', '08b24e1f84dac86d', '1da4b0384298b129', '784d60e87f158d95',
     '97cdc2529ebd8275', 'bf86cce69c4ddc9c', 'c5981e31ad719b0d', 'dfcef69a6a3078fc',
     'ff29124b2e0588b9', 'bd95ad7752b3e070', 'ef4e4b46b1b6b588', 'dba543b0ef4634d9',
+    'f739d5693ed73a1d',
   ],
 };
 

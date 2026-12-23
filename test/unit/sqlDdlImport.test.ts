@@ -606,8 +606,8 @@ describe('names', () => {
     expect(plan.newTables.map((t) => [t.name, t.alias])).toEqual([['Order_Items_2', undefined], ['staging', '_staging'], ['Order_Items', undefined]]);
     expect(linksOf(plan)).toEqual(['staging.item > Order_Items_2.id (many-to-one)']);
     expect(result.notes).toEqual([
-      'Table "Order Items" (odd.sql) is imported as Order_Items_2: table names start with a letter and use only letters, digits and underscores.',
-      'Table "_staging" (odd.sql) is imported as staging: table names start with a letter and use only letters, digits and underscores; _staging stays its warehouse name.',
+      'Table "Order Items" (odd.sql) is imported as Order_Items_2: table names start with a letter or a digit and use only letters, digits and underscores.',
+      'Table "_staging" (odd.sql) is imported as staging: table names start with a letter or a digit and use only letters, digits and underscores; _staging stays its warehouse name.',
     ]);
     expect(plan.report.renamed).toEqual([]);
   });

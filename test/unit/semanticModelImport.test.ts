@@ -400,7 +400,7 @@ describe('toSnakeCaseName', () => {
     ['Sales YoY %', 'column', 'sales_yo_y_pct'],
     ['Order Date (UTC)', 'column', 'order_date_utc'],
     ['Café Name', 'column', 'cafe_name'],
-    ['2024 Budget', 'table', 't_2024_budget'],
+    ['2024 Budget', 'table', '2024_budget'],
     ['2024 Budget', 'column', '2024_budget'],
     ['---', 'table', 'table'],
     ['', 'column', 'column'],

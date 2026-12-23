@@ -95,7 +95,7 @@ describe('real-world scorecard against its baseline', () => {
 });
 
 describe('same-name tables in two schemas', () => {
-  it('are scored as Import DBML names them: schema_name, with t_ before a name that starts with a digit', () => {
+  it('are scored as Import DBML names them: schema_name, a schema that starts with a digit included', () => {
     const table = (schema: string, name: string) => ({ schema, name, pk: [], columns: [['id', 'INT', '']] });
     const truth = {
       importer: 'sql', input: {}, counts: { tables: 3, columns: 3, primaryKeys: 0, relationships: 1 },
@@ -104,8 +104,8 @@ describe('same-name tables in two schemas', () => {
       uniqueKeys: [],
     } as unknown as TruthSample;
     const q = qualifySameNames(truth);
-    expect(q.tables.map((t) => t.name)).toEqual(['sales_customer', 't_340b_slvr_customer', 'orders']);
-    expect(q.relationships[0].to).toBe('t_340b_slvr_customer');
+    expect(q.tables.map((t) => t.name)).toEqual(['sales_customer', '340b_slvr_customer', 'orders']);
+    expect(q.relationships[0].to).toBe('340b_slvr_customer');
   });
 });
 

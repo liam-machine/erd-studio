@@ -65,7 +65,7 @@ export function validateTableNameSafety(name: unknown): string | null {
 /**
  * Validate a model name the user authored (New Model dialog, rename). On top
  * of {@link validateTableNameSafety} this enforces the project's naming
- * convention (`[A-Za-z][A-Za-z0-9_]*`) so newly created models stay consistent.
+ * convention (`[A-Za-z0-9][A-Za-z0-9_]*`) so newly created models stay consistent.
  *
  * Do NOT use this for names discovered in the dbt project — see
  * {@link validateTableNameSafety}.

@@ -570,7 +570,7 @@ const GENERIC_PROBLEM = /(could not|couldn't|can't|cannot) (read|parse) (this|th
 /**
  * A semantic model's run with each table and column under the Power BI name
  * the import keeps (`meta.power_bi_name`, written when snake_case changed it:
- * `1) Selected Metric` became `t_1_selected_metric`, `YOY%` became
+ * `1) Selected Metric` became `1_selected_metric`, `YOY%` became
  * `yoy_pct`), so it is compared with the source by its own name.
  */
 export function withSourceNames(run: ImportRun): ImportRun {
@@ -611,9 +611,7 @@ export function qualifySameNames(truth: TruthSample): TruthSample {
   for (const t of truth.tables) count.set(canon(t.name), (count.get(canon(t.name)) ?? 0) + 1);
   const shared = (name: string): boolean => (count.get(canon(name)) ?? 0) > 1;
   if (![...count.values()].some((n) => n > 1)) return truth;
-  // A model name starts with a letter: Import DBML puts `t_` before one that does not (`340b_x_t` → `t_340b_x_t`).
-  const asModelName = (name: string): string => (/^[A-Za-z]/.test(name) ? name : `t_${name}`);
-  const qualified = (schema: string | undefined, name: string): string => (schema && shared(name) ? asModelName(`${schema}_${name}`) : name);
+  const qualified = (schema: string | undefined, name: string): string => (schema && shared(name) ? `${schema}_${name}` : name);
   return {
     ...truth,
     tables: truth.tables.map((t) => (shared(t.name) && t.schema ? { ...t, name: qualified(t.schema, t.name) } : t)),

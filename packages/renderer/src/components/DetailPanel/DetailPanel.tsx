@@ -254,8 +254,8 @@ export function DetailPanel() {
       const trimmed = value.trim();
       if (!trimmed) return 'Name cannot be empty';
       if (/\s/.test(trimmed)) return 'Name cannot contain spaces';
-      if (!/^[A-Za-z]/.test(trimmed)) return 'Must start with a letter';
-      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(trimmed)) return 'Only letters, numbers, and underscores';
+      if (!/^[A-Za-z0-9]/.test(trimmed)) return 'Must start with a letter or a number';
+      if (!/^[A-Za-z0-9][A-Za-z0-9_]*$/.test(trimmed)) return 'Only letters, numbers, and underscores';
       // Names are compared without case: `DimDate` and `dimdate` are one file
       // on macOS/Windows and one table in dbt.
       const same = (name: string) => name.toLowerCase() === trimmed.toLowerCase();
