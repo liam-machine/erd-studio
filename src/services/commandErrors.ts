@@ -95,6 +95,8 @@ export function diagramNameTakenMessage(name: string, layerLabel: string): strin
 
 /** The buttons of a projectPath warning (#370): each opens the settings that hold the value. */
 export const OPEN_USER_SETTINGS_BUTTON = 'Open User Settings';
+/** Stops the warning for an absolute User-settings path on this computer, until the value changes (#463). */
+export const PROJECT_PATH_WARN_OFF_BUTTON = "Don't Warn Again";
 export const OPEN_WORKSPACE_SETTINGS_BUTTON = 'Open Workspace Settings';
 
 /** What {@link projectPathInvalidMessage} needs: the value, and where it came from. */
@@ -118,12 +120,14 @@ export interface ProjectPathInvalidInput {
   searched?: readonly string[];
 }
 
-/** A projectPath warning: its words, its one button, and the command (with its arguments) the button runs. */
+/** A projectPath warning: its words, its settings button, and the command (with its arguments) the button runs. */
 export interface ProjectPathInvalidWarning {
   message: string;
   button: string;
   command: string;
   args: unknown[];
+  /** Also offer {@link PROJECT_PATH_WARN_OFF_BUTTON}: an absolute path in User settings only. */
+  canWarnOff?: true;
 }
 
 /**
@@ -136,7 +140,11 @@ export interface ProjectPathInvalidWarning {
  * fault in this window, and is said as one. A relative path is said to name a
  * folder that isn't in the workspace folder it was tried against (or in any
  * of them, with several open), which need not be the folder ERD Studio
- * opened; an absolute path, a folder that isn't on this computer. User
+ * opened; an absolute path, a folder that isn't on this computer. That one is
+ * wrong wherever it is saved, so moving it to a project's settings is no way
+ * out: the words say to correct or clear it, and since it may be right on
+ * another computer that shares the settings (Settings Sync, a container, WSL),
+ * the warning can be turned off here (#463). User
  * settings open with `workbench.action.openSettings`
  * (the User tab) and the workspace's with `openWorkspaceSettings`, both
  * searched for the key; VS Code 1.85 takes a query for each.
@@ -156,10 +164,13 @@ export function projectPathInvalidMessage(input: ProjectPathInvalidInput): Proje
     return {
       message: `ERD Studio: your setting ${settingKey} ("${value}") ${where}${instead}. ` +
         'It is in your User settings, so it applies to every folder you open. ' +
-        "If it is meant for one project, move it to that project's Workspace settings.",
+        (absolute
+          ? 'Correct the path, or clear it to let ERD Studio find the project.'
+          : "If it is meant for one project, move it to that project's Workspace settings."),
       button: OPEN_USER_SETTINGS_BUTTON,
       command: 'workbench.action.openSettings',
       args: [settingKey],
+      ...(absolute ? { canWarnOff: true as const } : {}),
     };
   }
   if (scope === 'workspace' || scope === 'folder') {

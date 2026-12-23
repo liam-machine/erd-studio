@@ -735,6 +735,8 @@ describe('allowlists agree with the Worker', () => {
       // #450: which kind of work held the host for over 5 s.
       'hostHeldByOpen', 'hostHeldByEdit', 'hostHeldByLibrary', 'hostHeldByDbtYml', 'hostHeldByManifest', 'hostHeldByCatalog',
       'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',
+      // #463: what the user did with the projectPath warning.
+      'projectPathOpenSettings', 'projectPathWarnOff',
     ]);
     // #262's per-step load codes follow the logged-error ones and close the 2.0.0 error list;
     // what a failed layout was like (after 2.0.4) is appended after them, then #304's, #319's
@@ -846,6 +848,8 @@ describe('allowlists agree with the Worker', () => {
       // #450: which kind of work held the host for over 5 s.
       'hostHeldByOpen', 'hostHeldByEdit', 'hostHeldByLibrary', 'hostHeldByDbtYml', 'hostHeldByManifest', 'hostHeldByCatalog',
       'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',
+      // #463: what the user did with the projectPath warning.
+      'projectPathOpenSettings', 'projectPathWarnOff',
     ]);
     for (const key of added) expect(section, key).toMatch(new RegExp(`^- \`${key}\` `, 'm'));
     // The error codes appended after the 2.0.0 list (a failed layout's class, size, duration and fallbacks;

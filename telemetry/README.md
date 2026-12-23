@@ -2171,6 +2171,13 @@ gets the form only, so the scope keys can sum to a little less than the total.
 `projectPathInvalidUser` with `projectPathInvalidRelative` is the case #370
 was about: a setting written for another project, not a mistake in this one.
 
+What the user did with the warning (added after 2.0.23, #463).
+`projectPathInvalid` is counted before any gate, so its count does not fall
+when the warning is turned off; these say whether it got someone out:
+
+- `projectPathOpenSettings` (feature) — the warning's settings button was pressed (any scope).
+- `projectPathWarnOff` (feature) — **Don't Warn Again** was pressed. Offered only for an absolute path in User settings; it holds on that computer until the value changes.
+
 **Which step held a slow open** (added after 2.0.12, #371). `canvasLoad*`
 says how long the day's slowest open took, not where the time went: an
 install on 2.0.11 recorded `canvasLoadOver20s` with an ordinary YAML project
