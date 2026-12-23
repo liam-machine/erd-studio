@@ -8,6 +8,12 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Fixed
+
+- **Closing a tab while its diagram is still opening stops the work.** ERD Studio went on reading the project's files for a tab that was gone, then logged the close as an error. It now stops at once and logs one line saying the tab was closed. (#474)
+
 ## 2.0.26 — 2026-12-23
 
 ### Changed
