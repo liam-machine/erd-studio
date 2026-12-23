@@ -38,7 +38,7 @@ An editor tab (`WebviewPanel`, view type `erdStudio.draftPreview`, title `Draft:
 
 ### 2.1 Banner strings (built by the pure services, P1)
 
-Headline, `<what> · <counts> · not saved`:
+Headline, `<what> · <counts> · not saved` (an example is only its name; the canvas counts its tables):
 
 | Source | Headline |
 |---|---|
@@ -46,8 +46,8 @@ Headline, `<what> · <counts> · not saved`:
 | `semanticModel` | `Draft from the semantic model Sales · 12 tables, 11 relationships · not saved` (the import's own `origin.from`) |
 | `dbml` | `Draft from sales.dbml · 9 tables, 8 relationships · not saved` |
 | `dbt` | `Draft from your dbt models in marts/finance · 12 tables, 9 relationships · not saved` |
-| `example` | `Example: a coffee-shop star schema · 6 tables, 6 relationships · not saved` |
-| `exampleProject` | `Example: <project title> · 31 tables, 30 relationships · not saved` |
+| `example` | `Example: coffee shop` |
+| `exampleProject` | `Example: <project title>` |
 
 Counts: `1 table`, `no relationships`; thousands separated (`1,204 tables`).
 
@@ -55,10 +55,11 @@ Detail line:
 
 - Keep possible: `Keep saves it as <name> in the <Layer> layer (<diagramFile>).` Plus, when tables are reused, kept as their own or changed: ` 3 tables are already in your Table Library (Reports layer) and are used as they are.` / ` 1 table has the name of one in your project but other columns, so it is kept as its own.` (#269) / ` 2 tables in your Table Library gain a relationship.`
 - dbt over the cap: ` Drew the 15 best-connected of 40 models; add the rest from the canvas.`
-- Example with no folder open: `Open a folder to keep a copy of it.`
-- Example project: `Save This Example… copies it to a folder of its own and opens it there.`
+- Example in a folder: `Not saved. Bring in your own model when you are ready.` (`EXAMPLE_NOT_SAVED`). Where Keep This Example saves it is under that item in the … menu (`banner.keepDetail`): `Saves it in this folder, as <name> in the <Layer> layer.`
+- Example with no folder open: `Not saved. Open your folder when you are ready to bring in your own model.`
+- Example project: `Not saved. Save This Example… copies it to a folder of its own and opens it there.`
 
-Second line, each part only when it applies: `Change options…` (a link), then `<n> notes, <m> left out: Show details` (`Show details` opens the drawer). A redraw adds the notice line `Your ERD Studio files changed, so the draft was redrawn. Check it and keep it again.`
+Second line (never on an example, whose banner is one line), each part only when it applies: `Change options…` (a link), then `<n> notes, <m> left out: Show details` (`Show details` opens the drawer). A redraw adds the notice line `Your ERD Studio files changed, so the draft was redrawn. Check it and keep it again.`
 
 Buttons (Title Case, one primary):
 
@@ -66,9 +67,11 @@ Buttons (Title Case, one primary):
 |---|---|---|
 | A find (`sqlDdl`, `semanticModel`, `dbml`) | **Keep as Diagram** | **More ways to start ▾** (New Diagram… · Import… · Import Your Data Model… · Open an Example…), **Discard** |
 | `dbt` | **Keep as Diagram** | **More ways to start ▾** (New Diagram… · Import… · Open an Example…), **Discard** |
-| `example`, folder open | **Import Your Data Model…** (#328: toward the user's own model; the detail line says so, `EXAMPLE_IMPORT_LEAD`) | **New Diagram…**, `Keep This Example` (a quiet link-style button), **More ways to start ▾** (Import…), **Discard** |
-| `example`, no folder | **Open Folder…** | **Discard** |
-| `exampleProject` | **Save This Example…** | **New Diagram…** and **Import Your Data Model…** (folder open) or **Open Folder…** (no folder), **Discard** |
+| `example`, folder open | **Import Your Data Model…** (#328: toward the user's own model) | **New Diagram…**, **…** (Keep This Example · Try Another Example… · Import… · Discard) |
+| `example`, no folder | **Open Folder…** | **…** (Try Another Example… · Discard) |
+| `exampleProject` | **Save This Example…** | **New Diagram…** (folder open) or **Open Folder…** (no folder), **…** (Try Another Example… · the other starts · Discard) |
+
+An example's **…** menu (`ExampleMenu.tsx`, titled *More for this example*) holds everything about the example itself, so the banner's buttons are only the ways to the user's own model.
 
 `DraftOtherStart` → command (host table, P3; never from the page): `blank` → `erdStudio.createDomain`; `import` → `erdStudio.importModel`; `guide` → `erdStudio.showImportGuide` `{ from: 'draft' }`; `example` → the example draft (§9); `openFolder` → `vscode.openFolder` (VS Code's picker). Choosing one closes the draft first.
 
@@ -76,7 +79,7 @@ Buttons (Title Case, one primary):
 
 ### 2.2 The switcher (`DraftScopes`)
 
-A labelled `<select>` in the banner, only when there is a choice:
+A labelled `<select>` in the banner, only when there is a choice (an example's choices unfold under **Try Another Example…** in its … menu instead, the one on show ticked):
 
 - **dbt** (`Folder`): the models folders (`listDraftScopes` folder scopes), ranked by `folderRank` (marts / gold first, staging last), then by model count, at most 12, each `marts/finance` · `12 models`. The draft starts on the first. Keep names the diagram after the folder (`suggestSubjectAreaName`). Hand-picking models, or a connected cluster, is **Change options…** (Import from dbt's own picker).
 - **Several semantic models** (`Model`): each model the folder holds, by path, at most 12; the draft starts on the first.

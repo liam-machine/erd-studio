@@ -44,6 +44,8 @@ export async function attach(wsUrl) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
+  // the page acts as focused though its window stays in the background (vscode.mjs), or VS Code closes its quick picks
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
   return { send, evaluate, on: (f) => listeners.add(f), off: (f) => listeners.delete(f), close: () => ws.close() };
 }
 

@@ -2,8 +2,10 @@
 // with nothing ERD Studio can bring in yet (a README), and turns to ERD
 // Studio: the ERD Studio icon opens the example draft (Draft-first: nothing
 // found, so a finished example, once per machine, written nowhere), whose
-// Import Your Data Model… opens the import guide (its own webview). There
-// the Databricks card's Copy puts the notebook cell on the clipboard
+// Import Your Data Model… opens the import guide (its own webview), every card
+// folded to its name. There the Databricks card, opened, recommends one query;
+// its other way, a notebook, folds behind the line that says when to use it.
+// That way's Copy puts the notebook cell on the clipboard
 // (asserted: the clipboard holds the snippet, and the button says Copied).
 //
 // The export itself happens in Databricks, outside VS Code: the story puts
@@ -29,8 +31,9 @@ import { story } from '../lib/story.mjs';
 
 const GUIDE_TAB = 'Import Your Data Model';
 const CARD = `doc.querySelector('[data-card="databricks"]')`;
-const COPY = `${CARD}.querySelector('[data-action="copy"][data-snippet="databricksSchema"]')`;
-const IMPORT = `${CARD}.querySelector('[data-action="run"][data-guide-action="databricks"]')`;
+const NOTEBOOK = `${CARD}.querySelector('.ig-alt')`;
+const COPY = `${NOTEBOOK}.querySelector('[data-action="copy"][data-snippet="databricksSchema"]')`;
+const IMPORT = `${NOTEBOOK}.querySelector('[data-action="run"][data-guide-action="databricks"]')`;
 const EXPORTED = 'test/fixtures/sql-ddl/databricks-notebook/schema.sql';
 
 export default story({
@@ -52,8 +55,7 @@ export default story({
       await s.ui.openSidebar('ERD Studio');
       // Nothing found: the example draft, once per machine, the Diagrams view keeping the focus.
       draft = await waitForDraft(s, 'Example: Coffee shop');
-      s.assert.deepEqual(draft.primary, ['New Diagram…'], 'New Diagram… is the example draft\'s primary');
-      s.expect(draft.buttons.includes('Import Your Data Model…'), `the draft should offer Import Your Data Model…: ${draft.buttons.join(', ')}`);
+      s.assert.deepEqual(draft.primary, ['Import Your Data Model…'], 'Import Your Data Model… is the example draft\'s primary');
       s.expectNoFile('.erd-studio');
       await draft.page.highlight(DRAFT.button('Import Your Data Model…'));
       await s.pause(2000);
@@ -80,8 +82,16 @@ export default story({
       await guide.ev(`(${CARD}.scrollIntoView({ block: 'start', behavior: 'smooth' }), true)`);
       await sleep(600);
       s.assert.equal(await guide.ev(`${CARD}.querySelector('.ig-card__title').textContent.trim()`), 'Databricks (Unity Catalog)');
-      const what = await guide.ev(`${CARD}.querySelector('.ig-card__what').textContent`);
-      s.expect(what.includes('FOREIGN KEY constraints become keys and relationships'), `the card should say what becomes relationships: ${what}`);
+      // Every card starts folded to its name; one click opens it.
+      s.assert.equal(await guide.ev(`${CARD}.querySelector('.ig-card__fold').open`), false, 'the card starts folded');
+      await guide.click(`${CARD}.querySelector('.ig-card__summary')`);
+      await guide.waitFor(`${CARD}.querySelector('.ig-card__fold').open`, { what: 'the Databricks card to open' });
+      // The recommended way is one query; the notebook, the other way, says when to use it.
+      const steps = await guide.ev(`[...${CARD}.querySelectorAll('.ig-section:not(.ig-alt) .ig-step')].map(e => e.textContent).join(' ')`);
+      s.expect(steps.includes('Run it in the Databricks SQL editor') && steps.includes('as CSV into this folder'), `the card should say what to export: ${steps}`);
+      s.assert.equal(await guide.ev(`${NOTEBOOK}.querySelector('.ig-alt__summary').textContent.trim()`), 'Need column defaults or identity columns? Use a notebook instead.');
+      await guide.click(`${NOTEBOOK}.querySelector('.ig-alt__summary')`);
+      await guide.waitFor(`${NOTEBOOK}.open`, { what: 'the notebook way to open' });
       s.assert.equal(await guide.ev(`${IMPORT}.textContent.trim()`), 'Import Databricks DDL…');
       await guide.highlight(CARD);
       await s.pause(2000);

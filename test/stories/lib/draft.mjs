@@ -20,6 +20,11 @@ export const DRAFT = {
   link: (label) => `[...doc.querySelectorAll('.draft-banner__link')].find(b => b.textContent.trim() === ${q(label)})`,
   menuItems: `[...doc.querySelectorAll('.draft-menu__item')].map(b => b.textContent.trim())`,
   menuItem: (label) => `[...doc.querySelectorAll('.draft-menu__item')].find(b => b.textContent.trim() === ${q(label)})`,
+  /** An example's … menu, and the examples its Try Another Example… unfolds. */
+  exampleMenu: `doc.querySelector('.draft-menu__button--symbol')`,
+  exampleMenuList: `doc.querySelector('.draft-menu__list')`,
+  examples: `[...doc.querySelectorAll('.draft-menu__item--nested')].map(b => b.textContent.trim())`,
+  exampleItem: (label) => `[...doc.querySelectorAll('.draft-menu__item--nested')].find(b => b.textContent.trim().startsWith(${q(label)}))`,
   select: `doc.querySelector('.draft-scope__select')`,
   scopeLabel: `doc.querySelector('.draft-scope__label')?.textContent.trim()`,
   scopeOptions: `[...(doc.querySelector('.draft-scope__select')?.options ?? [])].map(o => o.textContent.trim())`,
@@ -68,6 +73,20 @@ export async function chooseScope(s, page, label) {
     sel.dispatchEvent(new win.Event('change', { bubbles: true })); return true; })()`);
   if (!ok) throw new Error(`the switcher has no "${label}"`);
   await s.wb.unhighlight();
+}
+
+/**
+ * Choose another example from an example draft's … menu: Try Another
+ * Example…, then the one whose label starts with `label`.
+ */
+export async function chooseExample(s, page, label) {
+  await page.click(DRAFT.exampleMenu);
+  await page.click(DRAFT.menuItem('Try Another Example…'));
+  await page.waitFor(DRAFT.exampleItem(label), { what: `the example "${label}" in the … menu` });
+  await page.highlight(DRAFT.exampleMenuList);
+  await s.pause(1500);
+  await s.wb.unhighlight();
+  await page.click(DRAFT.exampleItem(label));
 }
 
 /**

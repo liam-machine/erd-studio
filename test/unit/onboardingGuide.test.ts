@@ -12,7 +12,6 @@ import {
   DRAFT_GUIDE_ACTIONS,
   GUIDE_ACTIONS,
   canvasGuideSteps,
-  draftGuideProgress,
   draftGuideSteps,
   draftSourcePhrase,
   guideCanvasDue,
@@ -43,12 +42,12 @@ function findView(source: DraftView['source'], headline: string, from?: string):
   return { ...view, source, banner: { ...view.banner, headline, ...(from ? { from } : {}) } };
 }
 
-/** The coffee shop in a folder: New Diagram… is the primary, Keep This Example a quiet button. */
+/** The coffee shop in a folder: Import Your Data Model… is the primary, New Diagram… beside it, Keep This Example in the … menu. */
 function exampleInFolder(): DraftView {
   const view = fixture('example-no-folder');
   return {
     ...view,
-    banner: { ...view.banner, keepLabel: 'Keep This Example', primary: 'blank', shownStarts: ['guide'], detail: 'Keep saves it as coffee_shop in the Gold layer (.erd-studio/gold/diagrams/coffee_shop.dbml).' },
+    banner: { ...view.banner, keepLabel: 'Keep This Example', primary: 'guide', shownStarts: ['blank'], detail: 'Not saved. Bring in your own model when you are ready.' },
     otherStarts: [
       { id: 'blank', label: 'New Diagram…' },
       { id: 'guide', label: 'Import Your Data Model…' },
@@ -97,7 +96,12 @@ describe('phase A: the steps on the draft page, per kind of draft', () => {
     const steps = draftGuideSteps({ view: exampleInFolder(), nothingFound: true });
     expect(steps.map((s) => s.id)).toEqual(['draftBanner', 'draftMoreWays', 'draftKeep']);
     expect(steps[0].text).toBe('Nothing here to draw from yet, so this is an example: 2 tables, 1 relationship. Nothing is saved yet.');
-    expect(steps[1].anchor).toEqual({ kind: 'target', targets: ['draft-more', 'draft-start-guide'] });
+    // The step names the banner's main button, and rings it.
+    expect(steps[1].title).toBe('Bring in your own model');
+    expect(steps[1].text).toBe('Import Your Data Model… shows how to get it out of Databricks, Snowflake, SQL Server, Fabric and more. Files already here? Import… in the … menu reads SQL scripts, Power BI models and DBML.');
+    expect(steps[1].anchor.kind === 'target' && steps[1].anchor.targets[0]).toBe('draft-primary');
+    // Keep This Example is in the … menu, so the ring is on that.
+    expect(steps[2].anchor.kind === 'target' && steps[2].anchor.targets).toContain('draft-more');
     expect(steps[2].text).toBe('Keep This Example makes it a diagram in this folder: one DBML file per table in .erd-studio/, ready to commit. Press Keep This Example to continue the guide on the diagram.');
     expect(steps[2].press).toEqual({ action: 'keep', label: 'Keep This Example' });
   });
@@ -153,8 +157,6 @@ describe('the source phrase and counts', () => {
     expect(guideCounts(1, 0)).toBe('1 table, no relationships');
     expect(guideCounts(1204, 1)).toBe('1,204 tables, 1 relationship');
     expect(guideProgress(1, 7)).toBe('2 of 7');
-    // The draft page's last step must not read as the guide's end.
-    expect(draftGuideProgress(2, 3)).toBe('Part 1 · 3 of 3');
   });
 });
 

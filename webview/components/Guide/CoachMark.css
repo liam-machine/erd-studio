@@ -57,6 +57,7 @@
   transform: rotate(45deg);
 }
 
+.guide-mark[data-side='corner']::before,
 .guide-mark[data-side='centre']::before {
   display: none;
 }
@@ -348,4 +349,13 @@
     opacity: 1;
     box-shadow: 0 0 0 4px var(--glass-tint-accent), 0 0 24px var(--glass-tint-accent-strong);
   }
+}
+
+/* A corner card is as low as it can be: Skip guide sits in the buttons' row. */
+.guide-mark[data-side='corner'] .guide-mark__skip {
+  position: absolute;
+  bottom: var(--space-5);
+  left: var(--space-6);
+  min-height: var(--control-height);
+  margin: 0;
 }
