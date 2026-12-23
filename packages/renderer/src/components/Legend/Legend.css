@@ -687,3 +687,33 @@
   border-left-color: var(--stage-ghost);
   background: var(--glass-tint-ghost);
 }
+
+/* ---------------------------------------------------------------------------
+   Shortcuts (editing hosts): what, then its keys at the right
+   --------------------------------------------------------------------------- */
+
+.legend__shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.legend__shortcut {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+}
+
+.legend__shortcut dt {
+  color: var(--text-secondary);
+}
+
+.legend__shortcut dd {
+  margin: 0;
+  color: var(--text-primary);
+  text-align: right;
+}

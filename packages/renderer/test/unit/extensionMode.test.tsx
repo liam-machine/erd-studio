@@ -68,7 +68,7 @@ describe('shared components outside a CanvasEnvironmentProvider', () => {
         const rows = container.querySelectorAll('.detail-panel__relationship--clickable');
         expect(rows).toHaveLength(1);
         expect(rows[0].getAttribute('role')).toBe('button');
-        expect(rows[0].getAttribute('title')).toBe('Click to edit cardinality');
+        expect(rows[0].getAttribute('title')).toBe('Click to edit, turn round or remove this relationship');
       });
 
       it('shows the key-badge menu arrow on every column', () => {

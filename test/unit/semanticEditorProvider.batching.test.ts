@@ -28,6 +28,7 @@ import { ManifestService } from '../../src/services/manifestService';
 import { YmlParserService } from '../../src/services/ymlParserService';
 import { TemplateService } from '../../src/services/templateService';
 import { SelectorsService } from '../../src/services/selectorsService';
+import { pressDeleteFiles, removalToast } from './helpers/removalToast';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -527,8 +528,7 @@ describe('removeModels viewConfig cleanup (H35)', () => {
 describe('Delete Table File after a remove (#205)', () => {
   it('a delete that fails names the file, says nothing was deleted, and offers Try Again and Reveal in Explorer', async () => {
     const { panel } = await openShowcase();
-    vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (m: string) =>
-      (String(m).includes('Delete its table file too') ? 'Delete Table File' : undefined)) as never);
+    vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Delete Table File' as never);
     const error = vi.spyOn(vscode.window, 'showErrorMessage').mockResolvedValue(undefined as never);
     const applyEdit = vscode.workspace.applyEdit;
     vi.spyOn(vscode.workspace, 'applyEdit').mockImplementation(async (edit) => {
@@ -537,6 +537,7 @@ describe('Delete Table File after a remove (#205)', () => {
     });
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_task'] } });
+    await pressDeleteFiles(panel);
 
     await vi.waitFor(() => expect(error).toHaveBeenCalled());
     expect(error.mock.calls[0]).toEqual([
@@ -551,13 +552,13 @@ describe('Delete Table File after a remove (#205)', () => {
     const { panel } = await openShowcase();
     const lib = path.join(root, '.erd-studio', 'logical-models');
     const before = ['dim_task', 'dim_project'].map((n) => fs.readFileSync(path.join(lib, `${n}.yml`), 'utf-8'));
-    vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (m: string) =>
-      (String(m).includes('Delete their table files too') ? 'Delete Table Files' : undefined)) as never);
+    vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Delete Table Files' as never);
     const error = vi.spyOn(vscode.window, 'showErrorMessage').mockResolvedValue(undefined as never);
     // The delete removes its first file and fails; the reconcile applies. (The diagram edits, the remove and the delete's undo anchor, are the spy's.)
     vscode._mockWorkspaceState.applyEditPrefixes.push(1);
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_task', 'dim_project'] } });
+    await pressDeleteFiles(panel);
 
     await vi.waitFor(() => expect(error).toHaveBeenCalled());
     expect(error.mock.calls[0]).toEqual([tableFileDeleteFailedMessage(['logical-models/dim_task.yml', 'logical-models/dim_project.yml']), 'Try Again']);
@@ -566,12 +567,12 @@ describe('Delete Table File after a remove (#205)', () => {
 
   it('when the reconcile cannot put a file back either, only its modal speaks', async () => {
     const { panel } = await openShowcase();
-    vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (m: string) =>
-      (String(m).includes('Delete their table files too') ? 'Delete Table Files' : undefined)) as never);
+    vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Delete Table Files' as never);
     const error = vi.spyOn(vscode.window, 'showErrorMessage').mockResolvedValue(undefined as never);
     vscode._mockWorkspaceState.applyEditPrefixes.push(1, 0);
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_task', 'dim_project'] } });
+    await pressDeleteFiles(panel);
 
     await vi.waitFor(() => expect(error).toHaveBeenCalled());
     expect(error).toHaveBeenCalledTimes(1);
@@ -581,10 +582,10 @@ describe('Delete Table File after a remove (#205)', () => {
   it('the delete is one edit with the canvas\'s diagram (its undo anchor), so Cmd+Z there undoes it before the remove (#274)', async () => {
     const { doc, panel, file } = await openShowcase();
     const ymlPath = path.join(root, '.erd-studio', 'logical-models', 'dim_task.yml');
-    vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (m: string) =>
-      (String(m).includes('Delete its table file too') ? 'Delete Table File' : undefined)) as never);
+    vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Delete Table File' as never);
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_task'] } });
+    await pressDeleteFiles(panel);
 
     await vi.waitFor(() => expect(fs.existsSync(ymlPath)).toBe(false));
     const ops = (applyEditSpy.mock.calls.at(-1)![0] as unknown as { _ops: Array<{ kind: string; uri: { fsPath: string } }> })._ops;
@@ -609,19 +610,19 @@ describe('Delete Table File after a remove (#205)', () => {
 describe('removeModels offers only the files of tables it took off the diagram (#389)', () => {
   it('a selected name the diagram never held (a comparison ghost) is not offered for deletion', async () => {
     const { panel, file } = await openShowcase();
-    const info = vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue(undefined as never);
+    const question = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue(undefined as never);
     // fct_sale has a table file in the library but is not on the showcase diagram.
     expect(readSubjectArea(file).logical.models).not.toContain('fct_sale');
 
     await panel._simulateMessage({ type: 'removeModels', payload: { modelNames: ['dim_task', 'fct_sale'] } });
 
-    await vi.waitFor(() => expect(info).toHaveBeenCalled());
-    expect(info.mock.calls[0]).toEqual([
-      'Removed "dim_task" from this diagram. It stays in the Table Library for other diagrams. Delete its table file too?',
-      // The first button is the main one: it deletes nothing.
-      'Keep File',
+    expect(removalToast(panel)).toMatchObject({ files: 1 });
+    await pressDeleteFiles(panel);
+    expect(question).toHaveBeenCalledWith(
+      'Delete the table file of dim_task?',
+      { modal: true, detail: 'The table is off this diagram already. Its file is still in the Table Library for other diagrams.' },
       'Delete Table File',
-    ]);
+    );
     expect(readSubjectArea(file).logical.models).not.toContain('dim_task');
   });
 });

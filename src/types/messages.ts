@@ -8,9 +8,10 @@
  *                         openFeedback, feedbackContext, feedbackAnalysis,
  *                         feedbackSubmitted, revealRelationship, canvasContext,
  *                         revealTable, selectTables, libraryDragStarted, libraryDragReleased,
- *                         libraryDragEnded, filesNotShown, canvasNotice, dropTrace
+ *                         libraryDragEnded, filesNotShown, canvasNotice, itemsRemoved, dropTrace
  *   Webview → Extension:  ready, requestExistingTables, requestNewRelationshipFiles, addModel, addColumn, removeColumn, addRelationship,
- *                         removeModel(s), removeRelationship(s), editRelationship,
+ *                         removeModel(s), removeRelationship(s), removeItems, editRelationship,
+ *                         undoRemoval, deleteRemovedFiles (the removal toast's buttons),
  *                         addExistingModel(s), dropTables, updatePositions, switchStage,
  *                         toggleDiscrepancy, requestFeedbackContext,
  *                         analyzeFeedback, setFeedbackProvider, submitFeedback,
@@ -536,6 +537,19 @@ export interface CanvasNoticeMessage {
 }
 
 /**
+ * Tables, relationships or notes were just removed from the diagram at the
+ * user's request: the canvas shows `message` with an Undo button and, when
+ * `files` is not 0, Delete File Too… (the removed tables whose files are
+ * still in the Table Library). `id` names the removal when a button is
+ * pressed. A null payload takes the toast away: the diagram has changed
+ * since, so Undo would rewind something else.
+ */
+export interface ItemsRemovedMessage {
+  type: 'itemsRemoved';
+  payload: { id: number; message: string; files: number } | null;
+}
+
+/**
  * Select and centre one table, with its detail panel open, as clicking it
  * does (Open in Diagram and Go to Table on a table, Add to Diagram…). Sent
  * once the canvas has loaded its diagram (`SemanticEditorProvider.revealTable`
@@ -773,6 +787,7 @@ export type ExtensionMessage =
   | CanvasContextMessage
   | FilesNotShownMessage
   | CanvasNoticeMessage
+  | ItemsRemovedMessage
   | RevealTableMessage
   | SelectTablesMessage
   | LibraryDragStartedMessage
@@ -915,6 +930,32 @@ export interface RemoveRelationshipsMessage {
   payload: {
     relationships: RelationshipKey[];
   };
+}
+
+/**
+ * Request to remove a mixed selection (tables, notes and relationships) with
+ * one press of Delete. Each kind is its own edit; the removal toast's Undo
+ * rewinds all of them. Each list may be empty, not all of them.
+ */
+export interface RemoveItemsMessage {
+  type: 'removeItems';
+  payload: {
+    modelNames: string[];
+    annotationIds: string[];
+    relationships: RelationshipKey[];
+  };
+}
+
+/** The removal toast's Undo (`ItemsRemovedMessage`): put back what that removal took away. */
+export interface UndoRemovalMessage {
+  type: 'undoRemoval';
+  payload: { id: number };
+}
+
+/** The removal toast's Delete File Too…: ask, then delete the removed tables' files. */
+export interface DeleteRemovedFilesMessage {
+  type: 'deleteRemovedFiles';
+  payload: { id: number };
 }
 
 /**
@@ -1630,6 +1671,9 @@ export type WebviewMessage =
   | RenameModelMessage
   | RemoveModelMessage
   | RemoveModelsMessage
+  | RemoveItemsMessage
+  | UndoRemovalMessage
+  | DeleteRemovedFilesMessage
   | RemoveRelationshipMessage
   | RemoveRelationshipsMessage
   | UpdateRelationshipMessage

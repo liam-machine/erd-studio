@@ -34,6 +34,7 @@ export { AnnotationEdge } from './components/Graph/AnnotationEdge';
 export { DetailPanel } from './components/DetailPanel/DetailPanel';
 export {
   Legend,
+  type LegendShortcut,
   legendEntries,
   legendFacts,
   hasXray,

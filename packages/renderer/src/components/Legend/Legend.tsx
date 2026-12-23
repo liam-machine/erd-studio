@@ -295,7 +295,14 @@ function cardinalityLine() {
   );
 }
 
-export function Legend() {
+/** One shortcut an editing host lists under the legend. */
+export interface LegendShortcut {
+  label: string;
+  keys: string;
+}
+
+/** `shortcuts`: an editing host's own list, shown under the legend. The viewer has none. */
+export function Legend({ shortcuts }: { shortcuts?: readonly LegendShortcut[] } = {}) {
   const legendOpen = useEditorStore((s) => s.legendOpen);
   const setLegendOpen = useEditorStore((s) => s.setLegendOpen);
   const logicalOnly = useEditorStore((s) => s.logicalOnly) === true;
@@ -341,7 +348,7 @@ export function Legend() {
         <button
           className="legend-toggle__button"
           onClick={handleToggle}
-          title={viewer ? 'Show legend' : 'Show legend (Shift+?)'}
+          title={viewer ? 'Show legend' : shortcuts ? 'Legend and shortcuts (Shift+?)' : 'Show legend (Shift+?)'}
           aria-label="Show legend"
         >
           ?
@@ -373,7 +380,7 @@ export function Legend() {
       style={legendMaxHeight !== null ? { maxHeight: legendMaxHeight } : undefined}
     >
       <div className="legend__header">
-        <span className="legend__title">Legend</span>
+        <span className="legend__title">{shortcuts && shortcuts.length > 0 ? 'Legend and shortcuts' : 'Legend'}</span>
         <button
           className="legend__close"
           onClick={handleClose}
@@ -718,6 +725,20 @@ export function Legend() {
                 <span className="legend__item-desc">Cardinality differs (<code>!</code> at the midpoint)</span>
               </div>
             </div>
+          </section>
+        )}
+
+        {shortcuts && shortcuts.length > 0 && (
+          <section className="legend__section">
+            <h3 className="legend__section-title">Shortcuts</h3>
+            <dl className="legend__shortcuts">
+              {shortcuts.map(({ label, keys }) => (
+                <div className="legend__shortcut" key={label}>
+                  <dt>{label}</dt>
+                  <dd>{keys}</dd>
+                </div>
+              ))}
+            </dl>
           </section>
         )}
       </div>

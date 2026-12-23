@@ -56,6 +56,7 @@ import { NewTableDialog } from './components/NewModelDialog/NewModelDialog';
 import { NewFkDialog } from './components/NewFkDialog/NewFkDialog';
 import { AddExistingTableDialog } from './components/AddExistingModelDialog/AddExistingModelDialog';
 import { Toast, type ToastActionButton } from './components/Toast/Toast';
+import { canvasShortcuts } from './lib/shortcutList';
 import { errorToastButtons } from './lib/errorToastButtons';
 import { ContextMenu } from './components/ContextMenu/ContextMenu';
 import { PhysicalSourceNotice } from './components/Canvas/PhysicalSourceNotice';
@@ -75,7 +76,7 @@ import { useCanvasShortcuts } from './hooks/useCanvasShortcuts';
 import { useUncoverClickedTable } from './hooks/useUncoverClickedTable';
 import { useLibraryDrop } from './hooks/useLibraryDrop';
 import { useSelectTables } from './hooks/useSelectTables';
-import { ADD_EXISTING_TABLES_LIMIT } from '../src/types/messages';
+import { ADD_EXISTING_TABLES_LIMIT, type ItemsRemovedMessage } from '../src/types/messages';
 import { LibraryDropOverlay } from './components/Canvas/LibraryDropOverlay';
 import { CanvasGuide } from './components/Guide/CanvasGuide';
 import { AreaErrorBoundary } from './components/ErrorBoundary/AreaErrorBoundary';
@@ -85,6 +86,9 @@ import { isFileNote } from '../src/types/filesNotShown';
 import type { DisplaySubjectArea } from '../src/types/display';
 import { redactPaths } from '../src/types/feedback';
 import { orientDraggedRelationship } from './lib/relationshipDirection';
+
+/** How long the removal toast stays: long enough to read it and reach Undo. */
+const REMOVAL_TOAST_DISMISS_MS = 12_000;
 
 /** How long a `canvasNotice` stays before it hides by itself (it names a file, so a little longer than a plain toast). */
 const CANVAS_NOTICE_DISMISS_MS = 6000;
@@ -197,6 +201,7 @@ function EditorCanvas() {
   // Context menu state
   const openEdgeContextMenu = useEditorStore((s) => s.openEdgeContextMenu);
   const openNodeContextMenu = useEditorStore((s) => s.openNodeContextMenu);
+  const openCanvasContextMenu = useEditorStore((s) => s.openCanvasContextMenu);
   const openAnnotationContextMenu = useEditorStore((s) => s.openAnnotationContextMenu);
   const closeContextMenu = useEditorStore((s) => s.closeContextMenu);
   const contextMenu = useEditorStore((s) => s.contextMenu);
@@ -326,6 +331,19 @@ function EditorCanvas() {
   // A brief note from the host about something it did by itself (`canvasNotice`): an info toast that hides by itself.
   const [notice, setNotice] = useState<string | null>(null);
   const dismissNotice = useCallback(() => setNotice(null), []);
+  // What was just removed from the diagram, with Undo (`itemsRemoved`), until it hides or the diagram changes again.
+  const [removal, setRemoval] = useState<ItemsRemovedMessage['payload']>(null);
+  const dismissRemoval = useCallback(() => setRemoval(null), []);
+  const removalActions = useMemo<ToastActionButton[]>(() => {
+    if (!removal) return [];
+    const payload = { id: removal.id };
+    return [
+      { label: 'Undo', onClick: () => vscode.postMessage({ type: 'undoRemoval', payload }) },
+      ...(removal.files > 0
+        ? [{ label: removal.files === 1 ? 'Delete File Too…' : 'Delete Files Too…', onClick: () => vscode.postMessage({ type: 'deleteRemovedFiles', payload }) }]
+        : []),
+    ];
+  }, [removal, vscode]);
 
   // The onboarding guide's phase B (Show Me Around), when the host starts it on this canvas.
   const [guide, setGuide] = useState<CanvasGuideStart | null>(null);
@@ -483,6 +501,9 @@ function EditorCanvas() {
         case 'canvasNotice':
           // Something the host did by itself (it added a relationships import after a save): said briefly.
           if (typeof msg.payload?.message === 'string' && msg.payload.message !== '') setNotice(msg.payload.message);
+          break;
+        case 'itemsRemoved':
+          setRemoval(msg.payload);
           break;
         case 'dropTrace':
           // A timed drop: say when the redrawn diagram is on screen (timing only).
@@ -763,6 +784,20 @@ function EditorCanvas() {
       }
     },
     [openEdgeContextMenu],
+  );
+
+  // Right-click on the empty canvas: what can be added or arranged here.
+  const onPaneContextMenu = useCallback(
+    (event: MouseEvent | React.MouseEvent) => {
+      event.preventDefault();
+      openCanvasContextMenu(event.clientX, event.clientY);
+    },
+    [openCanvasContextMenu],
+  );
+
+  const shortcuts = useMemo(
+    () => canvasShortcuts({ mac: navigator.platform.startsWith('Mac'), dbt: !logicalOnly }),
+    [logicalOnly],
   );
 
   // Close context menu on pane click
@@ -1079,6 +1114,7 @@ function EditorCanvas() {
         onDoubleClick={onPaneDoubleClick}
         onNodeContextMenu={onNodeContextMenu}
         onSelectionContextMenu={onSelectionContextMenu}
+        onPaneContextMenu={onPaneContextMenu}
         onSelectionChange={onSelectionChange}
         onMoveEnd={onMoveEnd}
         onEdgeContextMenu={onEdgeContextMenu}
@@ -1138,6 +1174,16 @@ function EditorCanvas() {
       )}
 
       {/* The host's brief note (canvasNotice), under any other toast: they share the corner. */}
+      {removal && !notice && !activeToastMessage && !error && (
+        <Toast
+          key={removal.id}
+          message={removal.message}
+          variant="info"
+          actions={removalActions}
+          autoDismissMs={REMOVAL_TOAST_DISMISS_MS}
+          onDismiss={dismissRemoval}
+        />
+      )}
       {notice && !activeToastMessage && !error && (
         <Toast message={notice} variant="info" autoDismissMs={CANVAS_NOTICE_DISMISS_MS} onDismiss={dismissNotice} />
       )}
@@ -1171,7 +1217,7 @@ function EditorCanvas() {
       </AreaErrorBoundary>
 
       {/* Legend panel (bottom-left) */}
-      <Legend />
+      <Legend shortcuts={shortcuts} />
 
       {/* Feedback dialog (bug reports and feature requests) */}
       <AreaErrorBoundary area="dialogs">
