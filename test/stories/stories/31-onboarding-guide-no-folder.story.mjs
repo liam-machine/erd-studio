@@ -63,7 +63,8 @@ export default story({
       s.assert.deepEqual(draft.primary, ['Open Folder…'], 'with no folder open, Open Folder… is the draft\'s primary');
       const mark = await waitForMark(s, draft.page, 'An example', { progress: '1 of 2' });
       s.assert.equal(mark.text, 'No folder is open, so this is an example: 6 tables, 8 relationships. Nothing is saved yet.');
-      s.assert.equal(mark.side, 'below', 'the first callout points at the banner, below it');
+      s.assert.equal(mark.side, 'corner', 'on a draft the callout sits in the canvas\'s corner');
+      s.expect(mark.ring && mark.box.top >= mark.ring.top + mark.ring.height, `the banner is ringed, the callout clear below it: ${JSON.stringify(mark)}`);
       s.expect(!fs.existsSync(path.join(folder, '.erd-studio')), 'nothing written');
       await s.pause(2000);
     }, { say: 'I press Show Me Around. With no folder open, it shows me an example as a draft: 6 tables and 8 relationships. Nothing is saved.' });

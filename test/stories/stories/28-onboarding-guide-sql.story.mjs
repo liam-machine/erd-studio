@@ -49,7 +49,8 @@ export default story({
       draft = await waitForDraft(s, 'Draft: sales', { tables: 4 });
       const mark = await waitForMark(s, draft.page, 'Your draft', { progress: '1 of 3' });
       s.assert.equal(mark.text, 'This is a draft of your model, drawn from 2 SQL files (PostgreSQL): 4 tables, 3 relationships. Nothing is saved yet.');
-      s.assert.equal(mark.side, 'below', 'the first callout points at the banner, below it');
+      s.assert.equal(mark.side, 'corner', 'on a draft the callout sits in the canvas\'s corner');
+      s.expect(mark.ring && mark.box.top >= mark.ring.top + mark.ring.height, `the banner is ringed, the callout clear below it: ${JSON.stringify(mark)}`);
       s.assert.deepEqual(mark.buttons, ['Next', 'Skip guide']);
       s.expectNoFile('.erd-studio');
       await s.pause(2000);

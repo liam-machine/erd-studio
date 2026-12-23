@@ -364,6 +364,11 @@ export class Webview {
     }
   }
 
+  /** The element `expr` exists and is visible in the webview (waits). */
+  async expectVisible(expr, { timeout = 20000, what } = {}) {
+    await this.waitFor(`(() => { const el=${expr}; if(!el) return false; const r=el.getBoundingClientRect(); return r.width>0 && r.height>0; })()`, { timeout, what: what ?? expr });
+  }
+
   /**
    * The element's box in workbench coordinates (`{ x, y, width, height }`),
    * scrolled into view first (a page such as the Welcome panel scrolls).

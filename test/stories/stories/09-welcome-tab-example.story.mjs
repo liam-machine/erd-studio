@@ -1,6 +1,7 @@
 // No folder open, and ERD Studio's tour tab ("ERD Studio Tour", the Getting
-// Started panel, a webview of its own), opened from the Diagrams view's ▶
-// (Watch the Tour, its one title-bar icon with no folder open).
+// Started panel, a webview of its own), opened from Watch the Tour in the
+// Diagrams section's … menu (the glass sidebar moves every title-bar icon but
+// + there: src/providers/glassSidebar/titleActions.ts).
 // With no folder it offers Open Folder… and, under "Or see a finished data
 // model first:", Open an Example… — a start button that posts `start` /
 // `example` to the host, which opens the example draft. Proves the button
@@ -15,6 +16,7 @@ import path from 'node:path';
 
 import { DRAFT, chooseExample, waitForDraft } from '../lib/draft.mjs';
 import { story } from '../lib/story.mjs';
+import { glass } from '../lib/vscode.mjs';
 
 const OPEN_EXAMPLE = `[...doc.querySelectorAll('[data-action="start"][data-start="example"]')].find(b => b.offsetParent)`;
 
@@ -35,16 +37,25 @@ export default story({
       s.expect(!title.includes(' — '), `expected an empty window, but the title is "${title}"`);
     });
 
-    const PLAY = s.sel.viewAction('Watch the Tour');
-    await s.step('When I open the ERD Studio sidebar and press its ▶ button', async () => {
+    const MORE = glass.titleAction('Diagrams: more actions');
+    const TOUR = glass.menuItem('Watch the Tour');
+    await s.step('When I open the ERD Studio sidebar, its … menu has Watch the Tour', async () => {
       await s.ui.openSidebar('ERD Studio');
-      await s.expectVisible(PLAY, { what: 'the ▶ (Watch the Tour) button on the Diagrams view' });
-      await s.wb.highlight(PLAY);
+      const sidebar = await s.ui.glassSidebar();
+      // The section's icons show only while the pointer is on its header.
+      const header = await sidebar.center(`doc.querySelector('.gs-section[data-key="diagrams"] .gs-section__header')`);
+      s.expect(header, 'the sidebar has a Diagrams section');
+      await s.wb.moveToPoint(header);
+      await sidebar.expectVisible(MORE, { what: 'the Diagrams section\'s … button' });
+      await sidebar.click(MORE);
+      await sidebar.expectVisible(TOUR, { what: 'Watch the Tour in the … menu' });
+      await sidebar.highlight(TOUR);
       await s.pause(1200);
       await s.wb.unhighlight();
-      await s.wb.click(PLAY);
+      await sidebar.click(TOUR);
+      sidebar.close();
       await s.ui.waitForActiveTab('ERD Studio Tour');
-    }, { say: 'When I open the ERD Studio sidebar and press its play button.' });
+    }, { say: 'When I open the ERD Studio sidebar, its menu has Watch the Tour.' });
 
     let tour;
     await s.step('Then the tour offers "Open an Example…" to see a finished data model first', async () => {

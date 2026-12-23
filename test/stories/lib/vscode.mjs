@@ -55,6 +55,26 @@ export const sel = {
   walkthroughLink: (text) => `[...document.querySelectorAll('.gettingStartedContainer .getting-started-step.expanded a, .gettingStartedContainer .getting-started-step.expanded .monaco-button')].find(a => a.textContent.trim() === ${q(text)})`,
 };
 
+/**
+ * The glass sidebar's elements (ERD Studio's default side bar, a webview:
+ * src/providers/glassSidebar/html.ts), as expressions for the page
+ * `ui.glassSidebar()` resolves. `sel`'s side bar entries see only VS Code's own views.
+ */
+export const glass = {
+  /** A link or button in a section's empty state (the native view's welcome content), by its text. */
+  welcomeLink: (text) => `[...doc.querySelectorAll('.gs-welcome button')].find(b => b.offsetParent && b.textContent.trim() === ${q(text)})`,
+  /** The empty states' buttons (not the inline links), visible ones, by text. */
+  welcomeButtons: `[...doc.querySelectorAll('.gs-welcome .gs-button')].filter(b => b.offsetParent).map(b => b.textContent.trim())`,
+  /** A section's title-bar action (an icon), by its command title. */
+  titleAction: (title) => `[...doc.querySelectorAll('.gs-section__actions .gs-iconbtn')].find(b => (b.getAttribute('aria-label') ?? '').startsWith(${q(title)}))`,
+  /** An item of the open … (or right-click) menu, by its text. */
+  menuItem: (text) => `[...doc.querySelectorAll('.gs-menu__item')].find(b => b.offsetParent && b.textContent.trim().startsWith(${q(text)}))`,
+  /** A row of a section's tree (a diagram, a table), by its label. */
+  row: (label) => `[...doc.querySelectorAll('.gs-row')].find(r => r.offsetParent && (r.querySelector('.gs-row__label')?.textContent ?? '').trim() === ${q(label)})`,
+  /** The labels of a section's visible rows, in order (`diagrams`, `tables`, …). */
+  rows: (section) => `[...doc.querySelectorAll('.gs-row[data-section=${q(section)}]')].filter(r => r.offsetParent).map(r => (r.querySelector('.gs-row__label')?.textContent ?? '').trim())`,
+};
+
 export class VSCodeUI {
   constructor(wb) {
     this.wb = wb;
@@ -104,6 +124,20 @@ export class VSCodeUI {
       return `${own}\n${(await glass.ev(`doc.querySelector('.gs-app')?.innerText`)) ?? ''}`;
     } finally {
       glass.close();
+    }
+  }
+
+  /** The glass sidebar's page, once it shows its sections (`glass` has its elements). Close it when done. */
+  async glassSidebar({ timeout = 20000 } = {}) {
+    const until = Date.now() + timeout;
+    for (;;) {
+      const page = await Webview.findInSidebar(this.wb, sel.sidebar);
+      if (page) {
+        if (await page.ev(`!!doc.querySelector('.gs-section')`).catch(() => false)) return page;
+        page.close();
+      }
+      if (Date.now() > until) throw new Error(`timed out after ${timeout} ms waiting for the ERD Studio sidebar's sections`);
+      await sleep(200);
     }
   }
 
