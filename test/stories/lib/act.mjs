@@ -85,6 +85,13 @@ const KEYS = {
 const RETRYABLE = /closed|CLOSED|not open|Cannot find context|Execution context|Inspected target|Target closed|timed out/;
 
 /**
+ * The page acts as focused while this session is open, though its window stays
+ * behind the app someone is typing in (launch.mjs): VS Code closes a quick pick
+ * whose window loses the focus.
+ */
+const focusPage = (c) => c.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => { /* not a page that takes it */ });
+
+/**
  * The workbench actor. `pace` = { glide, settle } in ms: how long the cursor
  * takes to reach its target and how long to wait after an action.
  */
@@ -110,6 +117,7 @@ export class Workbench {
   async client() {
     if (!this.c || this.c.closed) {
       this.c = await attach(await findTarget(this.port, { match: WORKBENCH, timeoutMs: 60000 }));
+      await focusPage(this.c);
     }
     return this.c;
   }
@@ -338,7 +346,10 @@ export class Webview {
   }
 
   async ev(expr) {
-    if (!this.c || this.c.closed) this.c = await attach(this.target);
+    if (!this.c || this.c.closed) {
+      this.c = await attach(this.target);
+      await focusPage(this.c);
+    }
     return this.c.evaluate(`(() => { const f = document.querySelector('iframe#active-frame'); const doc = f?.contentDocument; const win = f?.contentWindow;
       if (!doc) return null; return (${expr}); })()`);
   }

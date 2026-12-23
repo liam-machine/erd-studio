@@ -21,6 +21,7 @@ test/stories/
 │   ├── vscode.mjs          ← VS Code DOM selectors and helpers (sidebar, quick pick, palette, tabs)
 │   ├── act.mjs             ← the actor: cursor, click, press, type, waitFor, highlight; webviews
 │   ├── launch.mjs          ← build, stage the extension, launch an isolated VS Code, kill it
+│   ├── keep-focus.jxa.js   ← macOS: hands the focus back when a story's window takes it
 │   ├── cdp.mjs             ← a dependency-free Chrome DevTools Protocol client
 │   ├── recorder.mjs        ← films the window over CDP (screenshots, ~15 fps)
 │   ├── video.mjs           ← frames + step captions → MP4 (ffmpeg, libass)
@@ -143,6 +144,11 @@ A window opens on your screen while it runs (Extension Development Host,
 1440×900). It is a separate instance with its own profile: your own VS Code
 windows, settings and extensions are never touched. It can sit behind other
 windows; it keeps painting.
+
+On macOS the window opens in the background (`open -g`), and
+`lib/keep-focus.jxa.js` hands the focus straight back when VS Code takes it, so
+you can type in another app during a run. A flash of about 0.1 s remains as a
+window opens. Clicking a story's window hands the focus back too.
 
 VS Code: `$VSCODE_PATH`, else `/Applications/Visual Studio Code.app` on macOS,
 `/usr/share/code/code` or `/opt/vscode/code` on Linux (the Electron binary, not

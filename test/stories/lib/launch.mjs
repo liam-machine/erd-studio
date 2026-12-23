@@ -18,6 +18,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WORKBENCH, attach, findTarget } from './cdp.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+/** Hands the focus back when a story's window takes it (macOS). */
+const KEEP_FOCUS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'keep-focus.jxa.js');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The window every story is filmed at (CSS pixels). */
@@ -86,9 +88,10 @@ export function shortTempDir(prefix = 'erds-') {
  * `--remote-debugging-port=0`): Chromium writes it to `<ud>/DevToolsActivePort`
  * and prints "DevTools listening on ws://127.0.0.1:<port>/…" to its output.
  * Either way the port belongs to this process, never to another window that
- * happened to take a port picked in advance.
+ * happened to take a port picked in advance. `viaOpen`: `proc` is macOS's
+ * `open`, not VS Code itself.
  */
-export async function boundPort({ ud, logFile, proc, timeoutMs = 90000 }) {
+export async function boundPort({ ud, logFile, proc, viaOpen = false, timeoutMs = 90000 }) {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
     try {
@@ -99,7 +102,8 @@ export async function boundPort({ ud, logFile, proc, timeoutMs = 90000 }) {
       const m = /DevTools listening on ws:\/\/[^:/\s]+:(\d+)\//.exec(fs.readFileSync(logFile, 'utf8'));
       if (m) return Number(m[1]);
     } catch { /* no output yet */ }
-    if (proc.exitCode !== null) throw new Error(`VS Code exited (code ${proc.exitCode}) before it opened a CDP port`);
+    // `open` exits (0) as soon as it has started the app; anything else is a failed launch.
+    if (proc.exitCode !== null && !(viaOpen && proc.exitCode === 0)) throw new Error(`${viaOpen ? '`open` failed' : 'VS Code exited'} (code ${proc.exitCode}) before it opened a CDP port`);
     await sleep(200);
   }
   throw new Error('VS Code never opened a CDP port');
@@ -215,12 +219,29 @@ export async function launchVSCode({ extDir, folder, root, settings = {}, env: s
   for (const k of Object.keys(env)) if (k === 'ELECTRON_RUN_AS_NODE' || k.startsWith('VSCODE_') && k !== 'VSCODE_PATH') delete env[k];
 
   const out = fs.openSync(logFile, 'a');
-  const proc = spawn(findCode(), args, { env, stdio: ['ignore', out, out], detached: process.platform !== 'win32' });
+  const code = findCode();
+  const bundle = process.platform === 'darwin' ? /^(.*\.app)\/Contents\//.exec(code)?.[1] : undefined;
+  let proc;
+  if (bundle) {
+    // In the background, so a run never takes the keyboard from whoever is typing: the binary
+    // itself always comes to the front, `open -g` does not. What VS Code brings to the front
+    // later on its own (its window showing, a folder opening) keep-focus.jxa.js hands back.
+    await keepFocus(ud, bundle);
+    // `open` passes no environment on, so what the window needs is named.
+    const pass = { HOME: home, PATH: env.PATH, LANG: env.LANG, ...storyEnv };
+    proc = spawn('open', [
+      '-g', '-n', '-a', bundle, '--stdout', logFile, '--stderr', logFile,
+      ...Object.entries(pass).filter(([, v]) => v !== undefined).flatMap(([k, v]) => ['--env', `${k}=${v}`]),
+      '--args', ...args,
+    ], { env, stdio: ['ignore', out, out] });
+  } else {
+    proc = spawn(code, args, { env, stdio: ['ignore', out, out], detached: process.platform !== 'win32' });
+  }
   proc.unref();
   const handle = { port: undefined, root, ud, home, proc, logFile, kill: () => killByProfile(ud) };
 
   try {
-    handle.port = await boundPort({ ud, logFile, proc });
+    handle.port = await boundPort({ ud, logFile, proc, viaOpen: !!bundle });
     const target = await findTarget(handle.port, { match: WORKBENCH, timeoutMs: 90000 });
     const wb = await attach(target);
     const until = Date.now() + 60000;
@@ -234,6 +255,15 @@ export async function launchVSCode({ extDir, folder, root, settings = {}, env: s
     throw new Error(`VS Code did not start${handle.port ? ` on :${handle.port}` : ''} (${err.message}). Its output is in ${logFile}`);
   }
   return handle;
+}
+
+/** Start keep-focus.jxa.js for the profile `ud` and wait (briefly) until it watches; a run goes on without it. */
+async function keepFocus(ud, bundle) {
+  const id = spawnSync('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], { encoding: 'utf8' }).stdout.trim();
+  const p = spawn('osascript', ['-l', 'JavaScript', KEEP_FOCUS, ud, id], { stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+  await Promise.race([new Promise((r) => { p.stdout.once('data', r); p.once('exit', r); p.once('error', r); }), sleep(5000)]);
+  p.stdout.destroy();
+  p.unref();
 }
 
 /** Kill every process started with this profile (main, renderers, extension host). */
