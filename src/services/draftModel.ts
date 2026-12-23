@@ -82,11 +82,12 @@ export const KEEP_THIS_EXAMPLE = 'Keep This Example';
 export const SAVE_THIS_EXAMPLE = 'Save This Example…';
 
 /**
- * The coffee-shop example's lead in a folder (#328): the way to the user's
- * own model, named by its button. An example is someone else's tables; none
- * of the first runs shown one kept it, so the banner says where theirs comes from.
+ * An example's detail line: nothing is saved, and the next step is the user's
+ * own model (#328). An example is someone else's tables; none of the first
+ * runs shown one kept it, so Keep This Example is in the banner's … menu.
  */
-export const EXAMPLE_IMPORT_LEAD = `${IMPORT_GUIDE_LABEL} brings in your own: SQL scripts, DBML, Power BI and more.`;
+export const EXAMPLE_NOT_SAVED = 'Not saved. Bring in your own model when you are ready.';
+export const EXAMPLE_NOT_SAVED_NO_FOLDER = 'Not saved. Open your folder when you are ready to bring in your own model.';
 
 /** The notice a redrawn draft carries (Keep found the files changed since it was drawn, §5.1). */
 export const DRAFT_REDRAWN_NOTICE = 'Your ERD Studio files changed, so the draft was redrawn. Check it and keep it again.';
@@ -156,7 +157,7 @@ function draftWhat(input: DraftHeadlineInput): string {
     case 'semanticModel': return input.origin ? `Draft ${input.origin}` : 'Draft from your semantic model';
     case 'dbml': return input.origin ? `Draft ${input.origin}` : `Draft from ${input.fileName ?? 'your DBML file'}`;
     case 'dbt': return input.folder ? `Draft from your dbt models in ${input.folder}` : 'Draft from your dbt models';
-    case 'example': return 'Example: a coffee-shop star schema';
+    case 'example': return 'Example: coffee shop';
     case 'exampleProject': return `Example: ${input.title ?? 'a data model'}`;
   }
 }
@@ -167,8 +168,9 @@ export function draftFrom(input: DraftHeadlineInput): string | undefined {
   return what.startsWith('Draft from ') ? what.slice('Draft '.length) : undefined;
 }
 
-/** `<what> · <n> tables, <m> relationships · not saved` (§2.1). */
+/** `<what> · <n> tables, <m> relationships · not saved` (§2.1). An example is only its name: its detail line says it is not saved, and the canvas counts its tables. */
 export function draftHeadline(input: DraftHeadlineInput): string {
+  if (input.source === 'example' || input.source === 'exampleProject') return draftWhat(input);
   const counts = `${countOrNo(input.tables, 'table')}, ${countOrNo(input.relationships, 'relationship')}`;
   return `${draftWhat(input)} · ${counts} · not saved`;
 }
@@ -186,9 +188,7 @@ export interface DraftDetailInput {
   changedTables?: number;
   /** dbt over the cap: drawn of available. */
   cap?: { drawn: number; available: number };
-  /** The coffee shop with no folder open. */
-  noFolderExample?: boolean;
-  /** The coffee shop in a folder: the import leads, and Keep is named by its own label. */
+  /** The coffee shop in a folder: this is its Keep item's own line (`keepDetail`), under Keep This Example. */
   example?: boolean;
   /** A bundled example project (Save This Example…), with the project's table count when the diagram shows fewer. */
   exampleProject?: { shown: number; total?: number };
@@ -196,18 +196,16 @@ export interface DraftDetailInput {
 
 /** The banner's detail line (§2.1). */
 export function draftDetail(input: DraftDetailInput): string {
-  if (input.noFolderExample) return 'Open a folder to keep a copy of it.';
   if (input.exampleProject) {
     const { shown, total } = input.exampleProject;
     const part = total !== undefined && total > shown ? ` This diagram shows ${thousands(shown)} of its ${count(total, 'table')}.` : '';
-    return `${SAVE_THIS_EXAMPLE} copies it to a folder of its own and opens it there.${part}`;
+    return `Not saved. ${SAVE_THIS_EXAMPLE} copies it to a folder of its own and opens it there.${part}`;
   }
   const parts: string[] = [];
-  if (input.example) parts.push(EXAMPLE_IMPORT_LEAD);
   if (input.keep) {
     const { name, layerLabel, diagramFile } = input.keep;
     parts.push(input.example
-      ? `${KEEP_THIS_EXAMPLE} saves this one as ${name} in the ${layerLabel} layer (${diagramFile}).`
+      ? `Saves it in this folder, as ${name} in the ${layerLabel} layer.`
       : `Keep saves it as ${name} in the ${layerLabel} layer (${diagramFile}).`);
   }
   const reused = input.reusedTables ?? 0;
@@ -498,18 +496,18 @@ const IMPORT_SOURCE_DRAFT: Readonly<Record<ImportPlanDraftInput['importSource'],
 /**
  * The banner for a coffee-shop example: without a folder, Open Folder…; in
  * one, Import Your Data Model… leads toward the user's own model (#328), with
- * New Diagram… beside it, Keep This Example as the quiet button and Import… in
- * More ways to start ▾.
+ * New Diagram… beside it, and Keep This Example (`keepDetail`: where it saves)
+ * and Import… in the … menu.
  */
-function exampleBanner(headline: string, detail: string, hasFolder: boolean, notice?: string): { banner: DraftBanner; otherStarts: DraftOtherStartItem[] } {
+function exampleBanner(headline: string, keepDetail: string, hasFolder: boolean, notice?: string): { banner: DraftBanner; otherStarts: DraftOtherStartItem[] } {
   if (!hasFolder) {
     return {
-      banner: { headline, detail, primary: 'openFolder', changeOptions: false, shownStarts: [], ...(notice ? { notice } : {}) },
+      banner: { headline, detail: EXAMPLE_NOT_SAVED_NO_FOLDER, primary: 'openFolder', changeOptions: false, shownStarts: [], ...(notice ? { notice } : {}) },
       otherStarts: otherStartItems(['openFolder']),
     };
   }
   return {
-    banner: { headline, detail, keepLabel: KEEP_THIS_EXAMPLE, primary: 'guide', changeOptions: false, shownStarts: ['blank'], ...(notice ? { notice } : {}) },
+    banner: { headline, detail: EXAMPLE_NOT_SAVED, keepLabel: KEEP_THIS_EXAMPLE, keepDetail, primary: 'guide', changeOptions: false, shownStarts: ['blank'], ...(notice ? { notice } : {}) },
     otherStarts: otherStartItems(['blank', 'guide', 'import']),
   };
 }
@@ -1015,7 +1013,7 @@ export async function draftFromExampleProject(input: ExampleProjectDraftInput): 
     notes: 0,
     leftOut: 0,
   };
-  const shown: DraftOtherStart[] = input.hasFolder ? ['blank', 'guide'] : ['openFolder'];
+  const starts: DraftOtherStart[] = input.hasFolder ? ['blank', 'guide'] : ['openFolder'];
   return {
     id: newDraftId('exampleProject'),
     source: 'exampleProject',
@@ -1026,9 +1024,9 @@ export async function draftFromExampleProject(input: ExampleProjectDraftInput): 
       keepLabel: SAVE_THIS_EXAMPLE,
       primary: 'keep',
       changeOptions: false,
-      shownStarts: shown,
+      shownStarts: [starts[0]],
     },
-    otherStarts: otherStartItems(shown),
+    otherStarts: otherStartItems(starts),
     scopes: input.scopes,
     summary,
     display,
@@ -1098,9 +1096,5 @@ export async function exampleDbmlDraft(input: ExampleDbmlDraftInput): Promise<Dr
     changeOptions: false,
     ...(input.scopes ? { scopes: input.scopes } : {}),
   });
-  return {
-    ...built,
-    banner: { ...built.banner, detail: draftDetail({ noFolderExample: true }) },
-    keep: { writer: 'none' },
-  };
+  return { ...built, keep: { writer: 'none' } };
 }

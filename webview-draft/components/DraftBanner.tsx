@@ -4,13 +4,15 @@
  * Change options… link, the notes count with Show details and the Show
  * Import Report link (an import's draft), the switcher,
  * and the buttons — exactly one primary (`banner.primary`), the starts the
- * banner shows beside it, Keep as a quiet button when it is not the primary,
- * More ways to start ▾ for the rest, and Discard.
+ * banner shows beside it, More ways to start ▾ for the rest, and Discard. An
+ * example's banner is one line, with its switcher, Keep and Discard in a …
+ * menu ({@link ExampleMenu}).
  */
 
 import type { DraftOtherStart, DraftView } from '../../src/types/draft';
 import { ScopeSwitcher } from './ScopeSwitcher';
 import { OtherStartsMenu } from './OtherStartsMenu';
+import { ExampleMenu } from './ExampleMenu';
 import { CHANGE_OPTIONS, DISCARD, SHOW_DETAILS, SHOW_IMPORT_REPORT, notesLine } from '../lib/wording';
 import { GUIDE_TARGETS } from '../../src/types/onboardingGuide';
 
@@ -37,7 +39,7 @@ export function DraftBanner({
 }: DraftBannerProps) {
   const { banner, otherStarts, summary } = view;
   const labelOf = (id: DraftOtherStart) => otherStarts.find((s) => s.id === id)?.label;
-  const keepable = banner.keepLabel !== undefined;
+  const example = view.source === 'example' || view.source === 'exampleProject';
   const primaryIsKeep = banner.primary === 'keep';
   const primaryStart = primaryIsKeep ? undefined : (banner.primary as DraftOtherStart);
   const primaryLabel = primaryIsKeep ? banner.keepLabel : labelOf(primaryStart as DraftOtherStart);
@@ -48,10 +50,24 @@ export function DraftBanner({
   const counts = notesLine(summary.notes, summary.leftOut);
   const hasDetails = view.details.length > 0;
   const importReport = banner.importReport === true;
-  const showSecondLine = banner.changeOptions || counts !== '' || hasDetails || importReport;
+  // An example is one line: there is nothing about it to review before keeping.
+  const showSecondLine = !example && (banner.changeOptions || counts !== '' || hasDetails || importReport);
+
+  const shownStarts = shown.map((id) => (
+    <button
+      key={id}
+      type="button"
+      className="draft-button draft-button--secondary"
+      data-guide={id === 'guide' ? GUIDE_TARGETS.draftGuideStart : undefined}
+      disabled={busy}
+      onClick={() => onOtherStart(id)}
+    >
+      {labelOf(id)}
+    </button>
+  ));
 
   return (
-    <header className="draft-banner">
+    <header className={`draft-banner${example ? ' draft-banner--example' : ''}`}>
       <div className="draft-banner__text" data-guide={GUIDE_TARGETS.draftBanner}>
         <h1 className="draft-banner__headline">{banner.headline}</h1>
         <p className="draft-banner__detail">{banner.detail}</p>
@@ -84,9 +100,10 @@ export function DraftBanner({
         {notice && <p className="draft-banner__notice" role="status">{notice}</p>}
       </div>
       <div className="draft-banner__controls">
-        {view.scopes && <ScopeSwitcher scopes={view.scopes} disabled={busy} onScope={onScope} />}
+        {view.scopes && !example && <ScopeSwitcher scopes={view.scopes} disabled={busy} onScope={onScope} />}
         <div className="draft-banner__actions">
           {status && <span className="draft-banner__status" role="status" aria-live="polite">{status}</span>}
+          {example && shownStarts}
           {primaryLabel !== undefined && (
             <button
               type="button"
@@ -98,27 +115,28 @@ export function DraftBanner({
               {primaryLabel}
             </button>
           )}
-          {shown.map((id) => (
-            <button
-              key={id}
-              type="button"
-              className="draft-button draft-button--secondary"
-              data-guide={id === 'guide' ? GUIDE_TARGETS.draftGuideStart : undefined}
+          {!example && shownStarts}
+          {example ? (
+            <ExampleMenu
+              {...(banner.keepLabel !== undefined && !primaryIsKeep
+                ? { keep: { label: banner.keepLabel, ...(banner.keepDetail ? { detail: banner.keepDetail } : {}) } }
+                : {})}
+              {...(view.scopes ? { scopes: view.scopes } : {})}
+              starts={inMenu}
               disabled={busy}
-              onClick={() => onOtherStart(id)}
-            >
-              {labelOf(id)}
-            </button>
-          ))}
-          {keepable && !primaryIsKeep && (
-            <button type="button" className="draft-button draft-button--quiet" data-guide={GUIDE_TARGETS.draftKeep} disabled={busy} onClick={onKeep}>
-              {banner.keepLabel}
-            </button>
+              onKeep={onKeep}
+              onScope={onScope}
+              onStart={onOtherStart}
+              onDiscard={onDiscard}
+            />
+          ) : (
+            <>
+              <OtherStartsMenu items={inMenu} disabled={busy} onStart={onOtherStart} />
+              <button type="button" className="draft-button draft-button--secondary" disabled={busy} onClick={onDiscard}>
+                {DISCARD}
+              </button>
+            </>
           )}
-          <OtherStartsMenu items={inMenu} disabled={busy} onStart={onOtherStart} />
-          <button type="button" className="draft-button draft-button--secondary" disabled={busy} onClick={onDiscard}>
-            {DISCARD}
-          </button>
         </div>
       </div>
     </header>

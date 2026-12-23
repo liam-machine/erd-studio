@@ -55,6 +55,8 @@ export interface CoachMarkProps {
   prefer?: PlaceOptions['prefer'];
   /** Areas the callout must not cover (the banner's buttons, the toolbar), measured each frame. */
   avoid?: () => GuideRect[];
+  /** Keep the card in this area's bottom-left corner (above its bottom row of controls), whatever the step rings. */
+  corner?: () => GuideRect | null;
   /** Draw the ring around the anchor (off for the sidebar step, whose anchor is the editor's edge). */
   ring?: boolean;
   onBack?: () => void;
@@ -92,7 +94,7 @@ function escapeBelongsElsewhere(target: EventTarget | null, mark: HTMLElement | 
 }
 
 export function CoachMark({
-  stepKey, title, text, note, progress, resolveAnchor, prefer, avoid, ring: showRing = true, onBack, next, buttons = [], skipLabel, onSkip, onEscape, backLabel,
+  stepKey, title, text, note, progress, resolveAnchor, prefer, avoid, corner, ring: showRing = true, onBack, next, buttons = [], skipLabel, onSkip, onEscape, backLabel,
 }: CoachMarkProps) {
   const markRef = useRef<HTMLDivElement>(null);
   const ringRef = useRef<HTMLDivElement>(null);
@@ -100,6 +102,8 @@ export function CoachMark({
   resolveRef.current = resolveAnchor;
   const avoidRef = useRef(avoid);
   avoidRef.current = avoid;
+  const cornerRef = useRef(corner);
+  cornerRef.current = corner;
   const escapeRef = useRef(onEscape);
   escapeRef.current = onEscape;
   const titleId = useId();
@@ -117,7 +121,7 @@ export function CoachMark({
       const viewport = { width: window.innerWidth, height: window.innerHeight };
       const size = { width: mark.offsetWidth, height: mark.offsetHeight };
       const anchor = resolveRef.current();
-      const placed = placeCallout(anchor, size, viewport, { ...(prefer ? { prefer } : {}), avoid: avoidRef.current?.() ?? [] });
+      const placed = placeCallout(anchor, size, viewport, { ...(prefer ? { prefer } : {}), avoid: avoidRef.current?.() ?? [], corner: cornerRef.current?.() ?? null });
       const key = JSON.stringify(placed);
       if (key === last) return;
       last = key;

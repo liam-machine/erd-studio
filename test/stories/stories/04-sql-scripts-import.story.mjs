@@ -13,6 +13,7 @@
 
 import { DRAFT, waitForDraft } from '../lib/draft.mjs';
 import { story } from '../lib/story.mjs';
+import { glass } from '../lib/vscode.mjs';
 
 const TABLES = ['dim_customer', 'dim_product', 'dim_date', 'fct_order_line'];
 const FOUND = 'ERD Studio found CREATE TABLE scripts in this folder';
@@ -85,8 +86,9 @@ export default story({
       }
       await s.expectFile('.erd-studio/main/diagrams/sales.dbml', { contains: "use * from '../relationships/main.dbml'" });
       await s.ui.openSidebar('ERD Studio');
-      await s.expectVisible(s.sel.sidebarRow('fct_order_line'), { what: 'fct_order_line in the Table Library' });
-      await s.wb.highlight(s.sel.sidebarRow('fct_order_line'));
+      const library = await s.ui.glassSidebar();
+      await library.expectVisible(glass.row('fct_order_line'), { what: 'fct_order_line in the Table Library' });
+      await library.highlight(glass.row('fct_order_line'));
       await s.pause(2000);
       await s.wb.unhighlight();
     }, { say: 'And each table, and the relationships, are DBML files in my project.' });

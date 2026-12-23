@@ -85,6 +85,13 @@ const KEYS = {
 const RETRYABLE = /closed|CLOSED|not open|Cannot find context|Execution context|Inspected target|Target closed|timed out/;
 
 /**
+ * The page acts as focused while this session is open, though its window stays
+ * behind the app someone is typing in (launch.mjs): VS Code closes a quick pick
+ * whose window loses the focus.
+ */
+const focusPage = (c) => c.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => { /* not a page that takes it */ });
+
+/**
  * The workbench actor. `pace` = { glide, settle } in ms: how long the cursor
  * takes to reach its target and how long to wait after an action.
  */
@@ -110,6 +117,7 @@ export class Workbench {
   async client() {
     if (!this.c || this.c.closed) {
       this.c = await attach(await findTarget(this.port, { match: WORKBENCH, timeoutMs: 60000 }));
+      await focusPage(this.c);
     }
     return this.c;
   }
@@ -338,7 +346,10 @@ export class Webview {
   }
 
   async ev(expr) {
-    if (!this.c || this.c.closed) this.c = await attach(this.target);
+    if (!this.c || this.c.closed) {
+      this.c = await attach(this.target);
+      await focusPage(this.c);
+    }
     return this.c.evaluate(`(() => { const f = document.querySelector('iframe#active-frame'); const doc = f?.contentDocument; const win = f?.contentWindow;
       if (!doc) return null; return (${expr}); })()`);
   }
@@ -351,6 +362,11 @@ export class Webview {
       if (Date.now() > until) throw new Error(`timed out after ${timeout} ms waiting in the webview for ${what ?? expr}`);
       await sleep(250);
     }
+  }
+
+  /** The element `expr` exists and is visible in the webview (waits). */
+  async expectVisible(expr, { timeout = 20000, what } = {}) {
+    await this.waitFor(`(() => { const el=${expr}; if(!el) return false; const r=el.getBoundingClientRect(); return r.width>0 && r.height>0; })()`, { timeout, what: what ?? expr });
   }
 
   /**

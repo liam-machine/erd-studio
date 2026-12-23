@@ -21,6 +21,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, s
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { keepFocus, killByProfile } from '../../test/stories/lib/launch.mjs';
 import { PORT, sleep } from './driver.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -192,14 +193,7 @@ const pids = () => {
   catch { return []; }
 };
 
-export async function quit() {
-  for (const sig of ['SIGTERM', 'SIGKILL']) {
-    const list = pids();
-    if (!list.length) return;
-    for (const p of list) { try { process.kill(p, sig); } catch {} }
-    for (let i = 0; i < 20 && pids().length; i++) await sleep(150);
-  }
-}
+export async function quit() { killByProfile(`user-data-dir=${UD}`); }
 
 /** Builds the VSIX from this checkout (vsce runs `npm run package`) and installs it into the isolated profile. */
 export function setup() {
@@ -243,10 +237,21 @@ export async function launch(folder, flags = []) {
     // the Explorer without its Outline and Timeline sections: the file tree gets their rows
     sqlite(db, `INSERT INTO ItemTable (key, value) VALUES ('workbench.explorer.views.state.hidden', '${JSON.stringify(EXPLORER_HIDDEN)}')`);
   }
-  const child = spawn(CODE, [`--user-data-dir=${UD}`, `--extensions-dir=${EXT}`, '--use-mock-keychain', `--remote-debugging-port=${PORT}`, `--force-device-scale-factor=${DPR}`,
+  const args = [`--user-data-dir=${UD}`, `--extensions-dir=${EXT}`, '--use-mock-keychain', `--remote-debugging-port=${PORT}`, `--force-device-scale-factor=${DPR}`,
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
     ...flags,
-    '--new-window', folder], { detached: true, stdio: 'ignore', env: windowEnv() });
+    '--new-window', folder];
+  const env = windowEnv();
+  const bundle = process.platform === 'darwin' ? /^(.*\.app)\/Contents\//.exec(CODE)?.[1] : undefined;
+  let child;
+  if (bundle) {
+    // in the background, and the focus handed back when the window takes it, so a take never takes the keyboard
+    // (the profile as pids() looks for it, so quit() ends the watcher too)
+    await keepFocus(`user-data-dir=${UD}`, bundle);
+    child = spawn('open', ['-g', '-n', '-a', bundle, ...Object.entries(env).flatMap(([k, v]) => ['--env', `${k}=${v}`]), '--args', ...args], { detached: true, stdio: 'ignore' });
+  } else {
+    child = spawn(CODE, args, { detached: true, stdio: 'ignore', env });
+  }
   child.unref();
   for (let i = 0; i < 80; i++) {
     try {

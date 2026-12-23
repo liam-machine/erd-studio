@@ -14,8 +14,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DraftToHost, DraftView } from '../../src/types/draft';
 import {
   GUIDE_LABELS,
-  draftGuideProgress,
   draftGuideSteps,
+  guideProgress,
   guideTargetSelector,
   type GuideStep,
 } from '../../src/types/onboardingGuide';
@@ -48,12 +48,10 @@ function anchorRect(step: GuideStep): GuideRect | null {
   return pickAnchor(rects, { width: window.innerWidth, height: window.innerHeight });
 }
 
-/** The banner, its buttons and switcher included: a callout never covers what the step asks you to press. */
-function bannerRects(): GuideRect[] {
-  const banner = document.querySelector('.draft-banner');
-  if (!banner) return [];
-  const r = banner.getBoundingClientRect();
-  return r.width > 0 || r.height > 0 ? [{ left: r.left, top: r.top, width: r.width, height: r.height }] : [];
+/** The canvas: the card sits in its bottom-left corner, so it never hangs over the banner or the middle of the diagram. */
+function canvasRect(): GuideRect | null {
+  const r = document.querySelector('.draft-canvas')?.getBoundingClientRect();
+  return r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
 }
 
 export function DraftGuide({ view, nothingFound, semanticDir, resumed, hidden, post, onPress, onEnd }: DraftGuideProps) {
@@ -81,9 +79,9 @@ export function DraftGuide({ view, nothingFound, semanticDir, resumed, hidden, p
       stepKey={step.id}
       title={step.title}
       text={step.text}
-      progress={draftGuideProgress(at, steps.length)}
+      progress={guideProgress(at, steps.length)}
       resolveAnchor={() => anchorRect(step)}
-      avoid={bannerRects}
+      corner={canvasRect}
       {...(at > 0 ? { onBack: () => setIndex(at - 1) } : {})}
       next={press
         ? { label: press.label, onClick: () => onPress(press.action), deliberate: true }

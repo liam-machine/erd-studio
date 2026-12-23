@@ -1,9 +1,10 @@
 // The first five minutes, from nothing: ERD Studio installed, no folder open.
 // The empty Diagrams view's one button is Open Folder…; "More ways to start…"
 // is a command link with JSON arguments (command:erdStudio.start?[{"from":"sidebar"}])
-// that opens the other starts in a quick pick: this story proves the argument
-// reaches erdStudio.start in a real VS Code. Open an Example… shows a finished
-// example as a read-only draft (the coffee shop first, an Example switcher
+// that opens the other starts in a quick pick. The glass sidebar's page holds no
+// href (the host looks the link up in package.json's viewsWelcome), so the
+// argument is checked there; story 03 proves one reaches erdStudio.start in a real VS Code. Open an Example… shows a finished
+// example as a read-only draft (the coffee shop first, the others in its … menu
 // over the bundled projects); switching to the Medallion lakehouse offers
 // Save This Example…, which copies it to a folder of its own and opens it
 // there, on its gold sales diagram.
@@ -11,8 +12,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { DRAFT, chooseScope, waitForDraft } from '../lib/draft.mjs';
+import { DRAFT, chooseExample, waitForDraft } from '../lib/draft.mjs';
+import { REPO } from '../lib/launch.mjs';
 import { story } from '../lib/story.mjs';
+import { glass } from '../lib/vscode.mjs';
 
 export default story({
   id: 'empty-window-opens-an-example',
@@ -38,24 +41,30 @@ export default story({
       await s.ui.openSidebar('ERD Studio');
     });
 
-    const MORE = s.sel.welcomeLink('More ways to start…');
+    let sidebar;
+    const MORE = glass.welcomeLink('More ways to start…');
     await s.step('It offers "Open Folder…", and "More ways to start…"', async () => {
-      await s.expectVisible(MORE, { what: 'the "More ways to start…" link' });
+      sidebar = await s.ui.glassSidebar();
+      await sidebar.expectVisible(MORE, { what: 'the "More ways to start…" link' });
       // No folder, no suggestion: Open Folder… is the one button, the other starts a link beside it.
-      s.assert.deepEqual(await s.wb.ev(s.sel.welcomeButtons), ['Open Folder…'], 'Open Folder… should be the one button in an empty window');
-      const href = await s.wb.ev(`${MORE}.getAttribute('href') ?? ''`);
+      s.assert.deepEqual(await sidebar.ev(glass.welcomeButtons), ['Open Folder…'], 'Open Folder… should be the one button in an empty window');
+      const { contributes } = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
+      const welcome = contributes.viewsWelcome.map((w) => w.contents).filter((c) => c.includes('(command:workbench.action.files.openFolder)') && c.includes('[More ways to start…]'));
+      s.assert.equal(welcome.length, 1, 'one empty state offers Open Folder… and More ways to start…');
+      const href = /\[More ways to start…\]\(([^)]*)\)/.exec(welcome[0])[1];
       s.assert.deepEqual(
         JSON.parse(decodeURIComponent(href.replace(/^command:erdStudio\.start\?/, ''))),
         [{ from: 'sidebar' }],
         `the link should run erdStudio.start from the sidebar, but its href is ${href}`,
       );
-      await s.wb.highlight(MORE);
+      await sidebar.highlight(MORE);
       await s.pause(1200);
       await s.wb.unhighlight();
     });
 
     await s.step('I click it, and choose "Open an Example…"', async () => {
-      await s.wb.click(MORE);
+      await sidebar.click(MORE);
+      sidebar.close();
       const pick = await s.ui.waitForQuickPick({ title: 'More ways to start' });
       s.expect(pick.items.includes('Open an Example…'), `the quick pick should offer Open an Example…: ${pick.items.join(' | ')}`);
       await s.wb.highlight(s.sel.quickPickRow('Open an Example…'));
@@ -67,8 +76,8 @@ export default story({
     let draft;
     await s.step('A finished example opens, and I can switch to others', async () => {
       draft = await waitForDraft(s, 'Example: Coffee shop');
-      s.assert.equal(await draft.page.ev(DRAFT.scopeLabel), 'Example');
-      s.expect(draft.scopes.some((o) => o.startsWith('Medallion lakehouse')), `the switcher should offer Medallion lakehouse: ${draft.scopes.join(' | ')}`);
+      s.assert.equal(draft.headline, 'Example: coffee shop');
+      s.assert.deepEqual(draft.buttons, ['Open Folder…', '…'], 'one button, and the … menu');
       s.assert.deepEqual(draft.primary, ['Open Folder…'], 'with no folder open, Open Folder… is the draft\'s primary');
       await s.wb.highlight(s.sel.activeEditor);
       await s.pause(1500);
@@ -76,7 +85,7 @@ export default story({
     }, { say: 'A finished example opens, a coffee shop. And I can switch to others.' });
 
     await s.step('I switch to "Medallion lakehouse"', async () => {
-      await chooseScope(s, draft.page, 'Medallion lakehouse');
+      await chooseExample(s, draft.page, 'Medallion lakehouse');
       await s.ui.waitForActiveTab('Example: Medallion lakehouse', { timeout: 45000 });
       draft.page.close();
       draft = await waitForDraft(s, 'Example: Medallion lakehouse');

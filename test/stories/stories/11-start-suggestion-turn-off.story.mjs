@@ -12,6 +12,7 @@
 
 import { sleep } from '../lib/act.mjs';
 import { story } from '../lib/story.mjs';
+import { glass } from '../lib/vscode.mjs';
 
 const FOUND = 'ERD Studio found CREATE TABLE scripts in this folder';
 const OFF = 'Start suggestions are off for this folder.';
@@ -51,7 +52,8 @@ export default story({
       await s.ui.reloadWindow();
       // The folder still suggests the import (the sidebar says what it holds, under Import Your Data Model…): only the popup is off.
       await s.ui.openSidebar('ERD Studio');
-      await s.expectVisible(s.sel.welcomeLink('Import Your Data Model…'), { what: 'the sidebar\'s "Import Your Data Model…" button' });
+      const sidebar = await s.ui.glassSidebar();
+      await sidebar.expectVisible(glass.welcomeLink('Import Your Data Model…'), { what: 'the sidebar\'s "Import Your Data Model…" button' });
       // The look at the folder has finished: the empty view names what it found.
       await s.eventually(async () => (await s.ui.sidebarText()).includes('This folder has CREATE TABLE scripts.'), { message: 'the sidebar never said the folder has CREATE TABLE scripts' });
       // The popup comes right after that look; give it time to (wrongly) show.

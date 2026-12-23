@@ -17,7 +17,10 @@ export interface GuideSize {
   height: number;
 }
 
-export type CalloutSide = 'below' | 'above' | 'right' | 'left' | 'centre';
+export type CalloutSide = 'below' | 'above' | 'right' | 'left' | 'corner' | 'centre';
+
+/** A side of the anchor, with an arrow at it. */
+type AnchoredSide = Exclude<CalloutSide, 'corner' | 'centre'>;
 
 export interface CalloutPlacement {
   side: CalloutSide;
@@ -36,13 +39,15 @@ export interface PlaceOptions {
   /** Space kept from the page's edges. */
   margin?: number;
   /** Try this side first (the sidebar step points left from the canvas's edge: `right`). */
-  prefer?: Exclude<CalloutSide, 'centre'>;
+  prefer?: AnchoredSide;
   /**
    * Areas the callout must not cover (the draft's banner, the canvas's
    * toolbar): a side that would is moved clear of them, and counts as fitting
    * only if it still fits the page.
    */
   avoid?: readonly GuideRect[];
+  /** Sit in this area's bottom-left corner instead, the anchor only ringed. */
+  corner?: GuideRect | null;
 }
 
 function overlaps(a: GuideRect, b: GuideRect): boolean {
@@ -51,6 +56,12 @@ function overlaps(a: GuideRect, b: GuideRect): boolean {
 
 const RING_PAD = 4;
 const ARROW_INSET = 16;
+/** A corner card's space from the area's left edge, and from its bottom: clear of the legend button and the counts. */
+const CORNER_INSET = 16;
+const CORNER_BOTTOM = 64;
+
+const ringAround = (a: GuideRect): GuideRect =>
+  ({ left: a.left - RING_PAD, top: a.top - RING_PAD, width: a.width + RING_PAD * 2, height: a.height + RING_PAD * 2 });
 
 const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), Math.max(min, max));
 
@@ -78,6 +89,16 @@ export function placeCallout(anchor: GuideRect | null | undefined, size: GuideSi
   const margin = options.margin ?? 8;
   const maxX = viewport.width - size.width - margin;
   const maxY = viewport.height - size.height - margin;
+  if (options.corner) {
+    const { left, top, height } = options.corner;
+    return {
+      side: 'corner',
+      x: Math.round(clamp(left + CORNER_INSET, margin, maxX)),
+      y: Math.round(clamp(top + height - size.height - CORNER_BOTTOM, margin, maxY)),
+      arrow: 0,
+      ...(isUsableAnchor(anchor, viewport) ? { ring: ringAround(anchor) } : {}),
+    };
+  }
   if (!isUsableAnchor(anchor, viewport)) {
     return {
       side: 'centre',
@@ -89,13 +110,13 @@ export function placeCallout(anchor: GuideRect | null | undefined, size: GuideSi
   const a = anchor;
   const cx = a.left + a.width / 2;
   const cy = a.top + a.height / 2;
-  const candidates: Record<Exclude<CalloutSide, 'centre'>, { x: number; y: number; fits: boolean }> = {
+  const candidates: Record<AnchoredSide, { x: number; y: number; fits: boolean }> = {
     below: { x: cx - size.width / 2, y: a.top + a.height + gap, fits: a.top + a.height + gap + size.height <= viewport.height - margin },
     above: { x: cx - size.width / 2, y: a.top - gap - size.height, fits: a.top - gap - size.height >= margin },
     right: { x: a.left + a.width + gap, y: cy - size.height / 2, fits: a.left + a.width + gap + size.width <= viewport.width - margin },
     left: { x: a.left - gap - size.width, y: cy - size.height / 2, fits: a.left - gap - size.width >= margin },
   };
-  const order: Array<Exclude<CalloutSide, 'centre'>> = options.prefer === 'right'
+  const order: Array<AnchoredSide> = options.prefer === 'right'
     ? ['right', 'below', 'above', 'left']
     : options.prefer === 'left'
       ? ['left', 'below', 'above', 'right']
@@ -131,6 +152,6 @@ export function placeCallout(anchor: GuideRect | null | undefined, size: GuideSi
     x,
     y,
     arrow,
-    ring: { left: a.left - RING_PAD, top: a.top - RING_PAD, width: a.width + RING_PAD * 2, height: a.height + RING_PAD * 2 },
+    ring: ringAround(a),
   };
 }

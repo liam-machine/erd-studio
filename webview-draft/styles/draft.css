@@ -167,6 +167,20 @@ body,
   color: var(--text-tertiary);
 }
 
+/* An example: its name and the one sentence on one line, while there is room. */
+.draft-banner--example .draft-banner__text {
+  display: flex;
+  flex: 1 1 360px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-5);
+}
+
+.draft-banner--example .draft-banner__headline,
+.draft-banner--example .draft-banner__detail {
+  margin: 0;
+}
+
 /* The notice: a small warning capsule. The text stays full strength (the
    theme's warning colour is too faint for text on a light theme); the dot
    carries the colour. */
@@ -298,18 +312,6 @@ body,
 
 .draft-button--secondary {
   background: var(--control-fill);
-  color: var(--text-primary);
-}
-
-/* Keep, when it is not the primary: no fill until hovered. */
-.draft-button--quiet {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-secondary);
-}
-
-.draft-button--quiet:hover:not(:disabled) {
-  border-color: var(--control-border-hover);
   color: var(--text-primary);
 }
 
@@ -460,6 +462,7 @@ body,
 
 .draft-menu__item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   width: 100%;
   min-height: var(--control-height);
@@ -486,6 +489,48 @@ body,
 
 .draft-menu__item:active {
   background: var(--control-fill-active);
+}
+
+/* The … button. */
+.draft-menu__button--symbol {
+  width: var(--control-height-lg);
+  padding: 0;
+  font-size: var(--text-md);
+}
+
+.draft-menu__entry--divided {
+  margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--glass-divider);
+}
+
+.draft-menu__detail {
+  flex: 1 0 100%;
+  padding-bottom: var(--space-3);
+  max-width: 300px;
+  margin-top: var(--space-1);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Choices unfolded under an item, the one on show ticked. */
+.draft-menu__choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.draft-menu__item--nested {
+  padding-left: var(--space-9);
+}
+
+.draft-menu__item--checked::before {
+  content: '✓';
+  width: 16px;
+  margin-left: -16px;
 }
 
 /* --- Schema panel -------------------------------------------------------- */

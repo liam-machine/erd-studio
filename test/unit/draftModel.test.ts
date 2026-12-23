@@ -191,7 +191,7 @@ describe('the 257-table SQL draft (large)', () => {
 });
 
 describe('the coffee shop', () => {
-  it('in a folder: Import Your Data Model… leads toward the user\'s own model (#328), New Diagram… beside it, Keep This Example is quiet', () => {
+  it('in a folder: Import Your Data Model… leads toward the user\'s own model (#328), New Diagram… beside it, Keep This Example says where it saves', () => {
     const plan = planOf(EXAMPLE_DBML, 'coffee-shop', 'gold');
     const draft = draftFromImportPlan(importInput(plan, {
       importSource: 'example',
@@ -202,16 +202,14 @@ describe('the coffee shop', () => {
     }));
     expect(draft.source).toBe('example');
     expect(draft.title).toBe('Example: Coffee shop');
-    expect(draft.banner.headline).toBe(`Example: a coffee-shop star schema · 6 tables, ${plan.report.relationships} relationships · not saved`);
+    expect(draft.banner.headline).toBe('Example: coffee shop');
     expect(draft.banner.primary).toBe('guide');
     expect(draft.banner.keepLabel).toBe(KEEP_THIS_EXAMPLE);
     expect(draft.banner.shownStarts).toEqual(['blank']);
     // Every start the banner draws is one the draft offers (validateDraftMessage accepts only those).
     expect(draft.otherStarts.map((s) => s.id)).toEqual(['blank', 'guide', 'import']);
-    expect(draft.banner.detail).toBe(
-      'Import Your Data Model… brings in your own: SQL scripts, DBML, Power BI and more. '
-      + 'Keep This Example saves this one as coffee-shop in the Gold layer (.erd-studio/gold/diagrams/coffee-shop.dbml).',
-    );
+    expect(draft.banner.detail).toBe('Not saved. Bring in your own model when you are ready.');
+    expect(draft.banner.keepDetail).toBe('Saves it in this folder, as coffee-shop in the Gold layer.');
     expect(draft.keep).toMatchObject({ writer: 'importDbml', importSource: 'example' });
     expect(draft.summary.tables).toBe(EXAMPLE_COFFEE_SHOP_TABLES);
     noDbtWord(draft);
@@ -223,7 +221,7 @@ describe('the coffee shop', () => {
     expect(draft.keep).toEqual({ writer: 'none' });
     expect(draft.banner.keepLabel).toBeUndefined();
     expect(draft.banner.primary).toBe('openFolder');
-    expect(draft.banner.detail).toBe('Open a folder to keep a copy of it.');
+    expect(draft.banner.detail).toBe('Not saved. Open your folder when you are ready to bring in your own model.');
     expect(draft.otherStarts.map((s) => s.id)).toEqual(['openFolder']);
     expect(draft.summary.tables).toBe(EXAMPLE_COFFEE_SHOP_TABLES);
     expect(draft.display.models).toHaveLength(EXAMPLE_COFFEE_SHOP_TABLES);
@@ -261,10 +259,10 @@ describe('every bundled example project', () => {
     expect(draft.keep).toEqual({ writer: 'exampleProject', exampleId: project.id });
     expect(draft.banner.keepLabel).toBe(SAVE_THIS_EXAMPLE);
     expect(draft.banner.primary).toBe('keep');
-    expect(draft.banner.shownStarts).toEqual(['blank', 'guide']);
+    expect(draft.banner.shownStarts).toEqual(['blank']);
     expect(draft.title).toBe(`Example: ${project.label}`);
-    expect(draft.banner.headline.startsWith(`Example: ${project.label} · `)).toBe(true);
-    expect(draft.banner.detail).toBe('Save This Example… copies it to a folder of its own and opens it there.');
+    expect(draft.banner.headline).toBe(`Example: ${project.label}`);
+    expect(draft.banner.detail).toBe('Not saved. Save This Example… copies it to a folder of its own and opens it there.');
     noDbtWord(draft);
   });
 
@@ -417,7 +415,7 @@ describe('banner strings', () => {
       .toBe('Draft from the semantic model Sales · 12 tables, 11 relationships · not saved');
     expect(draftHeadline({ source: 'dbt', folder: 'marts/finance', tables: 12, relationships: 9 }))
       .toBe('Draft from your dbt models in marts/finance · 12 tables, 9 relationships · not saved');
-    expect(draftHeadline({ source: 'exampleProject', title: 'Data mesh', tables: 31, relationships: 30 })).toBe('Example: Data mesh · 31 tables, 30 relationships · not saved');
+    expect(draftHeadline({ source: 'exampleProject', title: 'Data mesh', tables: 31, relationships: 30 })).toBe('Example: Data mesh');
   });
 
   it('detail: library tables, singular and plural, and the cap', () => {
@@ -427,7 +425,8 @@ describe('banner strings', () => {
     expect(draftDetail({ keep, reusedTables: 3, changedTables: 2 })).toBe(
       'Keep saves it as sales in the Main layer (.erd-studio/main/diagrams/sales.dbml). 3 tables are already in your Table Library and are used as they are. 2 tables in your Table Library gain a relationship.');
     expect(draftDetail({ keep, cap: { drawn: 15, available: 40 } })).toContain(' Drew the 15 best-connected of 40 models; add the rest from the canvas.');
-    expect(draftDetail({ noFolderExample: true })).toBe('Open a folder to keep a copy of it.');
+    // The coffee shop's own Keep line, under Keep This Example in the … menu.
+    expect(draftDetail({ keep, example: true })).toBe('Saves it in this folder, as sales in the Main layer.');
   });
 
   it('a notice is carried on the banner', () => {

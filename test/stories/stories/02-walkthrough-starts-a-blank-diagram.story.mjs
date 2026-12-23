@@ -8,6 +8,7 @@
 // keeps VS Code from opening it on install beside the start suggestion.
 
 import { story } from '../lib/story.mjs';
+import { glass } from '../lib/vscode.mjs';
 
 export default story({
   id: 'walkthrough-starts-a-blank-diagram',
@@ -27,7 +28,9 @@ export default story({
     await s.step('When I open the ERD Studio walkthrough from the Command Palette', async () => {
       // Listed once ERD Studio has started in this window (its \`when\`: never opened on install in a folder).
       await s.ui.openSidebar('ERD Studio');
-      await s.expectVisible(s.sel.welcomeLink('New Diagram…'), { what: 'the empty Diagrams view' });
+      const sidebar = await s.ui.glassSidebar();
+      await sidebar.expectVisible(glass.welcomeLink('New Diagram…'), { what: 'the empty Diagrams view' });
+      sidebar.close();
       await s.ui.runCommand('Welcome: Open Walkthrough', 'Welcome: Open Walkthrough');
       await s.ui.waitForQuickPick();
       await s.ui.pick('Get started with ERD Studio');

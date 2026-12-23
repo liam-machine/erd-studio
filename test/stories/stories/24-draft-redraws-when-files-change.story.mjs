@@ -34,8 +34,9 @@ const TEAMMATE_TABLE = `Table sales.dim_customer {
   created_at timestamptz [not null]
 }
 `;
-const NODE_TEXT = (name) => `([...doc.querySelectorAll('.react-flow__node')].find(n => n.innerText.split('\\n')[0].trim().endsWith(${JSON.stringify(name)}))?.innerText ?? '')`;
-const NODE = (name) => `[...doc.querySelectorAll('.react-flow__node')].find(n => n.innerText.split('\\n')[0].trim().endsWith(${JSON.stringify(name)}))`;
+/** A table on the canvas by the end of its name, without the warehouse name drawn after it ("as dim_customer", a span of its own). */
+const NODE = (name) => `[...doc.querySelectorAll('.react-flow__node')].find(n => [...(n.querySelector('.model-node__name')?.childNodes ?? [])].filter(c => !c.classList?.contains('model-node__model-id')).map(c => c.textContent).join('').trim().endsWith(${JSON.stringify(name)}))`;
+const NODE_TEXT = (name) => `(${NODE(name)}?.innerText ?? '')`;
 
 export default story({
   id: 'draft-redraws-when-files-change',
