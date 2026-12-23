@@ -25,6 +25,7 @@ import { OwnWriteTracker } from '../../src/services/ownWriteTracker';
 import type { ManifestService } from '../../src/services/manifestService';
 import type { YmlParserService } from '../../src/services/ymlParserService';
 import type { TemplateService } from '../../src/services/templateService';
+import { pressDeleteFiles } from './helpers/removalToast';
 
 const TWINS = path.resolve(__dirname, '../../packages/core/test/fixtures/dbml/same-name-two-schemas');
 
@@ -695,22 +696,19 @@ describe('Delete Table File for one table of a pair', () => {
     const canvas = await open('bronze/diagrams/kunden.dbml');
     const bqsTable = read('bronze/tables/bqs/addresse.dbml');
     const bqsDiagram = read('bronze/diagrams/bqs.dbml');
-    let prompt = '';
     let done = '';
-    vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (message: string, ...items: string[]) => {
-      if (items.includes('Delete Table File')) {
-        prompt = message;
-        return 'Delete Table File';
-      }
+    vi.spyOn(vscode.window, 'showInformationMessage').mockImplementation((async (message: string) => {
       if (message.startsWith('Deleted ')) done = message;
       return undefined;
     }) as never);
+    const question = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Delete Table File' as never);
     const r = await canvas.send({ type: 'removeModel', payload: { modelName: 'ccc.addresse' } });
     expect(r.errors).toEqual([]);
-    // The offer is answered after the remove: wait for the delete it starts to finish.
+    await pressDeleteFiles(canvas.panel);
+    // Wait for the delete to finish.
     for (let i = 0; i < 200 && done === ''; i++) await new Promise((resolve) => setTimeout(resolve, 10));
     expect(done).toBe('Deleted bronze/tables/ccc/addresse.dbml');
-    expect(prompt).toContain('Removed "addresse" from this diagram');
+    expect(question.mock.calls[0][0]).toBe('Delete the table file of addresse?');
     expect(fs.existsSync(at('bronze/tables/ccc/addresse.dbml'))).toBe(false);
     expect(read('bronze/tables/bqs/addresse.dbml')).toBe(bqsTable);
     expect(read('bronze/diagrams/bqs.dbml')).toBe(bqsDiagram);

@@ -171,13 +171,14 @@ import type { YmlData } from '../types/ymlData';
 import type { DiscrepancyReport } from '../types/discrepancy';
 import type { DisplaySubjectArea, DisplayRelationship } from '../types/display';
 import type { Rationale, Cardinality, ColumnDef, DesignTable, Meta, Stage } from '../types/semantic';
-import type { CanvasFrame, CanvasNoticeMessage, CanvasVisibilityMessage, CopyDbtCommandMessage, DropTablesMessage, LibraryDragEndedMessage, LibraryDragRelease, LibraryDragReleasedMessage, LibraryDragStartedMessage, RevealRelationshipMessage, RevealTableMessage, SelectTablesMessage, UpdateColumnPayloadColumn, UpdateMetaMessage } from '../types/messages';
+import type { CanvasFrame, CanvasNoticeMessage, CanvasVisibilityMessage, CopyDbtCommandMessage, DropTablesMessage, ItemsRemovedMessage, RemoveItemsMessage, LibraryDragEndedMessage, LibraryDragRelease, LibraryDragReleasedMessage, LibraryDragStartedMessage, RevealRelationshipMessage, RevealTableMessage, SelectTablesMessage, UpdateColumnPayloadColumn, UpdateMetaMessage } from '../types/messages';
 import { GO_TO_TABLE_COMMAND, REVEAL_IN_TABLE_LIBRARY_COMMAND, projectRelativePath } from '../commands/goToTable';
 import { MOVE_TABLE_COMMAND } from '../commands/moveDbml';
 import type { GroundTruth } from '../types/syncPlan';
 import type { NodePosition, Relationship, SemanticTable, TableRelationship, UnifiedSubjectArea } from '../types/semantic';
 import { describeUnsupportedSubjectAreaFormat, detectSubjectAreaFormat } from '../types/semantic';
 import { telemetry } from '../services/telemetryService';
+import { REMOVAL_UNDO_GONE, deleteFilesQuestion, removedMessage } from './removalWording';
 import { handlerFailureKeys, handlerGroupOf, writeFailureFeature, type HandlerGroup } from '../services/runtimeTelemetry';
 import { markRecorded, wasRecorded } from '../services/telemetryOnce';
 import { editFailureTag, newEditCursor, tagEditFailure, type EditCursor } from '../services/editFailureStage';
@@ -856,7 +857,9 @@ import {
   validateSetTableSubtitlePayload,
   validateSubmitFeedbackPayload,
   type AnnotationPositionPayload,
+  validateRemovalId,
   validateRemoveColumnsPayload,
+  validateRemoveItemsPayload,
   validateUpdateColumnsPayload,
 } from './payloadValidation';
 import { sameName } from '../types/naming';
@@ -1143,6 +1146,8 @@ const EDIT_FEATURES: Partial<Record<string, TelemetryFeature>> = {
   updateAnnotation: 'editAnnotation',
   removeAnnotation: 'editAnnotation',
   removeAnnotations: 'editAnnotation',
+  removeItems: 'editModel',
+  undoRemoval: 'editUndo',
   undo: 'editUndo',
   redo: 'editUndo',
 };
@@ -1170,6 +1175,15 @@ interface OpenLoadingSaid {
   readonly readingDbt: boolean;
 }
 
+/** A removal the canvas can undo from its toast. */
+interface Removal {
+  readonly id: number;
+  /** How many edits it was: a mixed selection is one per kind. */
+  readonly steps: number;
+  /** The removed tables whose files are still in the Table Library. */
+  readonly files: ReadonlyArray<string | TableId>;
+}
+
 export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   /**
    * Guard flags to prevent re-sending domain data to the webview when
@@ -1183,6 +1197,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * held: that Cmd+Z is the user's, and is flushed when the hold releases.
    */
   private readonly heldPanels = new Set<string>();
+  /**
+   * The removal each canvas's toast is offering to undo (`itemsRemoved`),
+   * by panel: how many edits it was, and the removed tables whose files can
+   * go too. Forgotten on the diagram's next change, whoever makes it.
+   */
+  private readonly removals = new Map<string, Removal>();
+  private lastRemovalId = 0;
   private readonly undoWhileHeld = new Set<string>();
   /** Panels whose toolbar Undo / Redo command is rewinding the documents (it flushes them itself). */
   private readonly toolbarUndoRedo = new Set<string>();
@@ -3160,7 +3181,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         // window. Once; a further Reload is not watched, so no third notice.
         void askNoReadyAgain('canvas').then((action) => {
           const entry = this.openPanels.get(panelKey);
-          if (!action || entry?.webview !== webviewPanel.webview) return undefined;
+          if (!action || entry?.webview !== panelWebview) return undefined;
           // The canvas opened since (#320): Reload Window would throw it away.
           if (readyWatch.isReady && !entry.crashed) {
             if (action === 'feedback') return vscode.commands.executeCommand('erdStudio.reportBug');
@@ -3176,7 +3197,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         // offers the same two buttons in a notification.
         void askNoReadyRecovery('canvas').then((action) => {
           const entry = this.openPanels.get(panelKey);
-          if (!action || entry?.webview !== webviewPanel.webview) return undefined;
+          if (!action || entry?.webview !== panelWebview) return undefined;
           // The notification cannot be taken down, and the canvas has opened
           // since (#320): Reload would throw a working canvas away, and Send
           // Feedback would report one that "did not open". Reload does
@@ -3205,8 +3226,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 
     // --- Subscriptions (disposed when the panel closes) ---------------------
 
-    const messageSubscription = webviewPanel.webview.onDidReceiveMessage(
-      this.withMessageErrorBoundary(webviewPanel.webview, async (message: unknown) => {
+    const messageSubscription = panelWebview.onDidReceiveMessage(
+      this.withMessageErrorBoundary(panelWebview, async (message: unknown) => {
         if (!isTypedMessage(message)) {
           log.warn('[SemanticEditorProvider] Ignoring webview message without a string "type"');
           return;
@@ -3260,7 +3281,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         if (panel?.activeStage === 'physical' && !NON_MUTATION_TYPES.has(message.type)) {
           telemetry.error('physicalEditDropped');
           log.warn(`[SemanticEditorProvider] Dropped "${message.type}" while viewing physical stage`);
-          this.post(webviewPanel.webview, { type: 'error', payload: { message: PHYSICAL_READ_ONLY_MESSAGE } });
+          this.post(panelWebview, { type: 'error', payload: { message: PHYSICAL_READ_ONLY_MESSAGE } });
           return;
         }
 
@@ -3298,7 +3319,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             {
               // A fresh page (first load, or the crash screen's Reload): not crashed.
               const entry = this.openPanels.get(panelKey);
-              if (entry?.webview === webviewPanel.webview) entry.crashed = false;
+              if (entry?.webview === panelWebview) entry.crashed = false;
             }
             {
               const readyAt = Date.now();
@@ -3309,24 +3330,34 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               // Answer at once, before reading anything: the webview's
               // "Canvas disconnected" timer stops, and it says how many
               // tables are loading while a large diagram is read.
-              const said = await this.postLoading(document, webviewPanel.webview);
+              const said = await this.postLoading(document, panelWebview);
+              // The tab may close at any of these waits (#474): stop then, reading nothing more. That is the
+              // user's doing, not a failure, and `onDidDispose` has ended the span.
+              const stoppedByClose = (): boolean => {
+                if (!this.disposedWebviews.has(panelWebview)) return false;
+                canvasLog.info(`Opening ${document.uri.fsPath} stopped after ${elapsedMs(readyAt)} ms: the tab was closed`);
+                return true;
+              };
+              if (stoppedByClose()) break;
               openSpan.step('reading its files in worker threads');
               // A large DBML diagram's files are parsed in worker threads first; the read below is then served from the caches.
-              const prefetched = await this.prefetchOpen(document, webviewPanel.webview, said);
+              const prefetched = await this.prefetchOpen(document, panelWebview, said);
+              if (stoppedByClose()) break;
               openSpan.step(prefetched ? 'reading the diagram from the readings and posting it' : 'reading the diagram in the extension host and posting it');
               // How to draw the lines, before the diagram: the first routing pass uses the reader's style.
-              this.postLineStyle(webviewPanel.webview);
+              this.postLineStyle(panelWebview);
               // And what the line under each name shows: the first layout sizes the tables with it.
-              this.postTableSubtitle(webviewPanel.webview);
+              this.postTableSubtitle(panelWebview);
               // The first load: its timing and canvas-open telemetry. Like every
               // other load it writes nothing (a diagram just created here aside).
               const timing: Partial<Record<SubjectAreaLoadStep, number>> = {};
-              const posted = await this.sendSubjectAreaData(document, webviewPanel.webview, panelKey, {
+              const posted = await this.sendSubjectAreaData(document, panelWebview, panelKey, {
                 firstLoad: true,
                 timing,
                 // The open moves past dbt's files: what the loading screen says now.
-                afterDbtRead: () => this.postDbtRead(webviewPanel.webview, said, prefetched),
+                afterDbtRead: () => this.postDbtRead(panelWebview, said, prefetched),
               });
+              if (stoppedByClose()) break;
               const loadMs = Date.now() - readyAt;
               const filesRead = this.tableLibraryService.tableFileReads() - readsAtReady;
               openSpan.count('table file(s) read from disk', filesRead);
@@ -3342,32 +3373,32 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               // time before the first step counted as `other`. A load that posted no diagram records nothing.
               if (posted !== undefined) telemetry.canvasLoad(loadMs, filesRead > 0, slowestLoadStep(timing, loadMs));
               const entry = this.openPanels.get(panelKey);
-              if (posted !== undefined && entry?.webview === webviewPanel.webview) {
+              if (posted !== undefined && entry?.webview === panelWebview) {
                 entry.loaded = true;
-                this.flushPendingReveal(document.uri.fsPath, webviewPanel.webview);
+                this.flushPendingReveal(document.uri.fsPath, panelWebview);
                 this.flushPendingTableAction(document.uri.fsPath, panelKey);
                 // The onboarding guide's phase B: the first diagram opened after its
                 // draft part. Taken before the canvas's own offers, so it holds the
                 // window's one prompt and none of them pops over it.
                 const guideStart = this.onboardingGuide?.takeCanvas();
-                if (guideStart) this.post(webviewPanel.webview, { type: 'guideStart', payload: guideStart });
+                if (guideStart) this.post(panelWebview, { type: 'guideStart', payload: guideStart });
                 // The after-import suggestion offer waits for the guide to end on this canvas.
                 if (guideStart) this.guideCanvas = panelKey;
               }
             }
-            void this.offerRelationshipPrompts(document, webviewPanel.webview, panelKey);
+            void this.offerRelationshipPrompts(document, panelWebview, panelKey);
             break;
           case 'requestExistingTables':
-            await this.sendExistingTables(document, webviewPanel.webview);
+            await this.sendExistingTables(document, panelWebview);
             break;
           case 'requestNewRelationshipFiles': {
             // Reads only, so it is allowed on the physical stage too.
             const payloadError = validateRequestNewRelationshipFilesPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
-            this.sendNewRelationshipFiles(document, webviewPanel.webview);
+            this.sendNewRelationshipFiles(document, panelWebview);
             break;
           }
           case 'requestReload':
@@ -3399,7 +3430,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // diagram's folder. The command asks first, and reloads every open canvas once added.
             const payloadError = validateAddDiagramLayerPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
             await vscode.commands.executeCommand('erdStudio.addLayer', { name: tableFolderForSubjectArea(document.uri.fsPath) });
@@ -3410,7 +3441,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // Import DBML on this very file. The command asks before writing.
             const payloadError = validateImportEmbeddedTablesPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
             telemetry.feature('dbmlEmbeddedTablesImport');
@@ -3423,7 +3454,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // is written. Logical only: not in NON_MUTATION_TYPES.
             const payloadError = validateConvertProjectToDbmlPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
             // Not wired: the button never showed (convertInfoShows), so there is nothing to run.
@@ -3442,26 +3473,26 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: unknown }).payload;
             const payloadError = validateOpenNotedFilePayload(payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
-            await this.handleOpenNotedFile(payload as { file: string; line?: number }, webviewPanel.webview, webviewPanel.viewColumn);
+            await this.handleOpenNotedFile(payload as { file: string; line?: number }, panelWebview, webviewPanel.viewColumn);
             break;
           }
           case 'addRelationshipsImports': {
             // A "not shown" note's Add the import: one edit of this diagram, through the edit pipeline.
             const payloadError = validateAddRelationshipsImportsPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
             try {
-              await this.handleAddRelationshipsImports(document, webviewPanel.webview);
+              await this.handleAddRelationshipsImports(document, panelWebview);
             } catch (err) {
               const detail = err instanceof Error ? err.message : String(err);
               if (!(err instanceof EditRefused)) logHandlerFailure(`[SemanticEditorProvider] Adding the relationships imports failed: ${detail}`, err);
               // The same rule as every handler's catch (#319): a refusal keeps its words, anything else is ours.
-              this.postHandlerFailure(webviewPanel.webview, err, { label: 'Failed to add the import', title: 'Adding the import' });
+              this.postHandlerFailure(panelWebview, err, { label: 'Failed to add the import', title: 'Adding the import' });
             }
             break;
           }
@@ -3469,7 +3500,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // A "not shown" note's Reload from disk: the palette command, which also refreshes the sidebar. Writes nothing.
             const payloadError = validateReloadFromDiskPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
             await vscode.commands.executeCommand(RELOAD_FROM_DISK_COMMAND);
@@ -3480,7 +3511,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // that is left, so no domain is re-sent.
             const payloadError = validateDismissManifestHintPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
             await this.context.workspaceState?.update(MANIFEST_HINT_DISMISSED_KEY, true);
@@ -3531,7 +3562,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // the format and the action, and reports its own errors.
             const payloadError = validateExportDiagramPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
             await vscode.commands.executeCommand(EXPORT_DIAGRAM_COMMAND, document.uri);
@@ -3544,23 +3575,23 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             if (payload?.positions) {
               const positionsError = validatePositions(payload.positions) ?? validateUnsavedPositionsFlag(payload.unsaved);
               if (positionsError) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to save positions: ${positionsError}` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to save positions: ${positionsError}` } });
                 break;
               }
               if (payload.unsaved === true) {
                 // The first-open auto layout of a diagram the user did not just make:
                 // what the canvas now draws, held and never written.
-                this.holdAutoLayout(panelKey, webviewPanel.webview, payload.positions);
+                this.holdAutoLayout(panelKey, panelWebview, payload.positions);
                 break;
               }
               const annotations = validateAnnotationPositions(payload.annotations);
               if (typeof annotations === 'string') {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to move annotation: ${annotations}` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to move annotation: ${annotations}` } });
                 break;
               }
               await this.queuePositions(
                 panelKey,
-                (positions, moved) => this.handleUpdatePositions(document, webviewPanel.webview, positions, moved),
+                (positions, moved) => this.handleUpdatePositions(document, panelWebview, positions, moved),
                 payload.positions,
                 annotations,
               );
@@ -3572,7 +3603,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             if (payload) {
               telemetry.feature('addModel');
               await this.queueEdit(panelKey, () =>
-                this.handleAddModel(document, webviewPanel.webview, payload, activeStage));
+                this.handleAddModel(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3580,7 +3611,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelName: string; column: ColumnDef } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleAddColumn(document, webviewPanel.webview, payload, activeStage));
+                this.handleAddColumn(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3588,7 +3619,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelName: string; oldColumnName: string; column: ColumnDef } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleUpdateColumn(document, webviewPanel.webview, payload, activeStage));
+                this.handleUpdateColumn(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3596,7 +3627,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelName: string; columnName: string } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveColumns(document, webviewPanel.webview, { modelName: payload.modelName, columnNames: [payload.columnName] }, activeStage));
+                this.handleRemoveColumns(document, panelWebview, { modelName: payload.modelName, columnNames: [payload.columnName] }, activeStage));
             }
             break;
           }
@@ -3604,33 +3635,33 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: RemoveColumnsMessage['payload'] }).payload;
             const invalid = validateRemoveColumnsPayload(payload);
             if (invalid || !payload) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to remove columns: ${invalid}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to remove columns: ${invalid}` } });
               break;
             }
             await this.queueEdit(panelKey, () =>
-              this.handleRemoveColumns(document, webviewPanel.webview, payload, activeStage));
+              this.handleRemoveColumns(document, panelWebview, payload, activeStage));
             break;
           }
           case 'updateColumns': {
             const payload = (message as { payload?: UpdateColumnsMessage['payload'] }).payload;
             const invalid = validateUpdateColumnsPayload(payload);
             if (invalid || !payload) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to update columns: ${invalid}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to update columns: ${invalid}` } });
               break;
             }
             await this.queueEdit(panelKey, () =>
-              this.handleUpdateColumns(document, webviewPanel.webview, payload, activeStage));
+              this.handleUpdateColumns(document, panelWebview, payload, activeStage));
             break;
           }
           case 'toggleColumnKey': {
             const payload = (message as { payload?: { modelName: string; columnName: string; keyType: 'PK' | 'FK' | 'NK'; value: boolean } }).payload;
             if (payload) {
               if (!isValidKeyType(payload.keyType)) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Unknown key type "${String(payload.keyType)}".` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Unknown key type "${String(payload.keyType)}".` } });
                 break;
               }
               await this.queueEdit(panelKey, () =>
-                this.handleToggleColumnKey(document, webviewPanel.webview, payload, activeStage));
+                this.handleToggleColumnKey(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3638,23 +3669,23 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: AddRelationshipMessage['payload'] }).payload;
             if (payload) {
               if (!isValidCardinality(payload.cardinality)) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to add relationship: unknown cardinality "${String(payload.cardinality)}".` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to add relationship: unknown cardinality "${String(payload.cardinality)}".` } });
                 break;
               }
               if (!isValidRelationshipRole(payload.role)) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: 'Failed to add relationship: the role must be text of at most 60 characters.' } });
+                this.post(panelWebview, { type: 'error', payload: { message: 'Failed to add relationship: the role must be text of at most 60 characters.' } });
                 break;
               }
               // extraPairs first: the other two read every pair once it is valid.
               const linkError = validateExtraPairs(payload.extraPairs, payload) ?? validateRelationshipEnds(payload)
                 ?? validateMarkKey(payload.markKey, payload) ?? validateRelationshipsFileChoice(payload.relationshipsFile);
               if (linkError) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to add relationship: ${linkError}` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to add relationship: ${linkError}` } });
                 break;
               }
               telemetry.feature('addRelationship');
               await this.queueEdit(panelKey, () =>
-                this.handleAddRelationship(document, webviewPanel.webview, payload, activeStage));
+                this.handleAddRelationship(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3662,7 +3693,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { oldName: string; newName: string } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleRenameModel(document, webviewPanel.webview, payload, activeStage));
+                this.handleRenameModel(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3670,7 +3701,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelName: string } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveModel(document, webviewPanel.webview, payload, activeStage));
+                this.remove(document, panelWebview, panelKey, { modelNames: [payload.modelName] }));
             }
             break;
           }
@@ -3678,7 +3709,35 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelNames: string[] } }).payload;
             if (payload && Array.isArray(payload.modelNames) && payload.modelNames.length > 0) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveModels(document, webviewPanel.webview, payload, activeStage));
+                this.remove(document, panelWebview, panelKey, { modelNames: payload.modelNames }));
+            }
+            break;
+          }
+          case 'removeItems': {
+            const payload = (message as { payload?: unknown }).payload;
+            const itemsError = validateRemoveItemsPayload(payload);
+            if (itemsError) {
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to remove the selection: ${itemsError}` } });
+              break;
+            }
+            await this.queueEdit(panelKey, () =>
+              this.remove(document, panelWebview, panelKey, payload as RemoveItemsMessage['payload']));
+            break;
+          }
+          case 'undoRemoval': {
+            const payload = (message as { payload?: unknown }).payload;
+            if (validateRemovalId(payload)) {
+              await this.queueEdit(panelKey, () => this.undoRemoval(document, panelWebview, panelKey, payload.id));
+            }
+            break;
+          }
+          case 'deleteRemovedFiles': {
+            const payload = (message as { payload?: unknown }).payload;
+            const removal = this.removals.get(panelKey);
+            // Not queued: the question waits for an answer, and the delete takes its own turn in the queue.
+            if (validateRemovalId(payload) && removal?.id === payload.id && removal.files.length > 0) {
+              this.removals.delete(panelKey);
+              await this.offerFileDeletion(document, removal.files);
             }
             break;
           }
@@ -3686,7 +3745,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: RelationshipKey }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveRelationship(document, webviewPanel.webview, payload, activeStage));
+                this.remove(document, panelWebview, panelKey, { relationships: [payload] }));
             }
             break;
           }
@@ -3694,7 +3753,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { relationships: RelationshipKey[] } }).payload;
             if (payload && Array.isArray(payload.relationships) && payload.relationships.length > 0) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveRelationships(document, webviewPanel.webview, payload, activeStage));
+                this.remove(document, panelWebview, panelKey, { relationships: payload.relationships }));
             }
             break;
           }
@@ -3702,11 +3761,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { fromModel: string; fromColumn: string; toModel: string; toColumn: string; cardinality: Cardinality } }).payload;
             if (payload) {
               if (!isValidCardinality(payload.cardinality)) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to update relationship: unknown cardinality "${String(payload.cardinality)}".` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to update relationship: unknown cardinality "${String(payload.cardinality)}".` } });
                 break;
               }
               await this.queueEdit(panelKey, () =>
-                this.handleUpdateRelationship(document, webviewPanel.webview, payload, activeStage));
+                this.handleUpdateRelationship(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3714,22 +3773,22 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: EditRelationshipMessage['payload'] }).payload;
             if (payload) {
               if (!isValidCardinality(payload.cardinality)) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to edit relationship: unknown cardinality "${String(payload.cardinality)}".` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to edit relationship: unknown cardinality "${String(payload.cardinality)}".` } });
                 break;
               }
               if (!isValidRelationshipRole(payload.role)) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: 'Failed to edit relationship: the role must be text of at most 60 characters.' } });
+                this.post(panelWebview, { type: 'error', payload: { message: 'Failed to edit relationship: the role must be text of at most 60 characters.' } });
                 break;
               }
               // extraPairs first: the other two read every pair once it is valid.
               const linkError = validateNoRelationshipsFile(payload) ?? validateExtraPairs(payload.extraPairs, payload)
                 ?? validateRelationshipEnds(payload) ?? validateMarkKey(payload.markKey, payload);
               if (linkError) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to edit relationship: ${linkError}` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to edit relationship: ${linkError}` } });
                 break;
               }
               await this.queueEdit(panelKey, () =>
-                this.handleEditRelationship(document, webviewPanel.webview, payload, activeStage));
+                this.handleEditRelationship(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3738,13 +3797,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // A bad name or file path, in the handler's words.
             const payloadError = payload !== undefined ? validateAddExistingModelPayload(payload) : null;
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to add table: ${payloadError}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to add table: ${payloadError}` } });
               break;
             }
             if (payload) {
               telemetry.feature('addModel');
               await this.queueEdit(panelKey, () =>
-                this.handleAddExistingModel(document, webviewPanel.webview, payload, activeStage));
+                this.handleAddExistingModel(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -3753,13 +3812,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: unknown }).payload;
             const payloadError = validateAddExistingModelsPayload(payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to add tables: ${payloadError}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to add tables: ${payloadError}` } });
               break;
             }
             telemetry.feature('addModel');
             const picked = payload as { modelNames: string[]; sourcePaths?: string[] };
             await this.queueEdit(panelKey, () =>
-              this.handleAddExistingModels(document, webviewPanel.webview, picked.modelNames, picked.sourcePaths ? { sourcePaths: picked.sourcePaths } : {}));
+              this.handleAddExistingModels(document, panelWebview, picked.modelNames, picked.sourcePaths ? { sourcePaths: picked.sourcePaths } : {}));
             break;
           }
           case 'dropTables': {
@@ -3768,10 +3827,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: unknown }).payload;
             const payloadError = validateDropTablesPayload(payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to add the dropped tables: ${payloadError}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to add the dropped tables: ${payloadError}` } });
               break;
             }
-            await this.handleDropTables(document, webviewPanel.webview, panelKey, payload as DropTablesMessage['payload']);
+            await this.handleDropTables(document, panelWebview, panelKey, payload as DropTablesMessage['payload']);
             break;
           }
           case 'canvasFrame': {
@@ -3795,10 +3854,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             }
             const payloadError = validateAddModelsFromDbtPayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to add tables from dbt: ${payloadError}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to add tables from dbt: ${payloadError}` } });
               break;
             }
-            await this.handleAddModelsFromDbt(document, webviewPanel.webview, panelKey);
+            await this.handleAddModelsFromDbt(document, panelWebview, panelKey);
             break;
           }
           case 'refreshManifest': {
@@ -3851,7 +3910,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             if (validateWebviewErrorPayload(payload)) {
               for (const code of webviewErrorCodes(payload.kind, payload.area)) telemetry.error(code);
               // A render crash always ends on the crash screen (the page's root boundary).
-              if (payload.kind === 'render') this.markCrashed(panelKey, webviewPanel.webview);
+              if (payload.kind === 'render') this.markCrashed(panelKey, panelWebview);
             } else {
               log.warn('[SemanticEditorProvider] Ignoring a webviewError with an unknown kind or area');
             }
@@ -3883,7 +3942,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // nothing: it opens fields.yml, or an unsaved one holding the starting set.
             const payloadError = validateOpenFieldsFilePayload((message as { payload?: unknown }).payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
             await vscode.commands.executeCommand(CUSTOMISE_FIELDS_COMMAND);
@@ -3894,10 +3953,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as OpenModelFileMessage).payload;
             const payloadError = validateOpenModelFilePayload(payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to open table file: ${payloadError}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to open table file: ${payloadError}` } });
               break;
             }
-            await this.handleOpenModelFile(payload.modelName, webviewPanel.webview, document);
+            await this.handleOpenModelFile(payload.modelName, panelWebview, document);
             break;
           }
           case 'goToTable': {
@@ -3905,7 +3964,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: unknown }).payload;
             const payloadError = validateGoToTablePayload(payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to open Go to Table: ${payloadError}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to open Go to Table: ${payloadError}` } });
               break;
             }
             const query = (payload as { query?: string } | undefined)?.query?.trim();
@@ -3921,10 +3980,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: unknown }).payload;
             const payloadError = validateTableActionPayload(payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
-            await this.handleTableAction(message.type, (payload as { modelName: string }).modelName.trim(), document, webviewPanel.webview);
+            await this.handleTableAction(message.type, (payload as { modelName: string }).modelName.trim(), document, panelWebview);
             break;
           }
           case 'copyDbtCommand': {
@@ -3932,10 +3991,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: unknown }).payload;
             const payloadError = validateCopyDbtCommandPayload(payload);
             if (payloadError) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: payloadError } });
+              this.post(panelWebview, { type: 'error', payload: { message: payloadError } });
               break;
             }
-            await this.handleCopyDbtCommand(document, webviewPanel.webview, payload as CopyDbtCommandMessage['payload']);
+            await this.handleCopyDbtCommand(document, panelWebview, payload as CopyDbtCommandMessage['payload']);
             break;
           }
           // --- Feedback dialog -------------------------------------------
@@ -3948,7 +4007,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as RequestFeedbackContextMessage).payload;
             const validationError = validateRequestFeedbackContextPayload(payload);
             if (validationError) {
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: `Failed to load feedback context: ${validationError}` },
               });
@@ -3956,10 +4015,10 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             }
             telemetry.feature('feedbackOpened');
             try {
-              await this.sendFeedbackContext(webviewPanel.webview, payload);
+              await this.sendFeedbackContext(panelWebview, payload);
             } catch (err) {
               hostErrorLog.record('requestFeedbackContext', err);
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: {
                   message: `Failed to load feedback context: ${err instanceof Error ? err.message : String(err)}`,
@@ -3972,7 +4031,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as AnalyzeFeedbackMessage).payload;
             const validationError = validateAnalyzeFeedbackPayload(payload);
             if (validationError) {
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: `Failed to analyse feedback: ${validationError}` },
               });
@@ -3986,7 +4045,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
                 context: payload.context,
                 userInitiated: payload.trigger === 'user',
               });
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'feedbackAnalysis',
                 payload: { requestId: payload.requestId, ...result },
               });
@@ -3994,7 +4053,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               // analyzeFeedback is documented not to throw; if it ever does,
               // the dialog still needs a reply or its panel spins forever.
               hostErrorLog.record('analyzeFeedback', err);
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'feedbackAnalysis',
                 payload: {
                   requestId: payload.requestId,
@@ -4009,7 +4068,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as SetLineStyleMessage).payload;
             const validationError = validateSetLineStylePayload(payload);
             if (validationError) {
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: `Failed to change the line style: ${validationError}` },
               });
@@ -4023,8 +4082,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               await writeLineStyle(payload.lineStyle);
             } catch (err) {
               hostErrorLog.record('setLineStyle', err);
-              this.postLineStyle(webviewPanel.webview);
-              this.post(webviewPanel.webview, {
+              this.postLineStyle(panelWebview);
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: 'ERD Studio could not save the line style in your settings.' },
               });
@@ -4035,7 +4094,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as SetTableSubtitleMessage).payload;
             const validationError = validateSetTableSubtitlePayload(payload);
             if (validationError) {
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: `Failed to change the line under the table names: ${validationError}` },
               });
@@ -4048,13 +4107,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               await writeTableSubtitle(payload.tableSubtitle);
               // A workspace value outranks the user's: the canvas goes back to it, and says why.
               if (readTableSubtitle() !== payload.tableSubtitle) {
-                this.postTableSubtitle(webviewPanel.webview);
-                this.post(webviewPanel.webview, { type: 'canvasNotice', payload: { message: TABLE_SUBTITLE_WORKSPACE_NOTE } });
+                this.postTableSubtitle(panelWebview);
+                this.post(panelWebview, { type: 'canvasNotice', payload: { message: TABLE_SUBTITLE_WORKSPACE_NOTE } });
               }
             } catch (err) {
               hostErrorLog.record('setTableSubtitle', err);
-              this.postTableSubtitle(webviewPanel.webview);
-              this.post(webviewPanel.webview, {
+              this.postTableSubtitle(panelWebview);
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: 'ERD Studio could not save the line under the table names in your settings.' },
               });
@@ -4065,7 +4124,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as SetFeedbackProviderMessage).payload;
             const validationError = validateSetFeedbackProviderPayload(payload);
             if (validationError) {
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: `Failed to switch the analysis provider: ${validationError}` },
               });
@@ -4077,13 +4136,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               // switch can change whether a tier resolves at all and whether
               // the first request has to be asked for by a click, and the
               // dialog reads both from `capabilities`.
-              await this.sendFeedbackContext(webviewPanel.webview, {
+              await this.sendFeedbackContext(panelWebview, {
                 webviewErrors: payload.webviewErrors,
                 domain: payload.domain,
               });
             } catch (err) {
               hostErrorLog.record('setFeedbackProvider', err);
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: describeProviderWriteFailure(err) },
               });
@@ -4094,14 +4153,14 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as SubmitFeedbackMessage).payload;
             const validationError = validateSubmitFeedbackPayload(payload);
             if (validationError) {
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'feedbackSubmitted',
                 payload: { ok: false, error: validationError },
               });
               break;
             }
             try {
-              const result = await submitFeedback(this.context, payload, payload.domain, { previewedLog: this.feedbackLogShown.get(webviewPanel.webview) });
+              const result = await submitFeedback(this.context, payload, payload.domain, { previewedLog: this.feedbackLogShown.get(panelWebview) });
               // The issue is filed in the user's own browser, so all we can
               // record is that a form was opened; the tracker reconciles it
               // against GitHub later. A comment on an existing thread files
@@ -4118,14 +4177,14 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               }
               // `failure` is host-only; the dialog's message carries the sentence.
               const { ok, commentedOn, error } = result;
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'feedbackSubmitted',
                 payload: { ok, ...(commentedOn !== undefined ? { commentedOn } : {}), ...(error !== undefined ? { error } : {}) },
               });
             } catch (err) {
               // Never the raw exception (#285): it is recorded for the next report.
               hostErrorLog.record('submitFeedback', err);
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'feedbackSubmitted',
                 payload: { ok: false, error: reportNotOpenedMessage(false) },
               });
@@ -4136,17 +4195,17 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as CopyFeedbackReportMessage).payload;
             const validationError = validateCopyFeedbackReportPayload(payload);
             if (validationError) {
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: `Failed to copy the report: ${validationError}` },
               });
               break;
             }
             try {
-              await copyFeedbackReport(this.context, payload, payload.domain, { previewedLog: this.feedbackLogShown.get(webviewPanel.webview) });
+              await copyFeedbackReport(this.context, payload, payload.domain, { previewedLog: this.feedbackLogShown.get(panelWebview) });
             } catch (err) {
               hostErrorLog.record('copyFeedbackReport', err);
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: {
                   message: `Failed to copy the report: ${err instanceof Error ? err.message : String(err)}`,
@@ -4159,7 +4218,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as OpenFeedbackLinkMessage).payload;
             const validationError = validateOpenFeedbackLinkPayload(payload);
             if (validationError) {
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: { message: `Failed to open the link: ${validationError}` },
               });
@@ -4179,7 +4238,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               );
             } catch (err) {
               hostErrorLog.record('openFeedbackLink', err);
-              this.post(webviewPanel.webview, {
+              this.post(panelWebview, {
                 type: 'error',
                 payload: {
                   message: `Failed to open the link: ${err instanceof Error ? err.message : String(err)}`,
@@ -4194,25 +4253,25 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // (a relationship edit first reads the rest of a large library, #397) rewinds that edit, not
             // the one before it, which the edit would then leave unredoable.
             const command = message.type;
-            await this.queueEdit(panelKey, () => this.handleUndoRedo(command, document, webviewPanel.webview, panelKey));
+            await this.queueEdit(panelKey, () => this.handleUndoRedo(command, document, panelWebview, panelKey));
             break;
           }
           case 'updateModelRationale': {
             const payload = (message as { payload?: { modelName: string; rationale: Rationale } }).payload;
             const rationaleError = validateRationalePayload(payload);
             if (rationaleError || !payload) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to update design rationale: ${rationaleError ?? 'Missing payload.'}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to update design rationale: ${rationaleError ?? 'Missing payload.'}` } });
               break;
             }
             await this.queueEdit(panelKey, () =>
-              this.handleUpdateModelRationale(document, webviewPanel.webview, payload, activeStage));
+              this.handleUpdateModelRationale(document, panelWebview, payload, activeStage));
             break;
           }
           case 'updateModelDescription': {
             const payload = (message as { payload?: { modelName: string; description: string } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleUpdateModelDescription(document, webviewPanel.webview, payload, activeStage));
+                this.handleUpdateModelDescription(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -4220,7 +4279,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelName: string; grain: string } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleUpdateModelGrain(document, webviewPanel.webview, payload, activeStage));
+                this.handleUpdateModelGrain(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -4229,11 +4288,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             if (payload) {
               const aliasError = validateModelAliasPayload(payload);
               if (aliasError) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to update warehouse name: ${aliasError}` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to update warehouse name: ${aliasError}` } });
                 break;
               }
               await this.queueEdit(panelKey, () =>
-                this.handleUpdateModelAlias(webviewPanel.webview, document, payload));
+                this.handleUpdateModelAlias(panelWebview, document, payload));
             }
             break;
           }
@@ -4241,22 +4300,22 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: UpdateMetaMessage['payload'] }).payload;
             const metaError = validateMetaPayload(payload);
             if (metaError || !payload) {
-              this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to update metadata: ${metaError ?? 'Missing payload.'}` } });
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to update metadata: ${metaError ?? 'Missing payload.'}` } });
               break;
             }
             await this.queueEdit(panelKey, () =>
-              this.handleUpdateMeta(webviewPanel.webview, document, payload));
+              this.handleUpdateMeta(panelWebview, document, payload));
             break;
           }
           case 'updateModelRole': {
             const payload = (message as { payload?: { modelName: string; modelRole: string | null } }).payload;
             if (payload) {
               if (payload.modelRole != null && !isValidTableRole(payload.modelRole)) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to update table role: unknown role "${String(payload.modelRole)}".` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to update table role: unknown role "${String(payload.modelRole)}".` } });
                 break;
               }
               await this.queueEdit(panelKey, () =>
-                this.handleUpdateModelRole(document, webviewPanel.webview, payload, activeStage));
+                this.handleUpdateModelRole(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -4264,14 +4323,14 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { stage: Stage; requestId?: number } }).payload;
             if (payload) {
               if (!isValidStage(payload.stage)) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to switch stage: unknown stage "${String(payload.stage)}".` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to switch stage: unknown stage "${String(payload.stage)}".` } });
                 break;
               }
               const requestId = typeof payload.requestId === 'number' && Number.isFinite(payload.requestId)
                 ? payload.requestId
                 : undefined;
               if (payload.stage === 'physical') { telemetry.feature('physicalStage'); telemetry.stage('physical'); }
-              await this.handleSwitchStage(panelKey, document, webviewPanel.webview, payload.stage, requestId);
+              await this.handleSwitchStage(panelKey, document, panelWebview, payload.stage, requestId);
             }
             break;
           }
@@ -4279,7 +4338,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { enabled: boolean; compareAgainst?: Stage } }).payload;
             if (payload) {
               if (payload.enabled) telemetry.feature('compare');
-              await this.handleToggleDiscrepancy(panelKey, document, webviewPanel.webview, payload);
+              await this.handleToggleDiscrepancy(panelKey, document, panelWebview, payload);
             }
             break;
           }
@@ -4287,7 +4346,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { selections: Record<string, GroundTruth> } }).payload;
             if (payload) {
               telemetry.feature('syncPlan');
-              await this.handleGenerateSyncPlan(panelKey, document, webviewPanel.webview, payload.selections);
+              await this.handleGenerateSyncPlan(panelKey, document, panelWebview, payload.selections);
             }
             break;
           }
@@ -4313,7 +4372,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { modelName: string; orderedNames: string[] } }).payload;
             if (payload) {
               await this.queueEdit(panelKey, () =>
-                this.handleReorderColumns(document, webviewPanel.webview, payload, activeStage));
+                this.handleReorderColumns(document, panelWebview, payload, activeStage));
             }
             break;
           }
@@ -4322,12 +4381,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             if (payload) {
               const pointError = validatePoint(payload);
               if (pointError) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to add annotation: ${pointError}` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to add annotation: ${pointError}` } });
                 break;
               }
               telemetry.feature('annotation');
               await this.queueEdit(panelKey, () =>
-                this.handleAddAnnotation(document, webviewPanel.webview, payload));
+                this.handleAddAnnotation(document, panelWebview, payload));
             }
             break;
           }
@@ -4336,11 +4395,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             if (payload) {
               const updateError = validateAnnotationUpdate(payload);
               if (updateError) {
-                this.post(webviewPanel.webview, { type: 'error', payload: { message: `Failed to update annotation: ${updateError}` } });
+                this.post(panelWebview, { type: 'error', payload: { message: `Failed to update annotation: ${updateError}` } });
                 break;
               }
               await this.queueEdit(panelKey, () =>
-                this.handleUpdateAnnotation(document, webviewPanel.webview, payload));
+                this.handleUpdateAnnotation(document, panelWebview, payload));
             }
             break;
           }
@@ -4348,7 +4407,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { id: string } }).payload;
             if (payload && typeof payload.id === 'string') {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveAnnotations(document, webviewPanel.webview, { ids: [payload.id] }));
+                this.remove(document, panelWebview, panelKey, { annotationIds: [payload.id] }));
             }
             break;
           }
@@ -4356,7 +4415,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             const payload = (message as { payload?: { ids: string[] } }).payload;
             if (payload && Array.isArray(payload.ids) && payload.ids.length > 0) {
               await this.queueEdit(panelKey, () =>
-                this.handleRemoveAnnotations(document, webviewPanel.webview, payload));
+                this.remove(document, panelWebview, panelKey, { annotationIds: payload.ids }));
             }
             break;
           }
@@ -4371,6 +4430,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     );
 
     const changeSubscription = vscode.workspace.onDidChangeTextDocument(async (e) => {
+      // Any change to the diagram after a removal: the toast's Undo would rewind that change instead.
+      if (e.contentChanges.length > 0 && e.document.uri.toString() === document.uri.toString()) this.withdrawRemoval(panelKey);
       // Cmd+Z / Cmd+Shift+Z on the canvas is VS Code's own undo, not the
       // toolbar's message: it rewinds the domain file and the model files the
       // edit wrote in memory only. Flush them as the toolbar's Undo does.
@@ -4393,7 +4454,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           // drag): flushed once that work is done, never dropped. Dropped, it
           // left the documents it rewound dirty. The toolbar's own
           // Undo / Redo flushes what its command rewinds.
-          this.scheduleNativeUndoFlush(document, webviewPanel.webview, panelKey);
+          this.scheduleNativeUndoFlush(document, panelWebview, panelKey);
         }
         return;
       }
@@ -4401,12 +4462,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         // A model file this canvas wrote — while the canvas has focus, so an
         // undo typed in that file's own tab stays the user's to save.
         if (undoRedo && webviewPanel.active && this.editedTablePaths.get(panelKey)?.has(e.document.uri.fsPath)) {
-          this.scheduleNativeUndoFlush(document, webviewPanel.webview, panelKey);
+          this.scheduleNativeUndoFlush(document, panelWebview, panelKey);
         }
         return;
       }
       if (undoRedo) {
-        this.scheduleNativeUndoFlush(document, webviewPanel.webview, panelKey);
+        this.scheduleNativeUndoFlush(document, panelWebview, panelKey);
         return;
       }
       // No text changed: the dirty state did (a save, including the flush's
@@ -4419,12 +4480,12 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         // say so on the canvas until the document is saved or reverted.
         const saved = await saveWithoutFormatting(document);
         const entry = this.openPanels.get(panelKey);
-        if (entry?.webview === webviewPanel.webview) entry.saveFailed = !saved && document.isDirty;
+        if (entry?.webview === panelWebview) entry.saveFailed = !saved && document.isDirty;
         if (!saved) log.warn(`[SemanticEditorProvider] ${document.uri.fsPath} could not be saved after a change: the canvas shows the file on disk`);
       }
       // The user (or a tool) just changed this very file: a file that is still
       // broken says so again, even with the message it had before.
-      await this.sendSubjectAreaData(document, webviewPanel.webview, panelKey, { reshowError: true });
+      await this.sendSubjectAreaData(document, panelWebview, panelKey, { reshowError: true });
     });
 
     // The onboarding trail: the canvas went behind another tab and came back, or closed.
@@ -4432,8 +4493,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       telemetry.canvasVisible(panelKey, e.webviewPanel.visible);
       readyWatch.visibility(e.webviewPanel.visible);
       // A gentle reveal waits for the canvas to be on screen before it measures what is in sight.
-      this.post(webviewPanel.webview, { type: 'canvasVisibility', payload: { visible: e.webviewPanel.visible } } satisfies CanvasVisibilityMessage);
-      if (e.webviewPanel.active && this.openPanels.get(panelKey)?.webview === webviewPanel.webview) {
+      this.post(panelWebview, { type: 'canvasVisibility', payload: { visible: e.webviewPanel.visible } } satisfies CanvasVisibilityMessage);
+      if (e.webviewPanel.active && this.openPanels.get(panelKey)?.webview === panelWebview) {
         this.lastActivePanelKey = panelKey;
         // The safety net under the watchers: a canvas that gets the focus checks it still shows its files.
         void this.revalidateAgainstDisk(panelKey).catch((err) => {
@@ -4443,8 +4504,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     });
     // The line style is the reader's setting: every open canvas follows a change, wherever it was made.
     const lineStyleSubscription = vscode.workspace.onDidChangeConfiguration((e) => {
-      if (affectsLineStyle(e)) this.postLineStyle(webviewPanel.webview);
-      if (affectsTableSubtitle(e)) this.postTableSubtitle(webviewPanel.webview);
+      if (affectsLineStyle(e)) this.postLineStyle(panelWebview);
+      if (affectsTableSubtitle(e)) this.postTableSubtitle(panelWebview);
       // erdStudio.dbml.offerConvert turned on or off: the Convert information button follows.
       if (e.affectsConfiguration(`erdStudio.${DBML_OFFER_CONVERT_SETTING}`)) void this.sendConvertOffer(panelKey);
     });
@@ -4454,6 +4515,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       viewStateSubscription.dispose();
       lineStyleSubscription.dispose();
       readyWatch.dispose();
+      // An open the close cut short is over: left running, its span would take the blame for every later hold (#474).
+      openSpan.end('stopped: the tab was closed');
       telemetry.canvasClosed(panelKey);
       // Never `webviewPanel.webview` here: it throws once disposed, and the closed canvas
       // would stay in openPanels, where the next Table Library drag threw on its `visible`.
@@ -6095,6 +6158,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         onApplied: () => {
           at.applied = true;
           at.stage = 'save';
+          // Also where the diagram's own text stays the same (a column edit): the undo step is this edit's now.
+          this.withdrawRemoval(document.uri.toString());
           options.onApplied?.();
         },
       });
@@ -7496,21 +7561,32 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const timer = phaseTimer(canvasLog, `${options.firstLoad ? 'Open' : 'Refresh'} ${document.uri.fsPath}`,
         { level: options.firstLoad ? 'info' : 'debug' });
 
+      // The tab closed while a step waited (#474): what is left would be read for nobody.
+      const closed = (): boolean => {
+        if (!this.disposedWebviews.has(webview)) return false;
+        timer.end('stopped: the tab was closed');
+        return true;
+      };
+
       // One phase per dbt read, so the log names the slow one (#371).
       timer.phase('reading dbt manifest.json');
       const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
+      if (closed()) return undefined;
       mark('yml');
       timer.phase('reading dbt schema yml');
       const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
+      if (closed()) return undefined;
       mark('catalog');
       timer.phase('reading dbt catalog.json');
       const catalog = await this.loadCatalog();
       mark('read');
       await options.afterDbtRead?.();
+      if (closed()) return undefined;
       const dbtKeyIndex = dbtKeyIndexOf(ymlData, manifest);
 
       timer.phase('reading the diagram and its tables');
       let unifiedDomain = await this.readSubjectAreaTolerantly(document.uri.fsPath, { dbtKeyIndex });
+      if (closed()) return undefined;
       this.warnAboutDuplicateTables(unifiedDomain, document);
       this.warnAboutSharedUseSpellings(document, webview);
 
@@ -8826,6 +8902,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     // Only this panel's entry: another canvas of the same file may have replaced it.
     if (this.openPanels.get(panelKey)?.webview === webview) {
       this.openPanels.delete(panelKey);
+      this.removals.delete(panelKey);
       // The canvas it replaced is still open: it is the file's canvas again, with what it holds (`unstoredPositions`).
       const back = displaced.pop();
       if (back) this.openPanels.set(panelKey, back);
@@ -10057,19 +10134,56 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     }
   }
 
-  /** Single-model removal — thin wrapper over the batch handler. */
-  private async handleRemoveModel(
+  /**
+   * Remove what the user picked on the canvas, at once and without asking:
+   * tables, then notes, then relationships, each kind one edit. Then the
+   * canvas's toast says what went, with Undo and, for tables whose files are
+   * still in the library, Delete File Too… (`itemsRemoved`). Runs in the
+   * canvas's edit queue.
+   *
+   * On the physical stage only notes can go, and Undo is not offered there
+   * (it would rewind the logical document under a derived view).
+   */
+  private async remove(
     document: vscode.TextDocument,
     webview: vscode.Webview,
-    payload: { modelName: string },
-    stage: 'logical',
+    panelKey: string,
+    items: Partial<RemoveItemsMessage['payload']>,
   ): Promise<void> {
-    return this.handleRemoveModels(
-      document,
-      webview,
-      { modelNames: [payload.modelName] },
-      stage,
-    );
+    const stage = 'logical' as const;
+    const tables = items.modelNames?.length ? await this.handleRemoveModels(document, webview, { modelNames: items.modelNames }, stage) : undefined;
+    const notes = items.annotationIds?.length ? await this.handleRemoveAnnotations(document, webview, { ids: items.annotationIds }) : 0;
+    const relationships = items.relationships?.length ? await this.handleRemoveRelationships(document, webview, { relationships: items.relationships }, stage) : [];
+    const steps = (tables ? 1 : 0) + (notes > 0 ? 1 : 0) + (relationships.length > 0 ? 1 : 0);
+    const removedNothing = steps === 0 || (tables !== undefined && tables.names.length === 0 && steps === 1);
+    if (removedNothing || this.openPanels.get(panelKey)?.activeStage === 'physical') return;
+    const removal: Removal = { id: ++this.lastRemovalId, steps, files: tables?.files ?? [] };
+    this.removals.set(panelKey, removal);
+    this.post(webview, {
+      type: 'itemsRemoved',
+      payload: { id: removal.id, message: removedMessage({ tables: tables?.names ?? [], relationships, notes, withTables: tables?.relationships ?? 0 }), files: removal.files.length },
+    } satisfies ItemsRemovedMessage);
+  }
+
+  /** Take the removal toast off the canvas: a later change means its Undo would rewind that change instead. */
+  private withdrawRemoval(panelKey: string): void {
+    const webview = this.openPanels.get(panelKey)?.webview;
+    if (this.removals.delete(panelKey) && webview) {
+      this.post(webview, { type: 'itemsRemoved', payload: null } satisfies ItemsRemovedMessage);
+    }
+  }
+
+  /** The removal toast's Undo: one VS Code undo for each edit the removal was, unless the diagram has changed since. */
+  private async undoRemoval(document: vscode.TextDocument, webview: vscode.Webview, panelKey: string, id: number): Promise<void> {
+    const removal = this.removals.get(panelKey);
+    if (removal?.id !== id) {
+      this.post(webview, { type: 'canvasNotice', payload: { message: REMOVAL_UNDO_GONE } } satisfies CanvasNoticeMessage);
+      return;
+    }
+    this.removals.delete(panelKey);
+    for (let step = 0; step < removal.steps; step++) {
+      await this.handleUndoRedo('undo', document, webview, panelKey);
+    }
   }
 
   /**
@@ -10080,18 +10194,18 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * same helper in both the V5 and V4 arms. Produces one WorkspaceEdit (one
    * undo step, one save) regardless of how many models are deleted.
    *
-   * In V5, after the domain is updated, prompts the user once to optionally
-   * delete the underlying logical-models/*.yml files for any names that exist
-   * on disk. Singular/plural copy is chosen automatically.
+   * Returns the names it took off the diagram and, in V5, those whose table
+   * files are still in the library (the toast's Delete File Too…); undefined
+   * when nothing was written.
    */
   private async handleRemoveModels(
     document: vscode.TextDocument,
     webview: vscode.Webview,
     payload: { modelNames: string[] },
     stage: 'logical',
-  ): Promise<void> {
+  ): Promise<{ names: string[]; files: Array<string | TableId>; relationships: number } | undefined> {
     const namesSet = new Set(payload.modelNames);
-    if (namesSet.size === 0) return;
+    if (namesSet.size === 0) return undefined;
     // A relationship spelling a removed model in another case goes with it (#133 L4).
     const namesLower = new Set(payload.modelNames.map((n) => n.toLowerCase()));
     const isSingle = namesSet.size === 1;
@@ -10119,6 +10233,8 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         // comparison ghost, a stale selection) must never put its table
         // file up for deletion (#389).
         const removedNames = new Set<string>();
+        // The diagram file's own relationships that go with them (a DBML diagram keeps none).
+        let removedLinks = 0;
         const success = await this.applySubjectAreaEdit(
           document,
           (sec, p) => {
@@ -10131,6 +10247,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             sec.relationships = relationships.filter(
               (rel) => !namesLower.has(String(rel.fromModel).toLowerCase()) && !namesLower.has(String(rel.toModel).toLowerCase()),
             );
+            removedLinks = this.isDbmlDocument(document) ? 0 : relationships.length - (sec.relationships as unknown[]).length;
 
             pruneViewConfigForRemovedTables(p, namesSet, subjectAreaStorageOf(document.uri.fsPath) === 'dbml');
           },
@@ -10139,101 +10256,35 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 
         if (!success) {
           webview.postMessage({ type: 'error', payload: { message: `Failed to remove ${errorLabel}.` } });
-          return;
+          return undefined;
         }
 
         this.selectorsService.scheduleRegenerate();
 
-        // Single batched prompt for any underlying table files. A `.dbml`
-        // table's file goes with its relationships and every use line that
-        // names it, in diagrams and relationships files (D16).
         // Told apart by identity, each table is offered by its own file and deleted by its identity.
         const offered: Array<string | TableId> = removedTables
           ? removedTables
             .filter(({ text }) => removedNames.has(text))
             .flatMap(({ table: t }): Array<string | TableId> => (t.id ? [t.id] : this.tableLibraryService.tableExists(t.name) ? [t.name] : []))
           : [...removedNames].filter((name) => this.tableLibraryService.tableExists(name));
-        const offeredFile = (t: string | TableId): string => (typeof t === 'string' ? this.tableLibraryService.tablePath(t) : this.tableLibraryService.findTableById(t)!.filePath);
-        const filesToOffer = offered.map((t) => (typeof t === 'string' ? t : t.name));
-        if (filesToOffer.length > 0) {
-          const fileIsSingle = filesToOffer.length === 1;
-          const dbmlTables = offered.filter((t) => this.tableLibraryService.tableStorage(t) === 'dbml');
-          const cascade = dbmlTables.length > 0 ? this.describeDbmlDeleteCascade(dbmlTables) : '';
-          const prompt = fileIsSingle
-            ? `Removed "${filesToOffer[0]}" from this diagram. It stays in the Table Library for other diagrams. Delete its table file too?${cascade}`
-            : `Removed ${filesToOffer.length} tables from this diagram. They stay in the Table Library for other diagrams. Delete their table files too?${cascade}`;
-          const deleteLabel = fileIsSingle ? 'Delete Table File' : 'Delete Table Files';
-          const keepLabel = fileIsSingle ? 'Keep File' : 'Keep Files';
-          const panelKey = document.uri.toString();
-          void vscode.window
-            // VS Code draws the first button as the main one: that is the one that deletes nothing.
-            .showInformationMessage(prompt, keepLabel, deleteLabel)
-            .then(async (choice) => {
-              if (choice !== deleteLabel) return;
-              // Captured before the delete: afterwards the folder is unknowable.
-              const filePaths = offered.map(offeredFile);
-              const shownPaths = offered.map((t) => (typeof t === 'string' ? this.libraryRelativePath(t) : this.tableLibraryService.libraryRelativePath(offeredFile(t))));
-              const deleteFiles = async (): Promise<void> => {
-                // A DBML table: the D16 cascade, one WorkspaceEdit through applyFileWrites.
-                if (offered.some((t) => this.tableLibraryService.tableStorage(t) === 'dbml')) {
-                  let result: { ok: boolean; unrestored: string[] };
-                  try {
-                    // In this canvas's queue, anchored on its diagram while it is open:
-                    // Cmd+Z here then rewinds the delete before the remove (#274).
-                    result = await this.runQueued(panelKey, () =>
-                      this.deleteTablesWithCascade(offered, this.deleteOriginOf(document)));
-                  } catch (err) {
-                    void vscode.window.showErrorMessage(`Could not delete ${shownPaths.join(', ')}: ${err instanceof Error ? err.message : String(err)}`);
-                    return;
-                  }
-                  if (result.ok) {
-                    vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
-                    return;
-                  }
-                  // Files left half-deleted: the reconcile's modal names them, and "nothing was deleted" would contradict it.
-                  if (result.unrestored.length > 0) return;
-                  const again = await vscode.window.showErrorMessage(tableFileDeleteFailedMessage(shownPaths), 'Try Again');
-                  if (again === 'Try Again') await deleteFiles();
-                  return;
-                }
-                // Delete through one WorkspaceEdit (applyFileWrites, D23) so VS Code
-                // snapshots the files and the deletion is undoable, rather than a
-                // bare unlink; a partial apply is put back before anything is said.
-                // Anchored on this canvas's diagram like the DBML cascade (#274).
-                const deleted = await this.runQueued(panelKey, () =>
-                  this.deleteTableFilesFromCanvas(filePaths, this.deleteOriginOf(document)));
-                if (deleted.ok) {
-                  vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
-                  return;
-                }
-                // Files the reconcile could not put back are named in its modal; "nothing was deleted" would contradict it.
-                if (deleted.unrestored.length > 0) return;
-                // applyEdit gives no reason, so none is guessed (#205); the reconcile put every file back.
-                const choice = await vscode.window.showErrorMessage(
-                  tableFileDeleteFailedMessage(shownPaths),
-                  'Try Again',
-                  ...(fileIsSingle ? ['Reveal in Explorer'] : []),
-                );
-                if (choice === 'Try Again') await deleteFiles();
-                if (choice === 'Reveal in Explorer') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(filePaths[0]));
-              };
-              await deleteFiles();
-            });
-        }
-        return;
+        return { names: [...removedNames], files: offered, relationships: removedLinks };
       }
 
       // V4: legacy inline path
-      await this.applySubjectAreaEdit(
+      const removedInline: string[] = [];
+      let removedLinks = 0;
+      const applied = await this.applySubjectAreaEdit(
         document,
         (sec, p) => {
           const models = (sec.models ?? []) as Array<Record<string, unknown>>;
+          removedInline.splice(0, removedInline.length, ...models.map((m) => m.name as string).filter((name) => namesSet.has(name)));
           sec.models = models.filter((m) => !namesSet.has(m.name as string));
 
           const relationships = (sec.relationships ?? []) as Array<Record<string, unknown>>;
           sec.relationships = relationships.filter(
             (rel) => !namesLower.has(String(rel.fromModel).toLowerCase()) && !namesLower.has(String(rel.toModel).toLowerCase()),
           );
+          removedLinks = relationships.length - (sec.relationships as unknown[]).length;
 
           pruneViewConfigForRemovedTables(p, namesSet);
         },
@@ -10244,12 +10295,81 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           onSuccess: () => this.selectorsService.scheduleRegenerate(),
         },
       );
+      return applied ? { names: removedInline, files: [], relationships: removedLinks } : undefined;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${errorLabel} failed: ${message}`, err);
       recordHandlerFailure('model', err, 'removeModel');
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${errorLabel}`, title: isSingle ? 'Removing the table' : 'Removing the tables' });
+      return undefined;
     }
+  }
+
+  /**
+   * The removal toast's Delete File Too…: ask once, saying what goes with
+   * the files, then delete them. A `.dbml` table's file goes with its
+   * relationships and every use line that names it, in diagrams and
+   * relationships files (D16).
+   */
+  private async offerFileDeletion(document: vscode.TextDocument, removed: ReadonlyArray<string | TableId>): Promise<void> {
+    // A file may have gone since the toast showed (deleted in the sidebar, a branch switch).
+    const offered = removed.filter((t) => (typeof t === 'string' ? this.tableLibraryService.tableExists(t) : this.tableLibraryService.findTableById(t) !== undefined));
+    if (offered.length === 0) return;
+    const offeredFile = (t: string | TableId): string => (typeof t === 'string' ? this.tableLibraryService.tablePath(t) : this.tableLibraryService.findTableById(t)!.filePath);
+    const filesToOffer = offered.map((t) => (typeof t === 'string' ? t : t.name));
+    const fileIsSingle = filesToOffer.length === 1;
+    const dbmlTables = offered.filter((t) => this.tableLibraryService.tableStorage(t) === 'dbml');
+    const question = deleteFilesQuestion(filesToOffer, dbmlTables.length > 0 ? this.describeDbmlDeleteCascade(dbmlTables) : '');
+    const panelKey = document.uri.toString();
+    if (await vscode.window.showWarningMessage(question.message, { modal: true, detail: question.detail }, question.confirm) !== question.confirm) return;
+    // Captured before the delete: afterwards the folder is unknowable.
+    const filePaths = offered.map(offeredFile);
+    const shownPaths = offered.map((t) => (typeof t === 'string' ? this.libraryRelativePath(t) : this.tableLibraryService.libraryRelativePath(offeredFile(t))));
+    const deleteFiles = async (): Promise<void> => {
+      // A DBML table: the D16 cascade, one WorkspaceEdit through applyFileWrites.
+      if (offered.some((t) => this.tableLibraryService.tableStorage(t) === 'dbml')) {
+        let result: { ok: boolean; unrestored: string[] };
+        try {
+          // In this canvas's queue, anchored on its diagram while it is open:
+          // Cmd+Z here then rewinds the delete before the remove (#274).
+          result = await this.runQueued(panelKey, () =>
+            this.deleteTablesWithCascade(offered, this.deleteOriginOf(document)));
+        } catch (err) {
+          void vscode.window.showErrorMessage(`Could not delete ${shownPaths.join(', ')}: ${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+        if (result.ok) {
+          vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
+          return;
+        }
+        // Files left half-deleted: the reconcile's modal names them, and "nothing was deleted" would contradict it.
+        if (result.unrestored.length > 0) return;
+        const again = await vscode.window.showErrorMessage(tableFileDeleteFailedMessage(shownPaths), 'Try Again');
+        if (again === 'Try Again') await deleteFiles();
+        return;
+      }
+      // Delete through one WorkspaceEdit (applyFileWrites, D23) so VS Code
+      // snapshots the files and the deletion is undoable, rather than a
+      // bare unlink; a partial apply is put back before anything is said.
+      // Anchored on this canvas's diagram like the DBML cascade (#274).
+      const deleted = await this.runQueued(panelKey, () =>
+        this.deleteTableFilesFromCanvas(filePaths, this.deleteOriginOf(document)));
+      if (deleted.ok) {
+        vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
+        return;
+      }
+      // Files the reconcile could not put back are named in its modal; "nothing was deleted" would contradict it.
+      if (deleted.unrestored.length > 0) return;
+      // applyEdit gives no reason, so none is guessed (#205); the reconcile put every file back.
+      const choice = await vscode.window.showErrorMessage(
+        tableFileDeleteFailedMessage(shownPaths),
+        'Try Again',
+        ...(fileIsSingle ? ['Reveal in Explorer'] : []),
+      );
+      if (choice === 'Try Again') await deleteFiles();
+      if (choice === 'Reveal in Explorer') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(filePaths[0]));
+    };
+    await deleteFiles();
   }
 
   /**
@@ -10484,16 +10604,6 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     });
   }
 
-  /** Single-relationship removal — thin wrapper over the batch handler. */
-  private async handleRemoveRelationship(
-    document: vscode.TextDocument,
-    webview: vscode.Webview,
-    payload: RelationshipKey,
-    stage: 'logical',
-  ): Promise<void> {
-    return this.handleRemoveRelationships(document, webview, { relationships: [payload] }, stage);
-  }
-
   /**
    * Batch-remove one or more relationships in a single document edit — one
    * WorkspaceEdit (one undo step, one save, one webview refresh) regardless of
@@ -10506,14 +10616,14 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     webview: vscode.Webview,
     payload: { relationships: RelationshipKey[] },
     stage: 'logical',
-  ): Promise<void> {
+  ): Promise<RelationshipKey[]> {
     const keys = payload.relationships.filter(
       (k): k is RelationshipKey =>
         !!k &&
         typeof k.fromModel === 'string' && typeof k.fromColumn === 'string' &&
         typeof k.toModel === 'string' && typeof k.toColumn === 'string',
     );
-    if (keys.length === 0) return;
+    if (keys.length === 0) return [];
     const label = keys.length === 1 ? 'relationship' : 'relationships';
 
     try {
@@ -10523,11 +10633,13 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         document, webview, { kind: 'remove', keys }, stage, `Failed to remove ${label}.`,
       );
       if (written?.home === 'library') this.noteDiagramsStillDrawing(document, keys);
+      return written ? keys : [];
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${label} failed: ${message}`, err);
       this.recordRelationshipFailure(err);
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${label}`, title: `Removing the ${label}` });
+      return [];
     }
   }
 
@@ -10775,27 +10887,31 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     document: vscode.TextDocument,
     webview: vscode.Webview,
     payload: { ids: string[] },
-  ): Promise<void> {
+  ): Promise<number> {
     const ids = new Set(payload.ids.filter((id): id is string => typeof id === 'string'));
-    if (ids.size === 0) return;
+    if (ids.size === 0) return 0;
+    let removed = 0;
     const label = ids.size === 1 ? 'annotation' : 'annotations';
 
     try {
-      await this.applySubjectAreaEdit(
+      const applied = await this.applySubjectAreaEdit(
         document,
         (_section, parsed) => {
           const vc = (parsed.viewConfig ?? {}) as Record<string, unknown>;
           const annotations = (vc.annotations ?? []) as Array<Record<string, unknown>>;
           vc.annotations = annotations.filter((a) => !ids.has(a.id as string));
+          removed = annotations.length - (vc.annotations as unknown[]).length;
           parsed.viewConfig = vc;
         },
         { webview, stage: 'logical', errorLabel: `Failed to remove ${label}.` },
       );
+      return applied ? removed : 0;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Remove ${label} failed: ${msg}`, err);
       recordHandlerFailure('annotation', err);
       this.postHandlerFailure(webview, err, { label: `Failed to remove ${label}`, title: ids.size === 1 ? 'Removing the note' : 'Removing the notes' });
+      return 0;
     }
   }
 

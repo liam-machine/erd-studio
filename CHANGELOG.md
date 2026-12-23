@@ -8,6 +8,22 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Added
+
+- **Right-click the empty canvas** to add a table, a relationship or a note right there, lay the diagram out, fit it to the screen, or select several tables.
+
+### Changed
+
+- **Removing something from a diagram happens at once, with Undo beside it.** There is no second click and no question first, whether you use a menu, the Delete key or the details panel. A note on the canvas says what went, with **Undo**, and **Delete File Too…** if you also want a table's file gone. Until you ask for that, the file stays in the Table Library.
+- **Right-click menus are in a sensible order and do more.** On a table: **Rename…**, **Edit Columns** and **New Relationship…** first, then finding it elsewhere, then its file, with **Remove from Diagram** last. On a relationship, the menu says it in words ("Many fct_order to one dim_customer"), and **Change Kind…** and **Swap Direction** are one click away.
+- **"?" lists the keyboard shortcuts** under the legend.
+
+### Fixed
+
+- **Closing a tab while its diagram is still opening stops the work.** ERD Studio went on reading the project's files for a tab that was gone, then logged the close as an error. It now stops at once and logs one line saying the tab was closed. (#474)
+
 ## 2.0.26 — 2026-12-23
 
 ### Changed

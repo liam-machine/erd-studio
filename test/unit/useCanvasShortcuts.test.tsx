@@ -131,7 +131,7 @@ describe('useCanvasShortcuts', () => {
     expect(useEditorStore.getState().selectedColumns).toEqual([]);
   });
 
-  it('Delete on a mixed multi-selection sends ONE batched message per kind (H27)', () => {
+  it('Delete on a mixed multi-selection sends ONE message naming everything (H27)', () => {
     renderHook(() => useCanvasShortcuts());
     act(() => {
       useEditorStore.setState({
@@ -144,12 +144,14 @@ describe('useCanvasShortcuts', () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(sent()).toEqual([
-      { type: 'removeModels', payload: { modelNames: ['a'] } },
-      { type: 'removeAnnotations', payload: { ids: ['n1', 'n2'] } },
-      // REL_AB touches model "a" which the model batch cascades — only REL_BC is sent.
       {
-        type: 'removeRelationships',
-        payload: { relationships: [{ fromModel: 'b', fromColumn: 'c_id', toModel: 'c', toColumn: 'id' }] },
+        type: 'removeItems',
+        payload: {
+          modelNames: ['a'],
+          annotationIds: ['n1', 'n2'],
+          // REL_AB touches model "a", which takes it along: only REL_BC is named.
+          relationships: [{ fromModel: 'b', fromColumn: 'c_id', toModel: 'c', toColumn: 'id' }],
+        },
       },
     ]);
     const s = useEditorStore.getState();
@@ -205,15 +207,14 @@ describe('useCanvasShortcuts', () => {
     expect(useEditorStore.getState().selectedAnnotation).toBeNull();
   });
 
-  it('single model delete opens the confirmation instead of sending a message', () => {
+  it('Delete on one selected table removes it at once and lets it go', () => {
     renderHook(() => useCanvasShortcuts());
     act(() => {
       useEditorStore.getState().selectNode('a');
     });
     press('Delete');
-    expect(sent()).toEqual([]);
-    expect(useEditorStore.getState().pendingDeleteConfirmation).toBe(true);
-    expect(useEditorStore.getState().detailPanelOpen).toBe(true);
+    expect(sent()).toEqual([{ type: 'removeModel', payload: { modelName: 'a' } }]);
+    expect(useEditorStore.getState().selectedNode).toBeNull();
   });
 
   it('does nothing on Delete when the domain is read-only or the user is typing', () => {
@@ -292,7 +293,7 @@ describe('useCanvasShortcuts', () => {
     expect(useEditorStore.getState().selectedNode).toBe('a');
   });
 
-  it('after the first click away, Delete acts on the table still visibly selected (asks first, reopening its panel)', () => {
+  it('after the first click away, Delete acts on the table still visibly selected', () => {
     renderHook(() => useCanvasShortcuts());
     act(() => {
       useEditorStore.setState({ nodes: [tableNode('a', true), tableNode('b'), tableNode('c')] });
@@ -301,10 +302,7 @@ describe('useCanvasShortcuts', () => {
     });
     press('Escape');
     press('Delete');
-    expect(sent()).toEqual([]);
-    expect(useEditorStore.getState().detailPanelOpen).toBe(true);
-    expect(useEditorStore.getState().pendingDeleteConfirmation).toBe(true);
-    expect(useEditorStore.getState().selectedNode).toBe('a');
+    expect(sent()).toEqual([{ type: 'removeModel', payload: { modelName: 'a' } }]);
   });
 
   it('after the first click away, Delete removes a multi-selection that is still marked', () => {

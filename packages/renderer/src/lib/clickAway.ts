@@ -48,6 +48,7 @@ export function clickAwayStep(s: ClickAwayState): ClickAwayStep {
 export const CLOSE_PANEL_PATCH: Readonly<Partial<CanvasState>> = Object.freeze({
   detailPanelOpen: false,
   pendingDeleteConfirmation: false,
+  panelRequest: null,
   selectedColumns: [],
   lastSelectedColumn: null,
   editingColumn: null,

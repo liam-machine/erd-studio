@@ -474,8 +474,8 @@ function FkEdgeComponent({
               <button
                 className="fk-edge__swap-btn"
                 onClick={handleSwap}
-                title={`Swap cardinality (${cardinality} → ${swapCardinality(cardinality)})`}
-                aria-label="Swap cardinality direction"
+                title="Swap direction: the other table becomes the many side"
+                aria-label="Swap direction"
               >
                 &#x21c4;
               </button>

@@ -1345,6 +1345,23 @@ function validateColumnNames(payload: unknown): string | null {
   return null;
 }
 
+/** Validate a `removeItems` payload: a mixed selection, each list possibly empty. */
+export function validateRemoveItemsPayload(payload: unknown): string | null {
+  const p = (payload ?? {}) as { modelNames?: unknown; annotationIds?: unknown; relationships?: unknown };
+  const strings = (value: unknown): boolean => Array.isArray(value) && value.every((v) => typeof v === 'string');
+  if (!strings(p.modelNames) || !strings(p.annotationIds)) return 'Tables and notes must be lists of names.';
+  const ends = ['fromModel', 'fromColumn', 'toModel', 'toColumn'];
+  if (!Array.isArray(p.relationships) || !p.relationships.every((r: Record<string, unknown> | null) => !!r && ends.every((k) => typeof r[k] === 'string'))) {
+    return 'Each relationship needs both its tables and columns.';
+  }
+  return null;
+}
+
+/** The removal toast's buttons (`undoRemoval`, `deleteRemovedFiles`): which removal they answer. */
+export function validateRemovalId(payload: unknown): payload is { id: number } {
+  return Number.isInteger((payload as { id?: unknown } | null | undefined)?.id);
+}
+
 /** Validate a `removeColumns` payload. */
 export function validateRemoveColumnsPayload(payload: unknown): string | null {
   return validateColumnNames(payload);
