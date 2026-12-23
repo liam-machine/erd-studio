@@ -112,14 +112,18 @@ describe('inventory', () => {
     expect(empty.inputs.manifest).not.toBe('missing');
   });
 
-  it('skips dbt models whose names break the naming rule, but not mixed-case ones', async () => {
+  it('skips dbt models whose names break the naming rule, but not mixed-case or digit-leading ones', async () => {
     const root = path.join(tmp, 'p');
     fs.cpSync(PROJECT, root, { recursive: true });
     fs.writeFileSync(path.join(root, 'models', 'silver', '2024_weird.sql'), 'select 1');
+    fs.writeFileSync(path.join(root, 'models', 'silver', '_weird.sql'), 'select 1');
     fs.writeFileSync(path.join(root, 'models', 'silver', 'DimDate.sql'), 'select 1');
     const r = runInventory(await ctxFor(root));
-    expect(r.skipped).toContainEqual({ name: '2024_weird', reason: 'invalid-name' });
-    expect(r.models.map((m) => m.name)).not.toContain('2024_weird');
+    expect(r.skipped).toContainEqual({ name: '_weird', reason: 'invalid-name' });
+    expect(r.models.map((m) => m.name)).not.toContain('_weird');
+    // Issue #467: a name may begin with a digit.
+    expect(r.skipped.map((s) => s.name)).not.toContain('2024_weird');
+    expect(r.models.map((m) => m.name)).toContain('2024_weird');
     // Issue #93: PascalCase is a valid ERD Studio name now.
     expect(r.skipped.map((s) => s.name)).not.toContain('DimDate');
     expect(r.models.map((m) => m.name)).toContain('DimDate');

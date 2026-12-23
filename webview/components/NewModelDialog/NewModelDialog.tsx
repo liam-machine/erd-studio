@@ -83,7 +83,7 @@ function validateForm(
   if (!modelName.trim()) {
     errors.modelName = 'Table name is required';
   } else if (!TABLE_NAME_PATTERN.test(modelName)) {
-    errors.modelName = 'Start with a letter; use only letters, numbers, and underscores';
+    errors.modelName = 'Start with a letter or a number; use only letters, numbers, and underscores';
   } else if (template.prefix && !modelName.startsWith(template.prefix)) {
     errors.modelName = `Must start with "${template.prefix}" for ${template.label} template`;
   } else if (template.prefix && modelName.length <= template.prefix.length) {

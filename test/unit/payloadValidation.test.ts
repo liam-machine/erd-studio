@@ -41,7 +41,7 @@ import { ADD_EXISTING_TABLES_LIMIT } from '../../src/types/messages';
 
 describe('validateModelName', () => {
   // Either case is allowed (issue #93): PascalCase modellers write DimDate.
-  it.each(['dim_customer', 'fct_order_2', 'a', 'DimDate', 'D_Date', 'Dim_Customer', 'X'])('accepts %j', (name) => {
+  it.each(['dim_customer', 'fct_order_2', 'a', 'DimDate', 'D_Date', 'Dim_Customer', 'X', '10_customer', '2024'])('accepts %j', (name) => {
     expect(validateTableName(name)).toBeNull();
   });
 
@@ -54,7 +54,6 @@ describe('validateModelName', () => {
     ['sub/dir', /path separators/],
     ['a\\b', /path separators/],
     ['..', /path separators/],
-    ['1abc', /start with a letter/],
     ['dim-customer', /start with a letter/],
     ['Dim Date', /start with a letter/],
     ['_dim', /start with a letter/],
