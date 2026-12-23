@@ -916,9 +916,9 @@ describe('payload validation (H21)', () => {
     expect(applyEditSpy).not.toHaveBeenCalled();
   });
 
-  it('rejects a model name with a leading digit (matches the rename rule)', async () => {
+  it('rejects a model name with a leading underscore (matches the rename rule)', async () => {
     const { panel } = await openShowcase(root);
-    panel._simulateMessage({ type: 'addModel', payload: { name: '1dim', columns: [] } });
+    panel._simulateMessage({ type: 'addModel', payload: { name: '_dim', columns: [] } });
     await waitForError(panel, /start with a letter/);
   });
 

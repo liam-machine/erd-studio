@@ -20,6 +20,18 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 - **Right-click menus are in a sensible order and do more.** On a table: **Rename…**, **Edit Columns** and **New Relationship…** first, then finding it elsewhere, then its file, with **Remove from Diagram** last. On a relationship, the menu says it in words ("Many fct_order to one dim_customer"), and **Change Kind…** and **Swap Direction** are one click away.
 - **"?" lists the keyboard shortcuts** under the legend.
 
+## 2.0.26 — 2026-12-23
+
+### Changed
+
+- **Imports keep a table name that starts with a digit.** `10_customer` used to arrive as `t_10_customer` from DBML, SQL, a catalog CSV and Power BI. A project that already has the `t_` table keeps using it when you import the same table again, and the import report says you can now rename it. (#467)
+
+### Fixed
+
+- **A table name can start with a digit.** `10_customer` is accepted when you rename a table or create one, on the canvas, in the Table Library and in the Explorer. Spaces, dashes and a leading underscore are still refused. In a dbt project, `erd-studio inventory` lists models with such names instead of skipping them. (#467)
+- **`selectors.yml` keeps a table name made of digits and underscores as text.** A name such as `2024_01` was written without quotes, which dbt's YAML reader takes for the number 202401. (#467)
+- **Suggested relationships see joins to a dbt model whose name starts with a digit.** (#467)
+
 ## 2.0.25 — 2026-12-23
 
 ### Changed

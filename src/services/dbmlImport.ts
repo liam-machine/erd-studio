@@ -515,13 +515,10 @@ function baseNameOf(fileName: string): string {
 // Names
 // ---------------------------------------------------------------------------
 
-/** The nearest `TABLE_NAME_PATTERN` name: other characters become `_`, and a name not starting with a letter gets `t_`. */
+/** The nearest `TABLE_NAME_PATTERN` name: other characters become `_`, none at either end. */
 export function sanitiseDbmlTableName(name: string): string {
   if (TABLE_NAME_PATTERN.test(name)) return name;
-  let out = name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-  if (!out) return 'table';
-  if (!/^[A-Za-z]/.test(out)) out = `t_${out}`;
-  return out;
+  return name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'table';
 }
 
 /** The nearest `COLUMN_NAME_PATTERN` name: other characters become `_`. */
@@ -1051,12 +1048,31 @@ function planTableNames(
    * table the file writes with no schema names none: like any bare name, it is the library's one table
    * of that name when only one has it (#269 asks about it as before), and a table of its own otherwise.
    */
-  const findInLibrary = (t: DbmlTable): string | null => {
-    if (!scoped || !library.tablesNamed) return library.findTableName(t.name);
-    const named = library.tablesNamed(t.name);
+  const findInLibrary = (t: DbmlTable, name = t.name): string | null => {
+    if (!scoped || !library.tablesNamed) return library.findTableName(name);
+    const named = library.tablesNamed(name);
     const same = named.find((n) => n.schema === '' || normaliseName(n.schema) === folderOf(t));
     if (same) return same.ref;
     return !t.schema && named.length === 1 ? named[0].ref : null;
+  };
+  /**
+   * The library's `t_<name>` for a name that begins with a digit: what every import called the table
+   * before #467, when a name had to start with a letter. The SQL and Power BI imports kept no record of
+   * the first name, so the same columns are what tells it from a table really called that (as does the
+   * file having one of its own). Null when there is none; one with other columns gets a note.
+   */
+  const prefixedCopyOf = (t: DbmlTable): string | null => {
+    const old = `t_${t.name}`;
+    if (!/^[0-9]/.test(t.name) || tables.some((other) => normaliseName(other.name) === normaliseName(old))) return null;
+    const hit = findInLibrary(t, old);
+    const own = hit === null ? undefined : library.getTable(hit);
+    if (hit === null || !own) return null;
+    if (hasSameColumns(own, fileColumnKeys(t))) {
+      ctx.report.notes.push(`${dbmlTableLabel(t)}: your Table Library has it as ${hit}, the name an earlier import gave it, so that table is used. You can now rename it to ${t.name}.`);
+      return hit;
+    }
+    ctx.report.notes.push(`${dbmlTableLabel(t)}: your Table Library also has ${hit}, with other columns. If an earlier import made it from this table, you may want to keep only one of the two.`);
+    return null;
   };
   /** Per table: the library table it is (a name the file wrote), an earlier copy it reuses, or the library table it steers clear of. */
   const libraryHit: Array<string | null> = tables.map(() => null);
@@ -1080,6 +1096,8 @@ function planTableNames(
           });
         if (copy !== undefined) { earlierCopy[i] = copy; return copy; }
       }
+      const prefixed = base === t.name ? prefixedCopyOf(t) : null;
+      if (prefixed !== null) { earlierCopy[i] = prefixed; return prefixed; }
       return base;
     }
     const own = library.getTable(hit);

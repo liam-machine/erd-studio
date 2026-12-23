@@ -112,13 +112,13 @@ const IDENT = String.raw`(?:"[^"]+"|\x60[^\x60]+\x60|\[[^\]]+\]|[A-Za-z_][A-Za-z
 const unquote = (s: string): string => s.replace(/^["`[]|["`\]]$/g, '');
 const RESERVED = new Set(['on', 'using', 'where', 'inner', 'left', 'right', 'full', 'cross', 'join', 'outer', 'natural', 'group', 'order', 'limit', 'union', 'having', 'lateral', 'window', 'qualify', 'as', 'select', 'with']);
 
-/** Comments, string literals and Jinja comments out; `{{ ref('x') }}` / `{{ source('s', 'x') }}` in as plain names. */
+/** Comments, string literals and Jinja comments out; `{{ ref('x') }}` / `{{ source('s', 'x') }}` in as quoted names (one may begin with a digit). */
 function normaliseSql(sql: string): string {
   return sql
     .replace(/\{#[\s\S]*?#\}/g, ' ')
-    .replace(/\{\{\s*ref\s*\(\s*(?:'[^']*'\s*,\s*)?'([^']+)'\s*(?:,[^)]*)?\)\s*\}\}/gi, ' $1 ')
-    .replace(/\{\{\s*ref\s*\(\s*(?:"[^"]*"\s*,\s*)?"([^"]+)"\s*(?:,[^)]*)?\)\s*\}\}/gi, ' $1 ')
-    .replace(/\{\{\s*source\s*\(\s*['"][^'"]+['"]\s*,\s*['"]([^'"]+)['"]\s*\)\s*\}\}/gi, ' $1 ')
+    .replace(/\{\{\s*ref\s*\(\s*(?:'[^']*'\s*,\s*)?'([^']+)'\s*(?:,[^)]*)?\)\s*\}\}/gi, ' "$1" ')
+    .replace(/\{\{\s*ref\s*\(\s*(?:"[^"]*"\s*,\s*)?"([^"]+)"\s*(?:,[^)]*)?\)\s*\}\}/gi, ' "$1" ')
+    .replace(/\{\{\s*source\s*\(\s*['"][^'"]+['"]\s*,\s*['"]([^'"]+)['"]\s*\)\s*\}\}/gi, ' "$1" ')
     .replace(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g, ' ')
     .replace(/--[^\n]*/g, ' ')
     .replace(/\/\*[\s\S]*?\*\//g, ' ')

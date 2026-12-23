@@ -267,7 +267,7 @@ Edit in place and never reformat a file: ERD Studio keeps whatever it does not c
 
 - The file stem and the declared table name must match; ERD Studio compares them without case, so `Dim_Customer.dbml` holding `Table gold.dim_customer` loads, with a `doctor` warning (`nameCaseDrift`: `git mv` it to match). A diagram, `use` line or Ref must spell a table (and its schema) as it is declared.
 - The qualifier and the schema folder are spelled the same, case included: a `use` specifier spelled differently from the `Table` header fails every DBML parser.
-- Names ERD Studio creates start with a letter and hold only letters, digits and `_`; any name dbt allows is read.
+- Names ERD Studio creates start with a letter or a digit (a name that starts with a digit is quoted in DBML: `Table dbo."10_customer"`) and hold only letters, digits and `_`; any name dbt allows is read.
 
 ### Two tables of one name
 

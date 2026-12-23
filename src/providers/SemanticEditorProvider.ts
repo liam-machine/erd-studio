@@ -9022,7 +9022,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       // V5: create central model file + add name reference to domain
       if (this.isSubjectAreaV5(parsed)) {
         const modelNames = (section.models ?? []) as string[];
-        // A new table's name follows the authoring rule (a letter first).
+        // A new table's name follows the authoring rule (a letter or a digit first).
         // The model library is shared across domains — never overwrite a
         // logical-models/{name}.yml that another domain may depend on. Case is
         // ignored: `DimDate` next to `dimdate.yml` is one file on macOS/Windows.

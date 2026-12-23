@@ -305,7 +305,7 @@ describe('New Table…', () => {
   it('refuses a name that is not a table name: nothing is written', async () => {
     await activate(context);
     const before = tree();
-    for (const name of ['order items', '../x', '1st']) {
+    for (const name of ['order items', '../x', '_first']) {
       errors.mockClear();
       answerInputs(name).mockName(name);
       await vscode.commands.executeCommand('erdStudio.newTable', schemaRow('silver', 'calendar'));
