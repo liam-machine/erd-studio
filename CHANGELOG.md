@@ -8,6 +8,16 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **The canvas toolbar has half the buttons.** Everything about how the diagram looks is now in one **View** menu: which columns show, the line under each table's name, curved or square relationship lines, and whether a drag moves the canvas or selects tables. In a dbt project, comparing, refreshing and copying a dbt command are in one **dbt** menu. Nothing was removed, and a narrow editor shows the same buttons as a wide one.
+- **Choosing columns is one choice.** **All**, **Keys** and **Names only** sit side by side in the View menu, and **Custom** opens the key kinds and the name filter. A `*` in the name filter still shows every column.
+- **Zoom and Fit are at the bottom left**, beside the counts.
+- **A comparison that is on says so.** "Comparing with dbt" stays beside the Logical and Physical tabs until you close it.
+- **Export, Open file and Send feedback are always in the … menu** at the top right.
+
 ## 2.0.24 — 2026-12-23
 
 ### Fixed
@@ -22,11 +32,6 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 ### Changed
 
-- **The canvas toolbar has half the buttons.** Everything about how the diagram looks is now in one **View** menu: which columns show, the line under each table's name, curved or square relationship lines, and whether a drag moves the canvas or selects tables. In a dbt project, comparing, refreshing and copying a dbt command are in one **dbt** menu. Nothing was removed, and a narrow editor shows the same buttons as a wide one.
-- **Choosing columns is one choice.** **All**, **Keys** and **Names only** sit side by side in the View menu, and **Custom** opens the key kinds and the name filter. A `*` in the name filter still shows every column.
-- **Zoom and Fit are at the bottom left**, beside the counts.
-- **A comparison that is on says so.** "Comparing with dbt" stays beside the Logical and Physical tabs until you close it.
-- **Export, Open file and Send feedback are always in the … menu** at the top right.
 - **New Diagram and New Table are always in sight in the sidebar.** The **+** on Diagrams and Table Library used to appear only while you pointed at the heading.
 - **Compare says what differs in plain words.** Its summary labels are no longer cut off, and a table with differences now says how many ("6 differences") instead of "matched" with a green dot.
 - **Removing a table from a diagram no longer suggests deleting its file.** The question afterwards now has **Keep File** as its main button, with **Delete Table File** beside it.
