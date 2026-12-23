@@ -1,25 +1,27 @@
 /**
  * Toolbar — main control bar for the graph editor.
  *
- * Renders at top-center of the canvas with:
- * - Domain info (name + layer badge)
- * - Zoom controls (in/out/level/fit)
- * - Auto Layout button
- * - View preferences, on every stage: which columns tables show, what the
- *   line under each table's name shows (Under name), line style (Curved / Hops)
- * - New Model button (Phase 2)
+ * Top centre of the canvas, as a row of glass islands:
+ * - the diagram's name and layer
+ * - Undo and Redo
+ * - Layout, with its settings
+ * - Search, and **View**: how the diagram is drawn (`ViewMenu`)
+ * - **dbt**: compare, refresh and copy a command (`DbtMenu`; dbt projects only)
+ * - **+ Add**
  *
- * Stage tabs sit above the controls in a stacked two-row layout, all within
- * a single top-center Panel to avoid overlap when the sidebar narrows the editor.
- * Without a dbt project (`logicalOnly`) there is no Physical stage: the tabs,
- * Diff (and with it Sync), the dbt command menu and the manifest refresh are
- * not rendered at all.
+ * Zoom and Fit are at the bottom left, beside the counts (`ZoomControls`).
+ * Export, Open file and Send feedback are in the "…" menu at the top right.
+ * The same controls show at every width: a narrow editor folds labels to
+ * icons and the search box to a button, and drops only the diagram's name,
+ * which the editor's tab shows too (Toolbar.css, "Narrow editors").
  *
- * Uses React Flow's zoom/pan APIs and the editor store for domain data.
+ * The stage tabs sit under the row in the same Panel. Without a dbt project
+ * (`logicalOnly`) there is no Physical stage, so neither the tabs nor the dbt
+ * menu is rendered at all.
  */
 
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
-import { Panel, useReactFlow, useStore } from '@xyflow/react';
+import { Panel, useReactFlow } from '@xyflow/react';
 
 import { useVsCodeApi } from '../../hooks/useVsCodeApi';
 import { useEditorStore } from '../../store/editorStore';
@@ -50,29 +52,20 @@ import {
 } from '../../lib/elkLayout';
 import { FIRST_OPEN_LAYOUT, buildLayoutOptions } from '../../lib/firstOpenLayout';
 import {
-  IconChevronDown, IconCompare, IconExport, IconFeedback, IconFile, IconFit, IconLayout, IconMarquee,
-  IconMinus, IconMore, IconPlus, IconRedo, IconRefresh, IconRelayout, IconUndo, IconView,
+  IconChevronDown, IconExport, IconFeedback, IconFile, IconLayout, IconMore, IconPlus, IconRedo, IconRelayout, IconUndo,
 } from './toolbarIcons';
 import { StageTabs } from './StageTabs';
 import { ConvertInfo } from './ConvertInfo';
-import { LineStyleSwitch } from './LineStyleSwitch';
-import { ColumnFilterMenu } from './ColumnFilterMenu';
-import { TableSubtitleMenu } from './TableSubtitleMenu';
-import { DbtCommandMenu } from './DbtCommandMenu';
+import { ViewMenu } from './ViewMenu';
+import { ComparingPill, DbtMenu } from './DbtMenu';
+import { useToolbarMenu } from './useToolbarMenu';
 import { FIT_MAX_ZOOM, fitViewPadding, measureTopInsetFrom } from '../../lib/fitViewPadding';
 import { isSingleLayerProject, matchesTableSearch } from '@erd-studio/renderer/editor';
 import type { TableFlowNode, FkFlowEdge, AnnotationFlowNode, AnnotationFlowEdge } from '@erd-studio/renderer/editor';
-import type { Stage } from '../../../src/types/semantic';
 import { ADD_EXISTING_TABLES_LABEL, ADD_MENU_LABEL } from '../../../src/types/canvasLabels';
 import type { WebviewMessage } from '../../hooks/useMessageBus';
 import './Toolbar.css';
 
-/**
- * Breathing room the corner actions keep from the toolbar, in px. Below this
- * they collapse to the overflow menu — the two are separately positioned
- * panels, so "touching" already reads as broken.
- */
-const CORNER_MIN_GAP = 16;
 /** Clearance the open search box keeps from the corner pill and the left edge. */
 const SEARCH_ROOM_GAP = 8;
 
@@ -88,17 +81,6 @@ export function layerBoundWording(direction: LayoutDirection): { label: string; 
   return direction === 'DOWN'
     ? { label: 'Max per row', unit: 'per row', hint: 'lower = taller layout, higher = wider layout' }
     : { label: 'Max per column', unit: 'per column', hint: 'lower = wider layout, higher = taller layout' };
-}
-
-/** The Compare button's words on each stage: the design against dbt, or dbt against the design. */
-export function compareButtonWording(stage: Stage, comparing: boolean, against?: Stage | null): { label: string; title: string } {
-  if (comparing) {
-    const other = (against ?? (stage === 'physical' ? 'logical' : 'physical')) === 'logical' ? 'your design' : 'dbt';
-    return { label: 'Stop comparing', title: `Comparing with ${other} — click to stop` };
-  }
-  return stage === 'physical'
-    ? { label: 'Compare with design', title: 'Compare what dbt has with your design' }
-    : { label: 'Compare with dbt', title: 'Compare this design with the dbt project' };
 }
 
 // ---------------------------------------------------------------------------
@@ -128,7 +110,7 @@ interface ToolbarProps {
 export function Toolbar({ nodes, edges }: ToolbarProps) {
   const vscode = useVsCodeApi();
   const reactFlowInstance = useReactFlow();
-  const { zoomIn, zoomOut, fitView, getNode } = reactFlowInstance;
+  const { fitView, getNode } = reactFlowInstance;
   const domain = useEditorStore((s) => s.domain);
   const setDomain = useEditorStore((s) => s.setDomain);
   const setNewModelDialogOpen = useEditorStore((s) => s.setNewModelDialogOpen);
@@ -138,8 +120,6 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
   const setSearchQuery = useEditorStore((s) => s.setSearchQuery);
   const selectNode = useEditorStore((s) => s.selectNode);
   const setDetailPanelOpen = useEditorStore((s) => s.setDetailPanelOpen);
-  const canvasMode = useEditorStore((s) => s.canvasMode);
-  const setCanvasMode = useEditorStore((s) => s.setCanvasMode);
   const registerSearchFocus = useEditorStore((s) => s.registerSearchFocus);
   const registerAutoLayout = useEditorStore((s) => s.registerAutoLayout);
   const setToastMessage = useEditorStore((s) => s.setToastMessage);
@@ -149,10 +129,6 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
   toastActionsRef.current = toastActions;
   const recordError = useEditorStore((s) => s.recordError);
   const logicalOnly = useEditorStore((s) => s.logicalOnly);
-  // Get current zoom level from React Flow store
-  const zoom = useStore((s) => s.transform[2]);
-  const [zoomPercent, setZoomPercent] = useState(100);
-
   // Auto layout state
   const [isLayouting, setIsLayouting] = useState(false);
   const [layoutOptionsOpen, setLayoutOptionsOpen] = useState(false);
@@ -163,57 +139,19 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
   const [layerBound, setLayerBound] = useState(FIRST_OPEN_LAYOUT.layerBound);
   const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>(FIRST_OPEN_LAYOUT.direction);
   const [spacingPreset, setSpacingPreset] = useState<SpacingPreset>(FIRST_OPEN_LAYOUT.spacing);
-  const layoutGroupRef = useRef<HTMLDivElement>(null);
-
-  // Refresh manifest state
-  const [isRefreshing, setIsRefreshing] = useState(false);
-
-  // Discrepancy toggle state
-  const discrepancyVisible = useEditorStore((s) => s.discrepancyVisible);
-  const discrepancyCompareStage = useEditorStore((s) => s.discrepancyCompareStage);
-  const setDiscrepancyVisible = useEditorStore((s) => s.setDiscrepancyVisible);
-  const setDiscrepancyCompareStage = useEditorStore((s) => s.setDiscrepancyCompareStage);
-  const [discrepancyDropdownOpen, setDiscrepancyDropdownOpen] = useState(false);
-  const discrepancyDropdownRef = useRef<HTMLDivElement>(null);
+  const layoutGroupRef = useToolbarMenu(layoutOptionsOpen, () => setLayoutOptionsOpen(false));
 
   // Model dropdown state
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
-  const modelDropdownRef = useRef<HTMLDivElement>(null);
+  const modelDropdownRef = useToolbarMenu(modelDropdownOpen, () => setModelDropdownOpen(false));
 
-  // Corner actions (Export / Send feedback / View File).
-  //
-  // Feedback and View File are labelled buttons whenever there is room for
-  // them; Export sits beside them as a glyph the size of the overflow trigger,
-  // because a third label would make the corner collapse about 155px of window
-  // sooner (the toolbar is centred, so every pixel the corner gains costs two
-  // of window). All three collapse to a single overflow glyph only when they
-  // would actually run into the top-centre toolbar — which is measured, not
-  // guessed at, because the toolbar's width depends on the domain name, the
-  // search box and which stage-specific controls are showing. A CSS
-  // breakpoint could only ever approximate that.
+  // The "…" menu (Export / Open file / Send feedback).
   const [cornerMenuOpen, setCornerMenuOpen] = useState(false);
-  const [cornerCollapsed, setCornerCollapsed] = useState(false);
-  // On a narrow editor the view preferences (detail level, line style, select
-  // mode) fold behind one "View" button instead of wrapping the toolbar onto
-  // a second row: the same controls, shown in a popover (CSS decides when).
-  const [viewMenuOpen, setViewMenuOpen] = useState(false);
-  const viewIslandRef = useRef<HTMLDivElement>(null);
-  const cornerMenuRef = useRef<HTMLDivElement>(null);
+  const cornerMenuRef = useToolbarMenu(cornerMenuOpen, () => setCornerMenuOpen(false));
   /** The corner's own box, whose right edge is pinned to the canvas edge. */
   const cornerRef = useRef<HTMLDivElement>(null);
   /** The widest toolbar row; the container is centred, so this is its right edge. */
   const toolbarRowRef = useRef<HTMLDivElement>(null);
-  /**
-   * Width of the corner in its labelled form, cached from a render where it
-   * actually was. Once collapsed the element is ~28px wide and can no
-   * longer answer "would the full version fit?", so the last honest
-   * measurement is what the comparison keeps using.
-   */
-  const expandedCornerWidthRef = useRef(0);
-  // Read inside `measureCorner`, which must not be re-created on every toggle.
-  const cornerCollapsedRef = useRef(cornerCollapsed);
-  cornerCollapsedRef.current = cornerCollapsed;
-
   // Search input ref (for Ctrl+F focus)
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -234,142 +172,10 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
     return otherProjectMatches(domain.existingModels, nodes.map((n) => n.id), searchQuery);
   }, [searchQuery, matchingNodeIds, domain, nodes]);
 
-  // Update zoom percentage display
-  useEffect(() => {
-    setZoomPercent(Math.round(zoom * 100));
-  }, [zoom]);
-
-  // --- Zoom handlers -------------------------------------------------------
-
-  const handleZoomIn = useCallback(() => {
-    zoomIn({ duration: 200 });
-  }, [zoomIn]);
-
-  const handleZoomOut = useCallback(() => {
-    zoomOut({ duration: 200 });
-  }, [zoomOut]);
-
-  // Top padding = the toolbar's own bottom edge, so Fit never leaves the top
-  // row of cards under it (Logical and Physical alike).
-  const handleFitView = useCallback(() => {
-    fitView({ padding: fitViewPadding(measureTopInsetFrom(toolbarRowRef.current)), maxZoom: FIT_MAX_ZOOM, duration: 200 });
-  }, [fitView]);
-
-  // --- Layout options click-outside handler --------------------------------
-
-  useEffect(() => {
-    if (!layoutOptionsOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (layoutGroupRef.current && !layoutGroupRef.current.contains(e.target as Node)) {
-        setLayoutOptionsOpen(false);
-      }
-    };
-    // Escape closes the popover without reaching the canvas shortcut handler
-    // (which would clear the selection behind it), and gives focus back to
-    // the caret when it was inside the popover.
-    const keyHandler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      const group = layoutGroupRef.current;
-      if (group && group.contains(document.activeElement)) {
-        group.querySelector<HTMLButtonElement>('.toolbar__split-caret')?.focus();
-      }
-      setLayoutOptionsOpen(false);
-    };
-    // Use capture phase so this fires before React Flow canvas handlers
-    window.addEventListener('mousedown', handler, true);
-    document.addEventListener('keydown', keyHandler, true);
-    return () => {
-      window.removeEventListener('mousedown', handler, true);
-      document.removeEventListener('keydown', keyHandler, true);
-    };
-  }, [layoutOptionsOpen]);
-
-  // --- Model dropdown click-outside handler --------------------------------
-
-  useEffect(() => {
-    if (!modelDropdownOpen) return;
-
-    const handleClickOutside = (e: MouseEvent) => {
-      if (
-        modelDropdownRef.current &&
-        !modelDropdownRef.current.contains(e.target as Node)
-      ) {
-        setModelDropdownOpen(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [modelDropdownOpen]);
-
-  useEffect(() => {
-    if (!viewMenuOpen) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (viewIslandRef.current && !viewIslandRef.current.contains(e.target as Node)) {
-        setViewMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [viewMenuOpen]);
-
-  // --- Corner collapse: measured, not guessed -------------------------------
-
-  /**
-   * Collapse the corner only when the labelled buttons would overlap the
-   * toolbar. Both edges are read from the live layout: the toolbar's right edge
-   * moves with its content, and the corner's right edge is pinned to the canvas
-   * edge, so the question is simply whether the full-width corner would still
-   * start clear of the toolbar.
-   *
-   * There is no feedback loop to oscillate on — collapsing changes neither the
-   * toolbar's width nor the corner's right edge, and the width it is compared
-   * against is the cached expanded one — so a single threshold is enough.
-   *
-   * Where nothing can be measured (jsdom, a hidden panel: every rect is zero)
-   * the corner stays expanded. Not knowing is not a reason to hide the labels.
-   */
-  const measureCorner = useCallback(() => {
-    const corner = cornerRef.current;
-    const row = toolbarRowRef.current;
-    if (!corner || !row) return;
-
-    const cornerRect = corner.getBoundingClientRect();
-    // Only a render that is showing the labels can tell us how wide they are.
-    if (!cornerCollapsedRef.current && cornerRect.width > 0) {
-      expandedCornerWidthRef.current = cornerRect.width;
-    }
-    const expandedWidth = expandedCornerWidthRef.current;
-    if (expandedWidth <= 0) return;
-
-    const toolbarRight = row.getBoundingClientRect().right;
-    if (toolbarRight <= 0) return;
-    setCornerCollapsed(cornerRect.right - expandedWidth < toolbarRight + CORNER_MIN_GAP);
-  }, []);
-
   // Keyed on the toolbar existing at all: this component renders nothing
   // without a domain, and an effect that ran during that gap would observe a
   // null row and never look again.
   const toolbarRendered = domain !== null;
-
-  useLayoutEffect(() => {
-    if (!toolbarRendered) return;
-    measureCorner();
-
-    // The toolbar changes width without the window moving (a longer domain
-    // name, the search box, the stage-specific controls), and the window
-    // changes without the toolbar moving (the VS Code sidebar opening). Both
-    // have to re-run the comparison.
-    const observer =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measureCorner()) : null;
-    if (observer && toolbarRowRef.current) observer.observe(toolbarRowRef.current);
-    window.addEventListener('resize', measureCorner);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', measureCorner);
-    };
-  }, [measureCorner, toolbarRendered]);
 
   // --- Search room: how far the open search box may grow -------------------
 
@@ -407,110 +213,15 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
   useLayoutEffect(() => {
     if (!toolbarRendered) return;
     measureSearchRoom();
-    // The corner pill changes width when it collapses, without the row moving.
     const observer =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measureSearchRoom()) : null;
-    if (observer) {
-      if (toolbarRowRef.current) observer.observe(toolbarRowRef.current);
-      if (cornerRef.current) observer.observe(cornerRef.current);
-    }
+    if (observer && toolbarRowRef.current) observer.observe(toolbarRowRef.current);
     window.addEventListener('resize', measureSearchRoom);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', measureSearchRoom);
     };
   }, [measureSearchRoom, toolbarRendered]);
-
-  // An overflow menu left open behind an expansion would be a popup hanging off
-  // a trigger that no longer exists.
-  useEffect(() => {
-    if (!cornerCollapsed) setCornerMenuOpen(false);
-  }, [cornerCollapsed]);
-
-  // --- Corner menu click-outside / Escape handler --------------------------
-
-  useEffect(() => {
-    if (!cornerMenuOpen) return;
-
-    const handleClickOutside = (e: MouseEvent) => {
-      if (cornerMenuRef.current && !cornerMenuRef.current.contains(e.target as Node)) {
-        setCornerMenuOpen(false);
-      }
-    };
-    // Escape closes the menu without reaching the canvas shortcut handler,
-    // which would otherwise clear the selection behind it.
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      setCornerMenuOpen(false);
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [cornerMenuOpen]);
-
-  // --- Discrepancy dropdown click-outside handler --------------------------
-
-  useEffect(() => {
-    if (!discrepancyDropdownOpen) return;
-
-    const handleClickOutside = (e: MouseEvent) => {
-      if (
-        discrepancyDropdownRef.current &&
-        !discrepancyDropdownRef.current.contains(e.target as Node)
-      ) {
-        setDiscrepancyDropdownOpen(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [discrepancyDropdownOpen]);
-
-  // --- Discrepancy toggle handlers -----------------------------------------
-
-  /** Get comparison options for the active stage. */
-  const discrepancyOptions = useMemo((): { stage: Stage; label: string }[] => {
-    // No dbt project, nothing to compare against: no Diff control at all.
-    if (!domain || logicalOnly) return [];
-    switch (domain.stage) {
-      case 'physical':
-        return [{ stage: 'logical', label: 'Compare to Logical' }];
-      case 'logical':
-        return [{ stage: 'physical', label: 'Compare to Physical' }];
-      default:
-        return [];
-    }
-  }, [domain, logicalOnly]);
-
-  const handleDiscrepancySelect = useCallback(
-    (compareAgainst: Stage) => {
-      setDiscrepancyDropdownOpen(false);
-      setDiscrepancyCompareStage(compareAgainst);
-      setDiscrepancyVisible(true);
-      const message: WebviewMessage = {
-        type: 'toggleDiscrepancy',
-        payload: { enabled: true, compareAgainst },
-      };
-      vscode.postMessage(message);
-    },
-    [vscode, setDiscrepancyCompareStage, setDiscrepancyVisible],
-  );
-
-  const handleDiscrepancyOff = useCallback(() => {
-    setDiscrepancyDropdownOpen(false);
-    setDiscrepancyVisible(false);
-    setDiscrepancyCompareStage(null);
-    const message: WebviewMessage = {
-      type: 'toggleDiscrepancy',
-      payload: { enabled: false },
-    };
-    vscode.postMessage(message);
-  }, [vscode, setDiscrepancyVisible, setDiscrepancyCompareStage]);
 
   // --- Search handlers -----------------------------------------------------
 
@@ -721,20 +432,6 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
     vscode.postMessage(message);
   }, [vscode]);
 
-  // --- Refresh Manifest handler ----------------------------------------------
-
-  const handleRefreshManifest = useCallback(() => {
-    if (isRefreshing) return;
-
-    setIsRefreshing(true);
-    const message: WebviewMessage = { type: 'refreshManifest' };
-    vscode.postMessage(message);
-
-    // Reset refreshing state after a timeout (the actual refresh is async)
-    // The extension will show its own progress notification
-    setTimeout(() => setIsRefreshing(false), 1000);
-  }, [isRefreshing, vscode]);
-
   // --- View File handler ----------------------------------------------------
 
   const handleViewFile = useCallback(() => {
@@ -814,40 +511,9 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
         </div>
         </div>
 
-        <div className="toolbar__island toolbar__island--canvas">
-        {/* Zoom controls */}
-        <div className="toolbar__section toolbar__zoom">
-          <button
-            className="toolbar__button"
-            onClick={handleZoomOut}
-            title="Zoom out"
-            aria-label="Zoom out"
-          >
-            <IconMinus />
-          </button>
-          <span className="toolbar__zoom-level">{zoomPercent}%</span>
-          <button
-            className="toolbar__button"
-            onClick={handleZoomIn}
-            title="Zoom in"
-            aria-label="Zoom in"
-          >
-            <IconPlus />
-          </button>
-          <button
-            className="toolbar__button"
-            onClick={handleFitView}
-            title="Fit view to show all nodes"
-            aria-label="Fit view to show all nodes"
-          >
-            <IconFit />
-          </button>
-        </div>
-
         {/* Undo/Redo — hidden in read-only mode */}
         {!isReadOnly && (
-          <>
-            <div className="toolbar__divider" />
+          <div className="toolbar__island toolbar__island--history">
             <div className="toolbar__section toolbar__undo-redo">
               <button
                 className="toolbar__button"
@@ -866,12 +532,11 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
                 <IconRedo />
               </button>
             </div>
-          </>
+          </div>
         )}
-        </div>
 
         <div className="toolbar__island toolbar__island--arrange">
-        {/* Auto Layout + options + Refresh Manifest */}
+        {/* Auto Layout + options */}
         <div className="toolbar__section">
           <div className="toolbar__split-group" ref={layoutGroupRef} data-guide={GUIDE_TARGETS.canvasLayout}>
             <button
@@ -1036,22 +701,10 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
             )}
           </div>
 
-          {/* Refresh Manifest — dbt data only, so not without a dbt project */}
-          {!logicalOnly && (
-            <button
-              className="toolbar__button toolbar__button--tooltip"
-              onClick={handleRefreshManifest}
-              disabled={isRefreshing}
-              data-tooltip="Refresh"
-              aria-label="Refresh manifest data"
-            >
-              {isRefreshing ? <span className="toolbar__spinner" /> : <IconRefresh />}
-            </button>
-          )}
         </div>
         </div>
 
-        <div className={`toolbar__island toolbar__island--view${viewMenuOpen ? ' toolbar__island--view-open' : ''}`} ref={viewIslandRef}>
+        <div className="toolbar__island toolbar__island--view">
         {/* Search (F402) */}
         <div className="toolbar__section toolbar__search">
           <span className="toolbar__search-icon" aria-hidden="true">
@@ -1087,112 +740,19 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
           )}
         </div>
 
-        {/* Narrow editor only: the view preferences fold behind this button. */}
-        <button
-          type="button"
-          className={`toolbar__button toolbar__view-toggle${viewMenuOpen ? ' toolbar__button--active' : ''}`}
-          onClick={() => setViewMenuOpen((open) => !open)}
-          title="View options: columns, the line under table names, line style, select mode"
-          aria-label="View options"
-          aria-haspopup="true"
-          aria-expanded={viewMenuOpen}
-        >
-          <IconView />
-        </button>
-        <div
-          className="toolbar__view-group"
-          onKeyDown={(e) => { if (e.key === 'Escape' && viewMenuOpen) { e.stopPropagation(); setViewMenuOpen(false); } }}
-        >
-        {/* Which columns the tables show — a view preference, on every stage and read-only diagram too */}
-        <div className="toolbar__section">
-          <ColumnFilterMenu />
+        <ViewMenu />
         </div>
 
-        {/* What the line under every table's name shows — a view preference too */}
-        <div className="toolbar__section">
-          <TableSubtitleMenu />
-        </div>
-
-        {/* Line style — a view preference, so on every stage and read-only diagram too */}
-        <div className="toolbar__section">
-          <LineStyleSwitch />
-        </div>
-
-        {/* Canvas mode — select vs pan */}
-        {!domain?.readOnly && (
-          <div className="toolbar__section">
-            <button
-              className={`toolbar__button toolbar__button--tooltip${canvasMode === 'select' ? ' toolbar__button--active' : ''}`}
-              onClick={() => setCanvasMode(canvasMode === 'select' ? 'pan' : 'select')}
-              data-tooltip={canvasMode === 'select' ? 'Pan Mode' : 'Select Mode'}
-              aria-label="Toggle select mode"
-              aria-pressed={canvasMode === 'select'}
-            >
-              <IconMarquee />
-            </button>
-          </div>
-        )}
-        </div>
-        </div>
-
-        {(discrepancyOptions.length > 0 || !logicalOnly || !isReadOnly) && (
-        <div className="toolbar__island toolbar__island--actions">
-        {/* Discrepancy toggle */}
-        {discrepancyOptions.length > 0 && (
-          <>
-            <div className="toolbar__section">
-              <div className="toolbar__dropdown" ref={discrepancyDropdownRef}>
-                <button
-                  className={`toolbar__dropdown-trigger${discrepancyVisible ? ' toolbar__dropdown-trigger--active' : ''}`}
-                  onClick={() => {
-                    if (discrepancyVisible) {
-                      handleDiscrepancyOff();
-                    } else if (discrepancyOptions.length === 1) {
-                      handleDiscrepancySelect(discrepancyOptions[0].stage);
-                    } else {
-                      setDiscrepancyDropdownOpen(!discrepancyDropdownOpen);
-                    }
-                  }}
-                  title={compareButtonWording(domain.stage, discrepancyVisible, discrepancyCompareStage).title}
-                  aria-label={compareButtonWording(domain.stage, discrepancyVisible, discrepancyCompareStage).label}
-                  aria-haspopup={discrepancyOptions.length > 1 ? 'menu' : undefined}
-                  aria-expanded={discrepancyDropdownOpen}
-                >
-                  {!discrepancyVisible && <IconCompare />}
-                  <span className="toolbar__label">{compareButtonWording(domain.stage, discrepancyVisible, discrepancyCompareStage).label}</span>
-                  {!discrepancyVisible && discrepancyOptions.length > 1 && (
-                    <span className="toolbar__dropdown-arrow"><IconChevronDown size={11} /></span>
-                  )}
-                </button>
-                {discrepancyDropdownOpen && !discrepancyVisible && (
-                  <div className="toolbar__dropdown-menu" role="menu">
-                    {discrepancyOptions.map(({ stage, label }) => (
-                      <button
-                        key={stage}
-                        className="toolbar__dropdown-item"
-                        onClick={() => handleDiscrepancySelect(stage)}
-                        role="menuitem"
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </>
-        )}
-
-        {/* dbt command — copies a dbt build / run / test for the diagram's tables; a dbt project only, every stage */}
+        {/* A dbt project only, on every stage */}
         {!logicalOnly && (
-          <div className="toolbar__section">
-            <DbtCommandMenu nodes={nodes} />
+          <div className="toolbar__island toolbar__island--dbt">
+            <DbtMenu stage={domain.stage} nodes={nodes} />
           </div>
         )}
 
         {/* Add Dropdown — hidden in read-only mode */}
         {!isReadOnly && (
-          <>
+          <div className="toolbar__island toolbar__island--actions">
             <div className="toolbar__section">
               <div className="toolbar__dropdown" ref={modelDropdownRef}>
                 <button
@@ -1222,7 +782,7 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
                       onClick={handleAddExistingModel}
                       role="menuitem"
                     >
-                      {ADD_EXISTING_TABLES_LABEL}
+                      {`${ADD_EXISTING_TABLES_LABEL}…`}
                     </button>
                     <button
                       className="toolbar__dropdown-item"
@@ -1231,108 +791,64 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
                       disabled={domain.models.length === 0}
                       title={domain.models.length === 0 ? NO_TABLES_FOR_RELATIONSHIP : undefined}
                     >
-                      New Relationship
+                      New Relationship…
                     </button>
                     <div className="toolbar__dropdown-divider" />
                     <button
                       className="toolbar__dropdown-item"
                       onClick={handleNewAnnotation}
                       role="menuitem"
-                      title="Create a note at the viewport centre (or double-click blank canvas)"
+                      title="Put a note in the middle of the canvas, or double-click where you want one"
                     >
                       New Note
+                      <span className="toolbar__dropdown-key" aria-hidden="true">Double-click</span>
                     </button>
                   </div>
                 )}
               </div>
             </div>
-          </>
-        )}
-        </div>
+          </div>
         )}
         </div>
 
         {/* Row 2: Stage tabs (attached below toolbar) — a lone Logical tab says nothing */}
-        {!logicalOnly && <StageTabs activeStage={domain.stage} readOnly={isReadOnly} />}
+        {!logicalOnly && (
+          <div className="toolbar__stages">
+            <StageTabs activeStage={domain.stage} readOnly={isReadOnly} />
+            <ComparingPill stage={domain.stage} />
+          </div>
+        )}
       </Panel>
 
-      {/*
-        Corner actions — top-right. Labelled while they fit; one overflow glyph
-        once they would run into the toolbar. `measureCorner` decides which,
-        from the live layout rather than a breakpoint.
-      */}
+      {/* What is done with the diagram as a whole, one menu at every width. */}
       <Panel position="top-right" className="toolbar__corner">
         <div className="toolbar__corner-actions" ref={cornerRef}>
-          {cornerCollapsed ? (
-            <div className="toolbar__corner-menu" ref={cornerMenuRef}>
-              <button
-                className={`toolbar__corner-trigger${cornerMenuOpen ? ' toolbar__corner-trigger--active' : ''}`}
-                data-guide={GUIDE_TARGETS.canvasFile}
-                onClick={() => setCornerMenuOpen((open) => !open)}
-                title="More actions"
-                aria-label="More actions"
-                aria-haspopup="menu"
-                aria-expanded={cornerMenuOpen}
-              >
-                <IconMore />
-              </button>
-              {cornerMenuOpen && (
-                <div className="toolbar__dropdown-menu toolbar__corner-list" role="menu">
-                  <button
-                    className="toolbar__dropdown-item"
-                    onClick={handleExport}
-                    role="menuitem"
-                    title={exportTitle}
-                  >
-                    <span className="toolbar__glyph" aria-hidden="true"><IconExport /></span> Export as Mermaid or DBML…
-                  </button>
-                  <button
-                    className="toolbar__dropdown-item"
-                    onClick={handleSendFeedback}
-                    role="menuitem"
-                  >
-                    <span className="toolbar__glyph" aria-hidden="true"><IconFeedback /></span> Send feedback
-                  </button>
-                  <button
-                    className="toolbar__dropdown-item"
-                    onClick={handleViewFile}
-                    role="menuitem"
-                    title="Open the diagram's file in a text editor"
-                  >
-                    <span className="toolbar__glyph" aria-hidden="true"><IconFile /></span> Open file
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <>
-              <button
-                className="toolbar__corner-button toolbar__corner-button--icon"
-                onClick={handleExport}
-                title={exportTitle}
-                aria-label="Export diagram as Mermaid or DBML"
-              >
-                <IconExport />
-              </button>
-              <button
-                className="toolbar__corner-button"
-                onClick={handleSendFeedback}
-                title="Send feedback"
-                aria-label="Send feedback"
-              >
-                <span className="toolbar__glyph" aria-hidden="true"><IconFeedback /></span> Feedback
-              </button>
-              <button
-                className="toolbar__corner-button"
-                data-guide={GUIDE_TARGETS.canvasFile}
-                onClick={handleViewFile}
-                title="Open file"
-                aria-label="Open the diagram's file in a text editor"
-              >
-                <span className="toolbar__glyph" aria-hidden="true"><IconFile /></span> View File
-              </button>
-            </>
-          )}
+          <div className="toolbar__corner-menu" ref={cornerMenuRef}>
+            <button
+              className={`toolbar__corner-trigger${cornerMenuOpen ? ' toolbar__corner-trigger--active' : ''}`}
+              data-guide={GUIDE_TARGETS.canvasFile}
+              onClick={() => setCornerMenuOpen((open) => !open)}
+              title="Export, open file, send feedback"
+              aria-label="More actions"
+              aria-haspopup="menu"
+              aria-expanded={cornerMenuOpen}
+            >
+              <IconMore />
+            </button>
+            {cornerMenuOpen && (
+              <div className="toolbar__dropdown-menu toolbar__corner-list" role="menu">
+                <button className="toolbar__dropdown-item" onClick={handleExport} role="menuitem" title={exportTitle}>
+                  <span className="toolbar__glyph" aria-hidden="true"><IconExport /></span> Export as Mermaid or DBML…
+                </button>
+                <button className="toolbar__dropdown-item" onClick={handleViewFile} role="menuitem" title="Open the diagram's file in a text editor">
+                  <span className="toolbar__glyph" aria-hidden="true"><IconFile /></span> Open file
+                </button>
+                <button className="toolbar__dropdown-item" onClick={handleSendFeedback} role="menuitem">
+                  <span className="toolbar__glyph" aria-hidden="true"><IconFeedback /></span> Send feedback
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </Panel>
     </>

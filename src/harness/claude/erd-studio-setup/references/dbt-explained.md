@@ -43,7 +43,7 @@ line, then get back to the task. If the user wants more, expand in your own word
 | **cardinality** | How many rows on each side of a link can match: *many-to-one* means many orders belong to one customer. |
 | **fact / dimension** | A *fact* table records events or measurements (orders, payments); a *dimension* describes things (customers, products). |
 <!-- dbt-only -->| **drift** | Any difference between the logical design and what dbt actually has — a missing column, a different type, a missing link. |<!-- /dbt-only -->
-<!-- dbt-only -->| **diff** | ERD Studio's comparison of logical against physical. The same check as the **Compare with dbt** button in the canvas toolbar. |<!-- /dbt-only -->
+<!-- dbt-only -->| **diff** | ERD Studio's comparison of logical against physical. The same check as **Compare with dbt** in the canvas toolbar's **dbt** menu. |<!-- /dbt-only -->
 | **canvas** | The diagram view inside VS Code where ERD Studio draws a domain. |
 <!-- dbt-only -->| **ghost / phantom** | A table in the diagram that the dbt project does not have — usually a typo or something not built yet. |<!-- /dbt-only -->
 

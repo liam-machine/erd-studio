@@ -35,21 +35,23 @@
 }
 
 .toolbar-container .toolbar__island,
-.toolbar-container .stage-tabs {
+.toolbar-container .stage-tabs,
+.toolbar__comparing {
   pointer-events: auto;
 }
 
-/* While one of its menus or popovers is open, the toolbar's Panel rises to
-   the popover layer, so the menu hangs over the detail panel (a later Panel
-   at the same z-index) instead of under it. */
-.react-flow__panel.toolbar-container:has(.toolbar__dropdown-menu, .toolbar__lp, .toolbar__island--view-open, .column-filter__panel) {
+/* While one of its menus or popovers is open, the toolbar's Panel (or the
+   corner's) rises to the popover layer, so the menu hangs over the detail
+   panel (a later Panel at the same z-index) instead of under it. */
+.react-flow__panel.toolbar-container:has(.toolbar__dropdown-menu, .toolbar__lp),
+.react-flow__panel.toolbar__corner:has(.toolbar__dropdown-menu) {
   z-index: var(--z-popover);
 }
 
 /* ---------------------------------------------------------------------------
    The bar: a row of glass islands
-   The row itself is transparent; each island (identity, canvas, arrange,
-   view, actions) is its own capsule of material, 34px tall like the corner
+   The row itself is transparent; each island (identity, history, arrange,
+   view, dbt, actions) is its own capsule of material, 34px tall like the corner
    pill, so the top edge of the chrome reads as one calm line. The row never
    wraps: on a narrower editor it compacts instead (see "Narrow editors").
    --------------------------------------------------------------------------- */
@@ -80,8 +82,7 @@
 }
 
 /* An island with an open popover sits above its neighbours and the tabs. */
-.toolbar__island:has(.toolbar__dropdown-menu, .toolbar__lp, .column-filter__panel),
-.toolbar__island--view-open {
+.toolbar__island:has(.toolbar__dropdown-menu, .toolbar__lp) {
   z-index: 1;
 }
 
@@ -129,14 +130,7 @@
 /* Inside an island the controls are capsules too (concentric with it). */
 .toolbar__island .toolbar__button,
 .toolbar__island .toolbar__dropdown-trigger,
-.toolbar__island .toolbar__split-group,
-.toolbar__island .column-filter__button,
-.toolbar__island .line-style-switch {
-  border-radius: var(--radius-pill);
-}
-
-.toolbar__island .line-style-switch::before,
-.toolbar__island .line-style-switch__option {
+.toolbar__island .toolbar__split-group {
   border-radius: var(--radius-pill);
 }
 
@@ -230,24 +224,6 @@
 }
 
 /* ---------------------------------------------------------------------------
-   Zoom controls
-   --------------------------------------------------------------------------- */
-
-.toolbar__zoom {
-  gap: 0;
-}
-
-.toolbar__zoom-level {
-  min-width: 38px;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  white-space: nowrap;
-}
-
-/* ---------------------------------------------------------------------------
    Buttons: quiet glass controls, a soft fill on hover
    --------------------------------------------------------------------------- */
 
@@ -324,14 +300,6 @@
   border-color: var(--control-border-hover);
 }
 
-/* A toggled button (select mode). */
-.toolbar__button--active,
-.toolbar__button--active:hover:not(:disabled) {
-  background: var(--control-fill-selected);
-  border-color: var(--control-border-selected);
-  color: var(--control-fg-selected);
-}
-
 /* A glyph inside a button: decorative, the button carries the name. */
 .toolbar__glyph {
   display: inline-flex;
@@ -394,14 +362,14 @@
 }
 
 /* ---------------------------------------------------------------------------
-   Dropdown triggers (Compare, + Add)
+   Dropdown triggers (View, dbt, + Add)
    --------------------------------------------------------------------------- */
 
 .toolbar__dropdown {
   position: relative;
 }
 
-/* Neutral filled control: Compare. */
+/* Neutral filled control: View, dbt. */
 .toolbar__dropdown-trigger {
   display: inline-flex;
   align-items: center;
@@ -484,24 +452,45 @@
   transform: rotate(180deg);
 }
 
-/* Active dropdown trigger: the comparison is on (Stop comparing). */
-.toolbar__dropdown-trigger--active,
-.toolbar__dropdown-trigger--active:hover {
-  background:
-    linear-gradient(var(--glass-tint-warning), var(--glass-tint-warning)),
-    var(--glass-tint-warning);
-  border-color: var(--glass-tint-warning-edge);
-  color: var(--text-primary);
+/* The stage tabs, and beside them the comparison that is on. The pill hangs
+   off the tabs' side, so the tabs stay centred under the row. */
+.toolbar__stages {
+  position: relative;
 }
 
-.toolbar__dropdown-trigger--active::before {
-  content: '';
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warning-fg);
-  box-shadow: 0 0 0 3px var(--glass-tint-warning);
+.toolbar__comparing {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-left: var(--shell-gap);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--glass-tint-warning-edge);
+  border-radius: var(--radius-pill);
+  background:
+    linear-gradient(var(--glass-tint-warning), var(--glass-tint-warning)),
+    var(--glass-surface-2);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  backdrop-filter: var(--glass-backdrop);
+  box-shadow: var(--glass-elevation-2);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toolbar__comparing:hover {
+  border-color: var(--control-border-hover);
+}
+
+.toolbar__comparing:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
 }
 
 /* ---------------------------------------------------------------------------
@@ -586,6 +575,22 @@
   height: 1px;
   margin: var(--space-1) var(--space-3);
   background: var(--glass-divider);
+}
+
+/* What the items under it act on ("Copy a command for the 5 tables here"). */
+.toolbar__dropdown-heading {
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* Another way to do the same, at the right of its item. */
+.toolbar__dropdown-key {
+  margin-left: auto;
+  padding-left: var(--space-5);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
 }
 
 /* ---------------------------------------------------------------------------
@@ -745,47 +750,6 @@
 .toolbar__check {
   color: var(--accent);
   font-size: var(--text-sm);
-}
-
-/* ---------------------------------------------------------------------------
-   Quick tooltips (instant on hover), a thin glass label
-   --------------------------------------------------------------------------- */
-
-.toolbar__button--tooltip {
-  position: relative;
-}
-
-.toolbar__button--tooltip::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  z-index: var(--z-menu);
-  margin-top: var(--space-5);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm);
-  background: var(--glass-surface-3);
-  -webkit-backdrop-filter: var(--glass-backdrop-thin);
-  backdrop-filter: var(--glass-backdrop-thin);
-  box-shadow: var(--glass-elevation-1);
-  color: var(--text-primary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1.3;
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-  transform: translate(-50%, -2px);
-  transition:
-    opacity var(--duration-fast) var(--ease-standard),
-    transform var(--duration-fast) var(--ease-out);
-}
-
-.toolbar__button--tooltip:hover::after {
-  opacity: 1;
-  transform: translate(-50%, 0);
-  transition-delay: 0.15s; /* Very short delay - appears quickly */
 }
 
 /* ---------------------------------------------------------------------------
@@ -1177,12 +1141,7 @@
 }
 
 /* ---------------------------------------------------------------------------
-   Top-right corner actions: one glass pill, exactly --shell-corner-height tall
-
-   Labelled buttons while they fit, and one overflow glyph once they would run
-   into the top-centre toolbar — which grows with the domain name, the search
-   box and the discrepancy controls, so the switch is decided by measurement in
-   `Toolbar.tsx` rather than by a breakpoint here.
+   Top-right corner: the "…" menu, a glass pill --shell-corner-height tall
    --------------------------------------------------------------------------- */
 
 .toolbar__corner {
@@ -1192,7 +1151,7 @@
 /* The pill. Its material is the shared ::before above (so the overflow menu
    inside it can frost the canvas); 3px padding around 28px controls makes the
    outer height exactly --shell-corner-height, which the detail panel's offset
-   assumes. Measured by `measureCorner`. */
+   assumes. */
 .toolbar__corner-actions {
   position: relative;
   display: flex;
@@ -1203,57 +1162,11 @@
   border-radius: var(--radius-pill);
 }
 
-/* The labelled form: quiet controls inside the pill. */
-.toolbar__corner-button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  height: var(--control-height);
-  padding: 0 var(--space-5);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard),
-    transform var(--duration-instant) var(--ease-standard);
-}
-
-.toolbar__corner-button:hover {
-  background: var(--control-fill-hover);
-  border-color: var(--control-border-hover);
-  color: var(--text-primary);
-}
-
-.toolbar__corner-button:active {
-  background: var(--control-fill-active);
-  transform: scale(0.96);
-}
-
-.toolbar__corner-button:focus-visible,
 .toolbar__corner-trigger:focus-visible {
   outline: var(--focus-outline);
   outline-offset: 1px;
 }
 
-/* A glyph-only corner button (Export), the size of the overflow trigger, so it
-   costs the labelled corner as little width as possible. */
-.toolbar__corner-button--icon {
-  justify-content: center;
-  width: var(--control-height);
-  padding: 0;
-  font-size: var(--text-lg);
-}
-
-/* The collapsed form. */
 .toolbar__corner-menu {
   position: relative;
 }
@@ -1303,19 +1216,6 @@
   transform-origin: top right;
 }
 
-/* ---------------------------------------------------------------------------
-   View island: the view preferences sit inline on a wide editor, and fold
-   behind one "View" button (a raised glass popover) on a narrow one.
-   --------------------------------------------------------------------------- */
-
-.toolbar__view-group {
-  display: contents;
-}
-
-.toolbar__view-toggle {
-  display: none;
-}
-
 .toolbar__island--view .toolbar__search {
   margin-right: var(--space-1);
 }
@@ -1323,12 +1223,13 @@
 /* ---------------------------------------------------------------------------
    Narrow editors: compact instead of wrapping (the detail panel and the
    minimap are placed for a one-row toolbar). The webview is its own
-   document, so these widths are the editor's, not the window's.
+   document, so these widths are the editor's, not the window's. Every
+   control stays at every width; only the diagram's name goes, below 680px.
    --------------------------------------------------------------------------- */
 
 /* 1. Search folds to a round icon until it has focus or a query; the
    layer chip keeps only its badge. */
-@media (max-width: 1440px) {
+@media (max-width: 1040px) {
   .toolbar__search-input {
     width: var(--control-height);
     padding-right: 0;
@@ -1369,9 +1270,9 @@
 
 /* 2. Labels give way to their icons (each button keeps its aria-label and
    title); the Add label stays, it is the primary action. */
-@media (max-width: 1280px) {
+@media (max-width: 860px) {
   .toolbar__split-main .toolbar__label,
-  .toolbar__dropdown-trigger:not(.toolbar__dropdown-trigger--primary):not(.toolbar__dropdown-trigger--active) .toolbar__label {
+  .toolbar__dropdown-trigger:not(.toolbar__dropdown-trigger--primary) .toolbar__label {
     display: none;
   }
 
@@ -1379,58 +1280,45 @@
     padding: 0 var(--space-3) 0 var(--space-4);
   }
 
-  .toolbar__dropdown-trigger:not(.toolbar__dropdown-trigger--primary):not(.toolbar__dropdown-trigger--active) {
+  .toolbar__dropdown-trigger:not(.toolbar__dropdown-trigger--primary) {
     justify-content: center;
     padding: 0 var(--space-3);
   }
+}
 
+/* 3. The diagram's name goes (the editor's tab shows it), and the tabs' hints. */
+@media (max-width: 680px) {
+  .toolbar__island--identity,
   .stage-tabs__hint {
     display: none;
   }
 }
 
-/* 3. The view preferences fold into the View popover. */
-@media (max-width: 1140px) {
-  .toolbar__view-toggle {
-    display: inline-flex;
+/* 4. The narrowest: closer together, so the row still clears the "…" menu. */
+@media (max-width: 520px) {
+  .toolbar {
+    gap: var(--space-2);
   }
 
-  .toolbar__view-group {
-    position: absolute;
-    top: 100%;
-    right: 0;
-    z-index: var(--z-popover);
+  .toolbar__dropdown-trigger .toolbar__label,
+  .toolbar__island--view .toolbar__dropdown-arrow,
+  .toolbar__island--dbt .toolbar__dropdown-arrow {
     display: none;
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-3);
-    min-width: 200px;
-    margin-top: var(--space-5);
-    padding: var(--space-4);
-    border: 1px solid var(--glass-border);
-    border-radius: var(--radius-lg);
-    background: var(--glass-surface-3);
-    -webkit-backdrop-filter: var(--glass-backdrop);
-    backdrop-filter: var(--glass-backdrop);
-    box-shadow: var(--glass-elevation-3);
-    transform-origin: top right;
-    animation: toolbar-pop var(--duration-base) var(--ease-spring);
   }
 
-  .toolbar__island--view-open .toolbar__view-group {
+  /* The comparison's pill takes its own room instead of hanging off the tabs. */
+  .toolbar__stages {
     display: flex;
+    gap: var(--space-2);
   }
 
-  .toolbar__view-group > .toolbar__section {
-    justify-content: center;
-  }
-
-  .toolbar__view-group .line-style-switch {
-    width: 100%;
+  .toolbar__comparing {
+    position: static;
+    margin-left: 0;
   }
 }
 
-/* 4. The open search box grows only as far as the centred row has room for,
+/* 5. The open search box grows only as far as the centred row has room for,
    so it never pushes the row under the corner pill or off the left edge.
    `--toolbar-search-room` is measured in Toolbar.tsx (searchRoom.ts). */
 @media (max-width: 900px) {
@@ -1447,8 +1335,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .toolbar__dropdown-menu,
-  .toolbar__lp,
-  .toolbar__view-group {
+  .toolbar__lp {
     animation: none;
   }
 

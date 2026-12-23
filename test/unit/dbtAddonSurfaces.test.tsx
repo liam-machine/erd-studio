@@ -466,7 +466,7 @@ async function canvasText(provider: SemanticEditorProvider, file: string, c: Cas
     const buttons = [...document.querySelectorAll('button')];
     const named = (re: RegExp) => buttons.some((b) => re.test(`${b.textContent ?? ''} ${b.getAttribute('aria-label') ?? ''} ${b.getAttribute('title') ?? ''}`));
     if (named(/Compare with dbt/)) { control('Compare with dbt'); }
-    if (named(/Refresh manifest data/i)) { control('Refresh Manifest'); }
+    if (named(/Refresh dbt data/i)) { control('Refresh Manifest'); }
     if (named(/Add Tables from dbt/)) { control('Add Tables from dbt'); }
     if (named(/Run dbt parse/)) { control('Run dbt parse'); }
     if (named(/^\s*⊕?\s*Sync\b/)) { control('Sync'); }
@@ -533,12 +533,12 @@ async function canvasText(provider: SemanticEditorProvider, file: string, c: Cas
   act(() => { store().setAddExistingModelDialogOpen(false); });
 
   // Compare with dbt (dbt project only), and the panel it opens (Sync).
-  const compare = [...document.querySelectorAll('button')].find((b) => /Compare with dbt/.test(b.textContent ?? ''));
-  if (compare) {
+  const dbtMenu = document.querySelector<HTMLElement>('button[aria-label="dbt"]');
+  if (dbtMenu) {
+    act(() => { fireEvent.click(dbtMenu); });
+    const compare = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => /Compare with dbt/.test(el.textContent ?? ''))!;
     act(() => { fireEvent.click(compare); });
     await pump();
-    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="option"]')].find((el) => /dbt|physical/i.test(el.textContent ?? ''));
-    if (option) { act(() => { fireEvent.click(option); }); await pump(); }
     collect('comparing');
   }
 

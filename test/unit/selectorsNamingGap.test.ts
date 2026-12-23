@@ -184,7 +184,7 @@ describe('Regenerate dbt selectors.yml where dbt names a diagram table different
     expect(aboutSelectors(info)).toEqual([]);
     expect(aboutSelectors(warn)).toEqual([
       `${WROTE} In dbt's files, 1 table has another name, so its selector may leave it out of a build. `
-        + 'The dbt command button on a diagram\'s toolbar copies a command with dbt\'s names. fct_order is orders_fact in dbt.',
+        + 'The dbt menu on a diagram\'s toolbar copies a command with dbt\'s names. fct_order is orders_fact in dbt.',
     ]);
     expect(warn.mock.calls.find((c) => /selector/i.test(String(c[0])))?.slice(1)).toEqual([SHOW_LOGS_BUTTON]);
     // fct_large_table is not in dbt at all: never reported as named differently.

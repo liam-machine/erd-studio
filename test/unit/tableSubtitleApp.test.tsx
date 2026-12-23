@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The line under each table's name in the webview (#367): the toolbar's
- * "Under name" menu lists the project's table fields, the values tables
+ * The line under each table's name in the webview (#367): the View menu's
+ * "Under each name" list holds the project's table fields, the values tables
  * carry that the list does not name, Description and Nothing, on every stage
  * (a view preference, so read-only and physical diagrams have it too). A pick
  * switches the store at once and posts `setTableSubtitle`; the host's
@@ -63,12 +63,14 @@ function postFromHost(data: unknown) {
 }
 
 const sent = () => mockVsCode.postMessage.mock.calls.map((c) => c[0] as { type: string; payload?: unknown });
-const button = () => screen.getByRole('button', { name: /^Under name:/ });
-const openMenu = () => {
-  fireEvent.click(button());
-  return screen.getByRole('menu', { name: "The line under every table's name" });
+const viewButton = () => screen.getByRole('button', { name: 'View' });
+const openView = () => fireEvent.click(viewButton());
+const list = () => screen.getByRole('combobox', { name: 'Under each name' }) as HTMLSelectElement;
+const pick = (label: string) => {
+  const option = [...list().options].find((o) => o.label === label);
+  if (!option) throw new Error(`no option ${label}`);
+  fireEvent.change(list(), { target: { value: option.value } });
 };
-const item = (name: string) => screen.getByRole('menuitemradio', { name });
 /** What each table's line reads, from the nodes the canvas was given. */
 const lines = () =>
   Object.fromEntries(
@@ -94,59 +96,43 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-describe('the toolbar "Under name" menu', () => {
-  it('says Grain by default and lists the fields, what the tables carry, Description and Nothing', () => {
+describe('the View menu\'s "Under each name" list', () => {
+  it('is on Grain by default and lists the fields, what the tables carry, Description and Nothing', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: subjectArea() });
-    expect(button().getAttribute('aria-label')).toBe('Under name: Grain');
-    // A glyph in the toolbar: its name and hover text say what it is and what is on.
-    expect(button().getAttribute('title')).toBe("Under name: Grain. Choose what the line under every table's name shows.");
-    expect(button().className).toBe('table-subtitle__button');
-    const menu = openMenu();
-    expect(menu.querySelector('.table-subtitle__title')?.textContent).toBe("Under each table's name, show");
-    expect(within(menu).getAllByRole('menuitemradio').map((el) => el.textContent)).toEqual([
-      '✓Grain', 'Purpose', 'Owner', 'steward', 'Description', 'Nothing',
-    ]);
-    expect(within(menu).getByRole('group', { name: 'Not in your list' }).textContent).toContain('steward');
-    expect(item('Grain').getAttribute('aria-checked')).toBe('true');
-    expect(item('Owner').getAttribute('aria-checked')).toBe('false');
+    expect(viewButton().getAttribute('title')).toContain('Under each name: Grain.');
+    openView();
+    expect(list().selectedOptions[0].label).toBe('Grain');
+    expect([...list().options].map((o) => o.label)).toEqual(['Grain', 'Purpose', 'Owner', 'steward', 'Description', 'Nothing']);
+    expect(within(list()).getByRole('group', { name: 'Not in your list' }).textContent).toBe('steward');
   });
 
-  it('a pick switches every table at once, posts setTableSubtitle and closes; the same pick posts nothing', () => {
+  it('a pick switches every table at once and posts setTableSubtitle', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: subjectArea() });
     expect(lines()).toEqual({ dim_customer: 'One row per customer', dim_region: null });
+    openView();
     mockVsCode.postMessage.mockClear();
 
-    openMenu();
-    fireEvent.click(item('Owner'));
+    pick('Owner');
     expect(useEditorStore.getState().tableSubtitle).toBe('field:owner');
     // No new diagram payload arrived: the choice alone redraws the tables.
     expect(lines()).toEqual({ dim_customer: 'crm-team', dim_region: 'finance-team' });
     expect(sent()).toEqual([{ type: 'setTableSubtitle', payload: { tableSubtitle: 'field:owner' } }]);
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(button().getAttribute('aria-label')).toBe('Under name: Owner');
-    // Anything but the grain tints the glyph, so a choice made long ago is not invisible.
-    expect(button().className).toBe('table-subtitle__button table-subtitle__button--set');
-
-    openMenu();
-    fireEvent.click(item('Owner'));
-    expect(sent()).toHaveLength(1);
+    expect(viewButton().getAttribute('title')).toContain('Under each name: Owner.');
   });
 
   it('Description shows each description, a value no list names shows by its key, Nothing shows no line', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: subjectArea() });
-    openMenu();
-    fireEvent.click(item('Description'));
+    openView();
+    pick('Description');
     expect(lines()).toEqual({ dim_customer: 'Every customer who has placed an order.', dim_region: 'Sales regions.' });
-    openMenu();
-    fireEvent.click(item('steward'));
+    pick('steward');
     expect(sent().at(-1)).toEqual({ type: 'setTableSubtitle', payload: { tableSubtitle: 'field:steward' } });
     // A table with nothing written for it shows no line: never the grain in its place.
     expect(lines()).toEqual({ dim_customer: 'ana', dim_region: null });
-    openMenu();
-    fireEvent.click(item('Nothing'));
+    pick('Nothing');
     expect(sent().at(-1)).toEqual({ type: 'setTableSubtitle', payload: { tableSubtitle: 'none' } });
     expect(lines()).toEqual({ dim_customer: null, dim_region: null });
   });
@@ -154,57 +140,22 @@ describe('the toolbar "Under name" menu', () => {
   it('is there on a read-only diagram and on the physical stage too', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: subjectArea({ readOnly: true }) });
-    expect(button()).toBeTruthy();
+    openView();
+    expect(list()).toBeTruthy();
     postFromHost({ type: 'stageData', payload: subjectArea({ stage: 'physical', readOnly: true }) });
-    openMenu();
-    fireEvent.click(item('Purpose'));
+    pick('Purpose');
     expect(sent().at(-1)).toEqual({ type: 'setTableSubtitle', payload: { tableSubtitle: 'field:purpose' } });
-  });
-
-  it('Escape closes it without choosing, from the list and from the button, and the button takes the focus back', () => {
-    render(<App />);
-    postFromHost({ type: 'domainLoaded', payload: subjectArea() });
-    mockVsCode.postMessage.mockClear();
-    fireEvent.keyDown(openMenu(), { key: 'Escape' });
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).toBe(button());
-    openMenu();
-    fireEvent.keyDown(button(), { key: 'Escape' });
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(sent()).toEqual([]);
-  });
-
-  it('opens with the keyboard on the choice in force; the arrow keys, Home and End move through the list', () => {
-    render(<App />);
-    postFromHost({ type: 'tableSubtitle', payload: { tableSubtitle: 'field:owner' } });
-    postFromHost({ type: 'domainLoaded', payload: subjectArea() });
-    const menu = openMenu();
-    const focused = () => document.activeElement?.textContent?.replace('✓', '');
-    expect(focused()).toBe('Owner');
-    fireEvent.keyDown(menu, { key: 'ArrowDown' });
-    expect(focused()).toBe('steward');
-    fireEvent.keyDown(menu, { key: 'ArrowUp' });
-    fireEvent.keyDown(menu, { key: 'ArrowUp' });
-    expect(focused()).toBe('Purpose');
-    fireEvent.keyDown(menu, { key: 'End' });
-    expect(focused()).toBe('Nothing');
-    // Past the end wraps to the start.
-    fireEvent.keyDown(menu, { key: 'ArrowDown' });
-    expect(focused()).toBe('Grain');
-    fireEvent.keyDown(menu, { key: 'Home' });
-    expect(focused()).toBe('Grain');
-    // Nothing is chosen until a pick.
-    expect(useEditorStore.getState().tableSubtitle).toBe('field:owner');
   });
 });
 
 describe("the host's tableSubtitle message", () => {
-  it('sets the store, the button and the tables; anything that is not a choice reads as the grain', () => {
+  it('sets the store, the list and the tables; anything that is not a choice reads as the grain', () => {
     render(<App />);
     postFromHost({ type: 'tableSubtitle', payload: { tableSubtitle: 'field:owner' } });
     expect(useEditorStore.getState().tableSubtitle).toBe('field:owner');
     postFromHost({ type: 'domainLoaded', payload: subjectArea() });
-    expect(button().getAttribute('aria-label')).toBe('Under name: Owner');
+    openView();
+    expect(list().selectedOptions[0].label).toBe('Owner');
     expect(lines()).toEqual({ dim_customer: 'crm-team', dim_region: 'finance-team' });
 
     // A message with no usable payload changes nothing.
@@ -232,10 +183,9 @@ describe("the host's tableSubtitle message", () => {
     render(<App />);
     postFromHost({ type: 'tableSubtitle', payload: { tableSubtitle: 'field:cost_centre' } });
     postFromHost({ type: 'domainLoaded', payload: subjectArea() });
-    expect(button().getAttribute('aria-label')).toBe('Under name: cost_centre');
-    const menu = openMenu();
-    expect(within(menu).getByRole('group', { name: 'Not in this project' }).textContent).toContain('cost_centre');
-    expect(item('cost_centre').getAttribute('aria-checked')).toBe('true');
+    openView();
+    expect(list().selectedOptions[0].label).toBe('cost_centre');
+    expect(within(list()).getByRole('group', { name: 'Not in this project' }).textContent).toBe('cost_centre');
     expect(lines()).toEqual({ dim_customer: null, dim_region: null });
   });
 });

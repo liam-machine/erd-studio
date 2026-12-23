@@ -8,7 +8,8 @@
  *
  * The layout this keeps clear (theme.css, "Floating shell"):
  *
- *   bottom-left   the legend's ? button, the counts pill beside it
+ *   bottom-left   the legend's ? button, the editor's zoom controls, the
+ *                 counts pill beside them
  *   bottom-right  the minimap (left of the editor's detail panel when open)
  *   top-right     the detail panel (the editor's runs down the right edge;
  *                 the viewer's stops above the minimap row)
@@ -28,6 +29,9 @@ export const SHELL_CONTROL = 28;
 export const DETAIL_PANEL_WIDTH = 340;
 /** The open legend's widest (Legend.css `max-width`). */
 export const LEGEND_WIDTH = 260;
+
+/** The editor's zoom controls (webview ZoomControls): out, the level, in, fit. */
+export const ZOOM_CONTROLS_WIDTH = 124;
 
 /** The minimap at its largest: React Flow's default, and its size before this module. */
 export const MINIMAP_MAX = { width: 200, height: 150 } as const;
@@ -85,8 +89,14 @@ export interface CanvasChrome {
   /** The minimap's size, or null when hidden. */
   minimap: MinimapSize | null;
   /**
+   * The editor's zoom controls: how far they start from the canvas's left
+   * edge, and their width. Null in the viewer, which has none, and where a
+   * narrow canvas has no room for them.
+   */
+  zoomControls: { left: number; width: number } | null;
+  /**
    * How far the counts pill starts from the canvas's left edge: clear of
-   * the ? button, or of the open legend.
+   * the ? button, or of the open legend, and of the zoom controls.
    */
   statusBarLeft: number;
   /** The widest the counts pill may be, or null when the canvas is not measured yet. */
@@ -112,17 +122,20 @@ export function canvasChrome(canvas: CanvasSize, state: ChromeState): CanvasChro
 
   // The open legend covers the bottom-left corner: the pill moves to its right.
   const besideLegend = state.legendOpen;
-  const statusBarLeft = besideLegend
+  const left = besideLegend
     ? SHELL_INSET + LEGEND_WIDTH + SHELL_GAP
     : SHELL_INSET + SHELL_CONTROL + SHELL_GAP;
   const rightReserve = SHELL_INSET + panelReserve + (minimap ? minimap.width + SHELL_GAP : 0);
+  const zoomFits = !isMeasured || left + ZOOM_CONTROLS_WIDTH + rightReserve <= canvas.width;
+  const zoomControls = !state.viewer && zoomFits ? { left, width: ZOOM_CONTROLS_WIDTH } : null;
+  const statusBarLeft = zoomControls ? left + zoomControls.width + SHELL_GAP : left;
   const statusBarRoom = isMeasured ? Math.max(0, Math.floor(canvas.width - statusBarLeft - rightReserve)) : null;
 
   // The legend sits on the bottom margin and may reach to the top margin.
   const legendMaxHeight = isMeasured ? Math.max(120, Math.floor(canvas.height - 2 * SHELL_INSET)) : null;
   const panelBottomReserve = Math.max(BOTTOM_ROW, minimap ? SHELL_INSET + minimap.height + SHELL_GAP : 0);
 
-  return { minimap, statusBarLeft, statusBarRoom, legendMaxHeight, panelBottomReserve };
+  return { minimap, zoomControls, statusBarLeft, statusBarRoom, legendMaxHeight, panelBottomReserve };
 }
 
 // ---------------------------------------------------------------------------

@@ -21,7 +21,7 @@ import { createHash } from 'crypto';
 export const SHIPPED_SETUP_REFERENCE_HASHES: Readonly<Record<string, readonly string[]>> = {
   'references/dbt-explained.md': [
     '2ae779113e5aef27', '59013cfa11bea287', '6af9fccebed85150', '9ea8a4e22fb3f69c',
-    'a31f1a76717525a4', 'd60e9ba4ee4464df',
+    'a31f1a76717525a4', 'd60e9ba4ee4464df', '4255e8ea5d7837d3',
   ],
   'references/dbt-setup.md': [
     '1ddf664049c560a8', '5636d2f1809f7416',
@@ -36,12 +36,12 @@ export const SHIPPED_SETUP_REFERENCE_HASHES: Readonly<Record<string, readonly st
     '58891c5549c3d7b7', '669d02ab966cea71', '6dfa2c5813b4aba7', '7fb7a160b7f5fa56',
     '8731c782830541ff', 'a328ac92ba00de5b', 'b69c40cea41431ae', 'bcb876b3cb4b8643',
     'bdd6f7d3bad5d45e', 'bf76fcb2b486ff6d', 'd13a223fb2500ae2', 'd53f768d9b35c589',
-    'daa2956f7eb81dce', 'fd8e6ad69bc4d999', 'd701d1dc94bd9a74',
+    'daa2956f7eb81dce', 'fd8e6ad69bc4d999', 'd701d1dc94bd9a74', 'cc1a607151b9084d',
   ],
   'references/without-dbt.md': [
     '072b0cb4409383d6', '08b24e1f84dac86d', '1da4b0384298b129', '784d60e87f158d95',
     '97cdc2529ebd8275', 'bf86cce69c4ddc9c', 'c5981e31ad719b0d', 'dfcef69a6a3078fc',
-    'ff29124b2e0588b9', 'bd95ad7752b3e070', 'ef4e4b46b1b6b588',
+    'ff29124b2e0588b9', 'bd95ad7752b3e070', 'ef4e4b46b1b6b588', 'dba543b0ef4634d9',
   ],
 };
 

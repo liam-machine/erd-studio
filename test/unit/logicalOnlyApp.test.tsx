@@ -9,7 +9,7 @@
  * modal never shows, whatever an older host's `welcomeDismissed` says.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent } from '@testing-library/react';
 
 const mockVsCode = vi.hoisted(() => ({
   postMessage: vi.fn(),
@@ -60,14 +60,13 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('logical-only mode (no dbt project)', () => {
-  it('domainLoaded with logicalOnly: no tabs, no Diff, no refresh, no dbt button', () => {
+  it('domainLoaded with logicalOnly: no tabs and no dbt menu', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: emptySubjectArea, welcomeDismissed: false, logicalOnly: true });
 
     expect(useEditorStore.getState().logicalOnly).toBe(true);
     expect(screen.queryByRole('tablist', { name: 'Design stage' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Compare with dbt' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /refresh manifest data/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'dbt' })).toBeNull();
 
     expect(screen.queryByText('The Two Stages')).toBeNull();
     expect(sent().some((m) => m.type === 'dismissWelcome')).toBe(false);
@@ -95,14 +94,15 @@ describe('logical-only mode (no dbt project)', () => {
     expect(screen.queryByRole('tablist', { name: 'Design stage' })).toBeNull();
   });
 
-  it('a payload without the flag keeps today\'s behaviour: tabs, Diff and refresh, and no welcome modal', () => {
+  it('a payload without the flag keeps today\'s behaviour: tabs and the dbt menu, and no welcome modal', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: emptySubjectArea, welcomeDismissed: false });
 
     expect(useEditorStore.getState().logicalOnly).toBe(false);
     expect(screen.getByRole('tablist', { name: 'Design stage' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Compare with dbt' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /refresh manifest data/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'dbt' }));
+    expect(screen.getByRole('menuitem', { name: 'Compare with dbt' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Refresh dbt data' })).toBeTruthy();
     // An older host still sends welcomeDismissed: false; the retired modal stays gone.
     expect(screen.queryByText('Welcome to ERD Studio')).toBeNull();
     expect(screen.queryByText('The Two Stages')).toBeNull();

@@ -6,11 +6,10 @@
  *  - The button starts clean (layout icon, no dirty class)
  *  - Changing any layout option marks it dirty (↺ icon, dirty class)
  *  - Running the layout clears the dirty flag
- *  - The corner actions stay labelled while they fit, and collapse to one
- *    overflow button only when they would actually overlap the top-centre
- *    toolbar — the collision that used to happen on a narrow window
- *  - Without a dbt project (`logicalOnly`) the stage tabs, Diff and the
- *    manifest refresh are not rendered
+ *  - Export, Open file and Send feedback are in the "…" menu
+ *  - View holds every view preference, dbt everything about the dbt project
+ *  - Without a dbt project (`logicalOnly`) the stage tabs and the dbt menu
+ *    are not rendered
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, render, screen, fireEvent, act } from '@testing-library/react';
@@ -35,18 +34,14 @@ vi.mock('../../webview/hooks/useVsCodeApi', () => ({
   }),
 }));
 
-// Minimal React Flow surface used by Toolbar. One shared fitView so a test
-// can see the padding Fit asked for.
+// Minimal React Flow surface used by Toolbar.
 const mockFitView = vi.hoisted(() => vi.fn());
 vi.mock('@xyflow/react', () => ({
   Panel: ({ children, className }: { children: React.ReactNode; className?: string }) => <div className={className}>{children}</div>,
   useReactFlow: () => ({
-    zoomIn: vi.fn(),
-    zoomOut: vi.fn(),
     fitView: mockFitView,
     getNode: vi.fn(),
   }),
-  useStore: () => 1, // zoom level
   useNodesInitialized: () => true, // useRevealRelationship
 }));
 
@@ -108,7 +103,9 @@ vi.mock('../../webview/store/editorStore', () => ({
 // Fixtures
 // ---------------------------------------------------------------------------
 
-import { Toolbar, NO_TABLES_FOR_RELATIONSHIP, compareButtonWording, layerBoundWording } from '../../webview/components/Toolbar/Toolbar';
+import { Toolbar, NO_TABLES_FOR_RELATIONSHIP, layerBoundWording } from '../../webview/components/Toolbar/Toolbar';
+import { compareWording } from '../../webview/components/Toolbar/useCompare';
+import { menuShift } from '../../webview/components/Toolbar/useToolbarMenu';
 import type { TableFlowNode, FkFlowEdge } from '@erd-studio/renderer/editor';
 
 function makeNode(id: string): TableFlowNode {
@@ -402,20 +399,11 @@ describe('Toolbar layout-dirty button', () => {
   });
 });
 
-/**
- * The corner collapses on a measured overlap, not on a breakpoint, because the
- * toolbar's width depends on the domain name, the search box and which
- * stage-specific controls are showing.
- *
- * jsdom gives every element a zero-size rect, so these tests supply the
- * geometry themselves: the toolbar row's right edge, and the corner's right
- * edge and natural width. `layout()` stubs `getBoundingClientRect` per element
- * class, which is what the component actually reads.
- */
-describe('logical-only mode (no dbt project)', () => {
-  const diffButton = () => screen.queryByRole('button', { name: /^(compare with dbt|compare with design|stop comparing)$/i });
-  const refreshButton = () => screen.queryByRole('button', { name: /refresh manifest data/i });
+const dbtButton = () => screen.queryByRole('button', { name: 'dbt' });
+const items = () => screen.getAllByRole('menuitem').map((b) => b.textContent?.trim());
+const pickItem = (name: string | RegExp) => fireEvent.click(screen.getByRole('menuitem', { name }));
 
+describe('logical-only mode (no dbt project)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStoreState.logicalOnly = false;
@@ -425,288 +413,212 @@ describe('logical-only mode (no dbt project)', () => {
     mockStoreState.logicalOnly = false;
   });
 
-  it('shows the stage tabs, Diff and the manifest refresh in a dbt project', () => {
+  it('shows the stage tabs and the dbt menu in a dbt project', () => {
     render(<Toolbar {...defaultProps} />);
     expect(screen.getByTestId('stage-tabs')).toBeTruthy();
-    expect(diffButton()).toBeTruthy();
-    expect(refreshButton()).toBeTruthy();
+    expect(dbtButton()).toBeTruthy();
   });
 
-  it('hides the stage tabs, Diff (and with it Sync) and the manifest refresh', () => {
+  it('hides both without one, and names dbt nowhere', () => {
     mockStoreState.logicalOnly = true;
     render(<Toolbar {...defaultProps} />);
     expect(screen.queryByTestId('stage-tabs')).toBeNull();
-    expect(diffButton()).toBeNull();
-    expect(screen.queryByText(/Diff|Compare with/)).toBeNull();
-    expect(refreshButton()).toBeNull();
+    expect(dbtButton()).toBeNull();
+    expect(document.body.innerHTML).not.toMatch(/dbt|Compar/);
     expect(mockPostMessage).not.toHaveBeenCalled();
-  });
-
-  it('keeps editing, layout and Export, with the open-formats tooltip', () => {
-    mockStoreState.logicalOnly = true;
-    render(<Toolbar {...defaultProps} />);
     expect(screen.getByRole('button', { name: /add table or relationship/i })).toBeTruthy();
     expect(layoutButton()).toBeTruthy();
-    const exportButton = screen.getByRole('button', { name: /export diagram as mermaid or dbml/i });
-    expect(exportButton.getAttribute('title')).toBe('Export as DBML or Mermaid');
   });
 });
 
-describe('the dbt command menu (#378)', () => {
-  const dbtButton = () => screen.queryByRole('button', { name: 'dbt command' });
+describe('the dbt menu', () => {
   const selectedNode = (id: string): TableFlowNode => ({ ...makeNode(id), selected: true });
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockStoreState.logicalOnly = false;
-    mockStoreState.domain = mockSubjectArea;
+    mockStoreState.setDiscrepancyVisible = vi.fn();
+    mockStoreState.setDiscrepancyCompareStage = vi.fn();
   });
 
   afterEach(() => {
-    mockStoreState.logicalOnly = false;
     mockStoreState.domain = mockSubjectArea;
+    mockStoreState.discrepancyVisible = false;
+    mockStoreState.setDiscrepancyVisible = noop;
+    mockStoreState.setDiscrepancyCompareStage = noop;
   });
 
-  it('is shown in a dbt project, and not without one', () => {
-    render(<Toolbar {...defaultProps} />);
-    expect(dbtButton()).toBeTruthy();
-    cleanup();
-    mockStoreState.logicalOnly = true;
-    render(<Toolbar {...defaultProps} />);
-    expect(dbtButton()).toBeNull();
-    expect(screen.queryByText(/dbt/)).toBeNull();
-  });
-
-  it('is on the physical tab of a read-only diagram too', () => {
-    mockStoreState.domain = { ...mockSubjectArea, stage: 'physical' as const, readOnly: true };
-    render(<Toolbar {...defaultProps} />);
-    expect(dbtButton()).toBeTruthy();
-  });
-
-  it('offers build, run and test for the whole diagram, and copies with no tables named', () => {
+  it('compares, refreshes and copies a command for the whole diagram (#378)', () => {
     render(<Toolbar nodes={[makeNode('dim_a'), makeNode('fct_b')]} edges={[]} />);
     fireEvent.click(dbtButton()!);
-    expect(screen.getByText('For the 2 tables on this diagram')).toBeTruthy();
-    expect(screen.getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['dbt build', 'dbt run', 'dbt test']);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'dbt run' }));
+    expect(items()).toEqual(['Compare with dbt', 'Refresh dbt data', 'Copy dbt build', 'Copy dbt run', 'Copy dbt test']);
+    expect(screen.getByText('Copy a command for the 2 tables here')).toBeTruthy();
+    pickItem('Copy dbt run');
     expect(mockPostMessage).toHaveBeenCalledWith({ type: 'copyDbtCommand', payload: { verb: 'run' } });
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('names the selected tables only', () => {
+  it('copies for the selected tables only', () => {
     render(<Toolbar nodes={[selectedNode('dim_a'), makeNode('fct_b'), selectedNode('fct_c')]} edges={[]} />);
     fireEvent.click(dbtButton()!);
-    expect(screen.getByText('For the 2 selected tables')).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'dbt build' }));
+    expect(screen.getByText('Copy a command for the 2 selected tables')).toBeTruthy();
+    pickItem('Copy dbt build');
     expect(mockPostMessage).toHaveBeenCalledWith({ type: 'copyDbtCommand', payload: { verb: 'build', tables: ['dim_a', 'fct_c'] } });
+  });
+
+  it('Refresh dbt data asks the host once', () => {
+    render(<Toolbar {...defaultProps} />);
+    fireEvent.click(dbtButton()!);
+    pickItem('Refresh dbt data');
+    expect(mockPostMessage.mock.calls).toEqual([[{ type: 'refreshManifest' }]]);
+    fireEvent.click(dbtButton()!);
+    expect((screen.getByRole('menuitem', { name: 'Refresh dbt data' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('on the physical tab it compares with the design', () => {
+    mockStoreState.domain = { ...mockSubjectArea, stage: 'physical' as const, readOnly: true };
+    render(<Toolbar {...defaultProps} />);
+    fireEvent.click(dbtButton()!);
+    pickItem('Compare with design');
+    expect(mockPostMessage).toHaveBeenCalledWith({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'logical' } });
+    expect(mockStoreState.setDiscrepancyVisible).toHaveBeenCalledWith(true);
+  });
+
+  it('a comparison that is on is named beside the tabs, and stops from there or from the menu', () => {
+    render(<Toolbar {...defaultProps} />);
+    expect(screen.queryByText('Comparing with dbt')).toBeNull();
+    cleanup();
+
+    mockStoreState.discrepancyVisible = true;
+    render(<Toolbar {...defaultProps} />);
+    const stop = { type: 'toggleDiscrepancy', payload: { enabled: false } };
+    fireEvent.click(screen.getByRole('button', { name: 'Comparing with dbt. Stop comparing' }));
+    expect(mockPostMessage.mock.calls).toEqual([[stop]]);
+    expect(mockStoreState.setDiscrepancyVisible).toHaveBeenCalledWith(false);
+
+    fireEvent.click(dbtButton()!);
+    pickItem('Stop comparing');
+    expect(mockPostMessage).toHaveBeenCalledTimes(2);
+    expect(mockPostMessage).toHaveBeenLastCalledWith(stop);
+    expect(compareWording('physical').comparing).toBe('Comparing with your design');
   });
 });
 
-describe('the top-right corner actions', () => {
-  /** Width of the corner in its labelled form, as a real browser reports it. */
-  const EXPANDED_WIDTH = 200;
+describe('the View menu', () => {
+  const viewButton = () => screen.getByRole('button', { name: 'View' });
 
-  /**
-   * Pretend the canvas is `cornerRight` px wide with the toolbar's right edge
-   * at `toolbarRight`. The corner reports its natural width while it is showing
-   * labels and the ~28px trigger once it has collapsed, exactly as layout would.
-   */
-  function layout({ toolbarRight, cornerRight }: { toolbarRight: number; cornerRight: number }) {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: Element,
-    ) {
-      if (this.classList.contains('toolbar--attached-bottom')) {
-        return { right: toolbarRight, width: toolbarRight, left: 0 } as DOMRect;
-      }
-      if (this.classList.contains('toolbar__corner-actions')) {
-        const collapsed = this.querySelector('.toolbar__corner-trigger') !== null;
-        const width = collapsed ? 28 : EXPANDED_WIDTH;
-        return { right: cornerRight, width, left: cornerRight - width } as DOMRect;
-      }
-      return { right: 0, width: 0, left: 0 } as DOMRect;
-    });
-  }
+  afterEach(() => {
+    mockStoreState.domain = mockSubjectArea;
+    delete mockStoreState.tableDetail;
+    delete mockStoreState.canvasMode;
+    delete mockStoreState.setCanvasMode;
+  });
+
+  it('holds every view preference, and its hover text says what is on', () => {
+    mockStoreState.tableDetail = 'keys';
+    render(<Toolbar {...defaultProps} />);
+    expect(viewButton().getAttribute('title')).toBe('How the diagram is drawn. Columns: Keys. Under each name: Grain.');
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    fireEvent.click(viewButton());
+    expect(screen.getByRole('dialog', { name: 'View' })).toBeTruthy();
+    expect(screen.getAllByRole('radiogroup').map((g) => g.getAttribute('aria-label')))
+      .toEqual(['Columns', 'Relationship lines', 'Dragging the canvas']);
+    expect(screen.getByRole('combobox', { name: 'Under each name' })).toBeTruthy();
+  });
+
+  it('chooses what a drag does, and stays open', () => {
+    const setCanvasMode = vi.fn();
+    mockStoreState.canvasMode = 'pan';
+    mockStoreState.setCanvasMode = setCanvasMode;
+    render(<Toolbar {...defaultProps} />);
+    fireEvent.click(viewButton());
+    expect(screen.getByRole('radio', { name: 'Moves it' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Selects tables' }));
+    expect(setCanvasMode).toHaveBeenCalledWith('select');
+    expect(screen.getByRole('dialog', { name: 'View' })).toBeTruthy();
+  });
+
+  it('is there on a read-only diagram too, without the drag choice', () => {
+    mockStoreState.domain = { ...mockSubjectArea, stage: 'physical' as const, readOnly: true };
+    render(<Toolbar {...defaultProps} />);
+    fireEvent.click(viewButton());
+    expect(screen.getByRole('radiogroup', { name: 'Columns' })).toBeTruthy();
+    expect(screen.queryByRole('radiogroup', { name: 'Dragging the canvas' })).toBeNull();
+  });
+});
+
+describe('the "…" menu', () => {
+  const trigger = () => screen.getByRole('button', { name: 'More actions' });
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  const trigger = () => screen.getByRole('button', { name: /more actions/i });
-
-  it('keeps both labelled buttons when they clear the toolbar', () => {
-    // 1400px of canvas, a toolbar ending at 900: the corner starts at 1200.
-    layout({ toolbarRight: 900, cornerRight: 1400 });
-    render(<Toolbar {...defaultProps} />);
-
-    expect(screen.getByRole('button', { name: /send feedback/i })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /open the diagram's file in a text editor/i })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /more actions/i })).toBeNull();
-  });
-
-  it('collapses once the labelled buttons would run into the toolbar', () => {
-    // The same corner on a 1000px canvas would start at 800 — inside a toolbar
-    // that ends at 900.
-    layout({ toolbarRight: 900, cornerRight: 1000 });
-    render(<Toolbar {...defaultProps} />);
-
-    expect(trigger().querySelector('[data-icon="more"]')).not.toBeNull();
-    expect(screen.queryByRole('button', { name: /send feedback/i })).toBeNull();
-  });
-
-  it('collapses on the gap alone, before anything visibly touches', () => {
-    // Corner would start at exactly the toolbar's right edge: no overlap yet,
-    // but two separately positioned panels flush against each other read as
-    // broken, so CORNER_MIN_GAP claims a little room first.
-    layout({ toolbarRight: 900, cornerRight: 1100 });
-    render(<Toolbar {...defaultProps} />);
-    expect(screen.queryByRole('button', { name: /more actions/i })).not.toBeNull();
-
-    cleanup();
-    layout({ toolbarRight: 900, cornerRight: 1116 + 1 });
-    render(<Toolbar {...defaultProps} />);
-    expect(screen.queryByRole('button', { name: /more actions/i })).toBeNull();
-  });
-
-  it('stays expanded where nothing can be measured', () => {
-    // Every rect is zero in jsdom with no stub — and in a hidden panel, and
-    // before layout. Not knowing is not a reason to hide the labels.
-    render(<Toolbar {...defaultProps} />);
-    expect(screen.getByRole('button', { name: /send feedback/i })).toBeTruthy();
-  });
-
-  it('re-collapses when the window narrows, and expands again when it widens', () => {
-    // The comparison keeps using the width measured while the labels were
-    // showing, so a collapsed corner can still answer "would the full version
-    // fit now?".
-    layout({ toolbarRight: 900, cornerRight: 1400 });
-    render(<Toolbar {...defaultProps} />);
-    expect(screen.queryByRole('button', { name: /more actions/i })).toBeNull();
-
-    layout({ toolbarRight: 900, cornerRight: 1000 });
-    act(() => {
-      window.dispatchEvent(new Event('resize'));
-    });
-    expect(screen.queryByRole('button', { name: /more actions/i })).not.toBeNull();
-
-    layout({ toolbarRight: 900, cornerRight: 1400 });
-    act(() => {
-      window.dispatchEvent(new Event('resize'));
-    });
-    expect(screen.getByRole('button', { name: /send feedback/i })).toBeTruthy();
-  });
-
-  it('opens the menu and offers both actions when collapsed', () => {
-    layout({ toolbarRight: 900, cornerRight: 1000 });
-    render(<Toolbar {...defaultProps} />);
-
-    fireEvent.click(trigger());
-
-    expect(trigger().getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('menuitem', { name: /Export as Mermaid or DBML/ })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: /Send feedback/ })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: /Open file/ })).toBeTruthy();
-  });
-
-  it('posts exportDiagram (no payload) from the labelled button', () => {
-    layout({ toolbarRight: 900, cornerRight: 1400 });
-    render(<Toolbar {...defaultProps} />);
-    const button = screen.getByRole('button', { name: /export diagram as mermaid or dbml/i });
-    expect(button.className).toBe('toolbar__corner-button toolbar__corner-button--icon');
-    expect(button.getAttribute('title')).toBe('Export as DBML or Mermaid');
-
-    fireEvent.click(button);
-
-    expect(mockPostMessage).toHaveBeenCalledTimes(1);
-    expect(mockPostMessage).toHaveBeenCalledWith({ type: 'exportDiagram' });
-  });
-
-  // A third labelled button would make the corner collapse to ⋯ about 155px of
-  // window sooner, hiding the Feedback and View File labels at common widths;
-  // as a glyph the size of the ⋯ trigger, Export costs far less of that room.
-  it('shows Export as a glyph beside the two labelled buttons, its name in the tooltip', () => {
-    layout({ toolbarRight: 900, cornerRight: 1400 });
-    render(<Toolbar {...defaultProps} />);
-    const buttons = Array.from(document.querySelectorAll('.toolbar__corner-actions > button'));
-    expect(buttons.map((b) => b.textContent?.trim())).toEqual(['', 'Feedback', 'View File']);
-    expect(buttons[0].querySelector('[data-icon="export"]')).not.toBeNull();
-    expect(buttons[0].getAttribute('aria-label')).toBe('Export diagram as Mermaid or DBML');
-  });
-
-  it('posts exportDiagram from the overflow menu and closes it', () => {
-    layout({ toolbarRight: 900, cornerRight: 1000 });
+  it('exports, opens the file and sends feedback', () => {
     render(<Toolbar {...defaultProps} />);
     fireEvent.click(trigger());
-    fireEvent.click(screen.getByRole('menuitem', { name: /Export as Mermaid or DBML/ }));
-
-    expect(mockPostMessage).toHaveBeenCalledWith({ type: 'exportDiagram' });
+    expect(items()).toEqual(['Export as Mermaid or DBML…', 'Open file', 'Send feedback']);
+    pickItem(/^Export/);
+    expect(mockPostMessage.mock.calls).toEqual([[{ type: 'exportDiagram' }]]);
     expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(trigger());
+    pickItem('Open file');
+    expect(mockPostMessage).toHaveBeenLastCalledWith({ type: 'viewFile' });
+
+    fireEvent.click(trigger());
+    pickItem('Send feedback');
+    expect(mockStoreState.setFeedbackDialogOpen).toHaveBeenCalledWith(true);
   });
 
-  it('shows Export on the physical stage too, saying it exports the logical design', () => {
-    const saved = mockStoreState.domain;
+  it('on the physical stage Export says it exports the logical design', () => {
     mockStoreState.domain = { ...mockSubjectArea, stage: 'physical' as const, readOnly: true };
     try {
-      layout({ toolbarRight: 900, cornerRight: 1400 });
       render(<Toolbar {...defaultProps} />);
-      const button = screen.getByRole('button', { name: /export diagram as mermaid or dbml/i });
-      expect(button.getAttribute('title')).toMatch(/logical design/);
-      fireEvent.click(button);
-      expect(mockPostMessage).toHaveBeenCalledWith({ type: 'exportDiagram' });
+      fireEvent.click(trigger());
+      expect(screen.getByRole('menuitem', { name: /^Export/ }).getAttribute('title')).toMatch(/logical design/);
     } finally {
-      mockStoreState.domain = saved;
+      mockStoreState.domain = mockSubjectArea;
     }
   });
+});
 
-  it('opens the feedback dialog from either form', () => {
-    layout({ toolbarRight: 900, cornerRight: 1000 });
-    const { unmount } = render(<Toolbar {...defaultProps} />);
-    fireEvent.click(trigger());
-    fireEvent.click(screen.getByRole('menuitem', { name: /Send feedback/ }));
-    expect(mockStoreState.setFeedbackDialogOpen).toHaveBeenCalledWith(true);
-    expect(screen.queryByRole('menu')).toBeNull();
-    unmount();
+describe('every menu', () => {
+  const openers = ['Layout settings', 'View', 'dbt', 'Add table or relationship', 'More actions'];
+  const opener = (name: string) => screen.getByRole('button', { name });
 
-    vi.clearAllMocks();
-    layout({ toolbarRight: 900, cornerRight: 1400 });
+  it('closes on a press outside, and on Escape with the focus back on its button', () => {
+    const onCanvasKey = vi.fn();
+    document.addEventListener('keydown', onCanvasKey);
     render(<Toolbar {...defaultProps} />);
-    fireEvent.click(screen.getByRole('button', { name: /send feedback/i }));
-    expect(mockStoreState.setFeedbackDialogOpen).toHaveBeenCalledWith(true);
+    for (const name of openers) {
+      fireEvent.click(opener(name));
+      expect(opener(name).getAttribute('aria-expanded'), name).toBe('true');
+      fireEvent.mouseDown(document.body);
+      expect(opener(name).getAttribute('aria-expanded'), name).toBe('false');
+
+      opener(name).focus();
+      fireEvent.click(opener(name));
+      fireEvent.keyDown(opener(name), { key: 'Escape' });
+      expect(opener(name).getAttribute('aria-expanded'), name).toBe('false');
+      expect(document.activeElement, name).toBe(opener(name));
+    }
+    // Escape stops at the menu: the canvas would clear the selection behind it.
+    expect(onCanvasKey).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', onCanvasKey);
   });
 
-  it('closes the menu on a click outside and on Escape', () => {
-    layout({ toolbarRight: 900, cornerRight: 1000 });
-    render(<Toolbar {...defaultProps} />);
-
-    fireEvent.click(trigger());
-    fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole('menu')).toBeNull();
-
-    fireEvent.click(trigger());
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
-  it('drops an open menu when the window grows enough to expand it', () => {
-    // The popup hangs off the trigger; leaving it up once the trigger is gone
-    // would strand it in the corner.
-    layout({ toolbarRight: 900, cornerRight: 1000 });
-    render(<Toolbar {...defaultProps} />);
-    fireEvent.click(trigger());
-    expect(screen.queryByRole('menu')).not.toBeNull();
-
-    layout({ toolbarRight: 900, cornerRight: 1400 });
-    act(() => {
-      window.dispatchEvent(new Event('resize'));
-    });
-
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(screen.getByRole('button', { name: /send feedback/i })).toBeTruthy();
+  it('is moved sideways only when it would leave the editor', () => {
+    expect(menuShift(300, 612, 1200)).toBe(0);
+    expect(menuShift(235, 547, 412)).toBe(-143);
+    // Wider than the editor: its left edge stays in sight.
+    expect(menuShift(20, 420, 300)).toBe(-12);
+    expect(menuShift(-30, 180, 900)).toBe(38);
   });
 });
 
 describe('+ Add → New Relationship', () => {
   const openAddMenu = () => fireEvent.click(screen.getByRole('button', { name: /add table or relationship/i }));
-  const newRelationship = () => screen.getByRole('menuitem', { name: 'New Relationship' }) as HTMLButtonElement;
+  const newRelationship = () => screen.getByRole('menuitem', { name: 'New Relationship…' }) as HTMLButtonElement;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -746,23 +658,13 @@ describe('+ Add → New Relationship', () => {
 describe('plain labels', () => {
   afterEach(() => {
     mockStoreState.domain = mockSubjectArea;
-    mockStoreState.discrepancyVisible = false;
-  });
-
-  it('the Compare button says what it compares, on each stage', () => {
-    render(<Toolbar {...defaultProps} />);
-    const button = screen.getByRole('button', { name: 'Compare with dbt' });
-    expect(button.textContent).toContain('Compare with dbt');
-    expect(button.getAttribute('title')).toBe('Compare this design with the dbt project');
-    expect(compareButtonWording('physical', false)).toEqual({ label: 'Compare with design', title: 'Compare what dbt has with your design' });
-    expect(compareButtonWording('logical', true, 'physical')).toEqual({ label: 'Stop comparing', title: 'Comparing with dbt — click to stop' });
   });
 
   it('+ Add offers New Table and Add Existing Tables', () => {
     render(<Toolbar {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: /add table or relationship/i }));
     expect(screen.getByRole('menuitem', { name: 'New Table' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Add Existing Tables' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Add Existing Tables…' })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /Design Table/ })).toBeNull();
   });
 
@@ -776,51 +678,5 @@ describe('plain labels', () => {
     fireEvent.click(screen.getByRole('button', { name: '↓' }));
     expect(screen.getByText('Max per row')).toBeTruthy();
     expect(screen.queryByText('Max per layer')).toBeNull();
-  });
-});
-
-describe('Toolbar Fit leaves room for itself (dev-host finding 7)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('pads the top by the toolbar\'s bottom edge, not a flat 0.1', () => {
-    const { container } = render(<div className="react-flow"><Toolbar {...defaultProps} /></div>);
-    const flow = container.querySelector('.react-flow') as HTMLElement;
-    const toolbar = container.querySelector('.toolbar-container') as HTMLElement;
-    flow.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 1440, width: 1440, height: 800 }) as DOMRect;
-    toolbar.getBoundingClientRect = () => ({ top: 15, bottom: 87, left: 400, right: 1000, width: 600, height: 72 }) as DOMRect;
-
-    fireEvent.click(screen.getByRole('button', { name: 'Fit view to show all nodes' }));
-
-    expect(mockFitView).toHaveBeenCalledTimes(1);
-    expect(mockFitView.mock.calls[0][0]).toEqual({
-      padding: { top: '99px', right: 0.1, bottom: 0.1, left: 0.1 },
-      maxZoom: 1,
-      duration: 200,
-    });
-  });
-});
-
-describe('Toolbar columns menu', () => {
-  afterEach(() => {
-    cleanup();
-    mockStoreState.domain = mockSubjectArea;
-    delete mockStoreState.tableDetail;
-  });
-
-  it('offers one Columns button in place of the Names / Keys / All switch', () => {
-    mockStoreState.tableDetail = 'keys';
-    render(<Toolbar {...defaultProps} />);
-    expect(screen.getByRole('button', { name: 'Columns: Keys' })).toBeTruthy();
-    expect(screen.queryByRole('radiogroup', { name: 'Table detail' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /expand all columns|collapse all columns/i })).toBeNull();
-  });
-
-  it('is there on a read-only diagram too (a view preference, not an edit)', () => {
-    mockStoreState.domain = { ...mockSubjectArea, stage: 'physical' as const, readOnly: true };
-    mockStoreState.tableDetail = 'all';
-    render(<Toolbar {...defaultProps} />);
-    expect(screen.getByRole('button', { name: 'Columns: All' })).toBeTruthy();
   });
 });

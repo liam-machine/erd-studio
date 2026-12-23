@@ -142,7 +142,7 @@ describe('the setting', () => {
     expect(setting.default).toBe(DEFAULT_TABLE_SUBTITLE);
     expect(setting.enum).toBeUndefined();
     expect(setting.scope).toBeUndefined();
-    expect(setting.markdownDescription).toContain('**Under name**');
+    expect(setting.markdownDescription).toContain('**Under each name**');
     const pattern = new RegExp(setting.pattern as string);
     for (const value of ['field:grain', 'field:owner', 'field:open_questions', 'field:Data Owner', 'field:x', 'description', 'none']) {
       expect(pattern.test(value)).toBe(true);
