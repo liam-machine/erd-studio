@@ -20,6 +20,10 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 - **Right-click menus are in a sensible order and do more.** On a table: **Rename…**, **Edit Columns** and **New Relationship…** first, then finding it elsewhere, then its file, with **Remove from Diagram** last. On a relationship, the menu says it in words ("Many fct_order to one dim_customer"), and **Change Kind…** and **Swap Direction** are one click away.
 - **"?" lists the keyboard shortcuts** under the legend.
 
+### Fixed
+
+- **Closing a tab while its diagram is still opening stops the work.** ERD Studio went on reading the project's files for a tab that was gone, then logged the close as an error. It now stops at once and logs one line saying the tab was closed. (#474)
+
 ## 2.0.26 — 2026-12-23
 
 ### Changed

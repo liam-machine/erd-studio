@@ -10,7 +10,9 @@
  *   by name (`detailsPending`) and `requestExistingTables` answers in full;
  * - positions computed for a partly placed diagram go out in the payload,
  *   nothing is written and the diagram is read once; the first drag writes
- *   them, as a layout.
+ *   them, as a layout;
+ * - a tab closed before its diagram is drawn stops the open: no failure is
+ *   counted, nothing more is read and no span is left running (#474).
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -26,6 +28,8 @@ import { LayerService } from '../../src/services/layerService';
 import { TableLibraryService } from '../../src/services/logicalModelService';
 import { SelectorsService } from '../../src/services/selectorsService';
 import { OwnWriteTracker } from '../../src/services/ownWriteTracker';
+import { telemetry } from '../../src/services/telemetryService';
+import { heldBy, resetSpans, spansDuring } from '../../src/services/trace';
 import type { ManifestService } from '../../src/services/manifestService';
 import type { YmlParserService } from '../../src/services/ymlParserService';
 import type { TemplateService } from '../../src/services/templateService';
@@ -309,3 +313,79 @@ describe('the background read of the library steps aside for a canvas', () => {
   });
 });
 
+
+describe('a tab closed while its diagram opens (#474)', () => {
+  const openSpans = () => spansDuring(0, performance.now()).filter((span) => span.open).map((span) => span.name);
+  let counted: ReturnType<typeof vi.spyOn>;
+  let logged: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    resetSpans();
+    counted = vi.spyOn(telemetry, 'error');
+    logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => resetSpans());
+
+  /** Close the tab when `moment` is posted (the open is at an await), and say what followed. */
+  async function closedAt(h: Harness, moment: (m: Posted) => boolean) {
+    const { panel } = await open(h, 'gold/diagrams/sales.dbml');
+    const post = panel.webview.postMessage;
+    panel.webview.postMessage = (message: unknown) => {
+      const sent = post(message);
+      if (moment(message as Posted)) panel.dispose();
+      return sent;
+    };
+    const reads = vi.spyOn(h.subjectAreaService, 'getSubjectArea');
+    await panel._simulateMessage({ type: 'ready' });
+    return { panel, reads };
+  }
+
+  it.each<[string, (m: Posted) => boolean]>([
+    ['the first loading message', (m) => m.type === 'loading' && m.payload.tables === undefined],
+    ['the loading message with the table count', (m) => m.type === 'loading' && m.payload.tables !== undefined],
+  ])('closed at %s: the diagram is not read, no failure is counted or logged, no span is left', async (_name, moment) => {
+    const { panel, reads } = await closedAt(buildProvider(root), moment);
+    expect(reads).not.toHaveBeenCalled();
+    expect(posted(panel).map((m) => m.type)).not.toContain('error');
+    expect(counted).not.toHaveBeenCalled();
+    expect(logged).not.toHaveBeenCalled();
+    expect(openSpans()).toEqual([]);
+  });
+
+  it('closed while dbt\'s files are read: the diagram is not read after them', async () => {
+    const h = buildProvider(root);
+    const { panel } = await open(h, 'gold/diagrams/sales.dbml');
+    const manifests = (h.provider as unknown as { manifestService: ManifestService }).manifestService;
+    const load = manifests.loadManifest.bind(manifests);
+    vi.spyOn(manifests, 'loadManifest').mockImplementation(async (...args) => {
+      const manifest = await load(...args);
+      panel.dispose();
+      return manifest;
+    });
+    const reads = vi.spyOn(h.subjectAreaService, 'getSubjectArea');
+    await panel._simulateMessage({ type: 'ready' });
+    expect(reads).not.toHaveBeenCalled();
+    expect(counted).not.toHaveBeenCalled();
+    expect(logged).not.toHaveBeenCalled();
+    expect(openSpans()).toEqual([]);
+  });
+
+  it('closed before the page says ready: no span is left to take the blame for a later hold', async () => {
+    const h = buildProvider(root);
+    const { panel } = await open(h, 'gold/diagrams/sales.dbml');
+    expect(openSpans()).toHaveLength(1);
+    panel.dispose();
+    expect(openSpans()).toEqual([]);
+    const later = performance.now() + 60_000;
+    expect(heldBy(later, later + 5_000, 5_000)).toBeUndefined();
+  });
+
+  it('a real failure with the tab open is still counted and still shown', async () => {
+    const h = buildProvider(root);
+    const { panel } = await open(h, 'gold/diagrams/sales.dbml');
+    vi.spyOn(h.tableLibraryService, 'tableFileReads').mockImplementation(() => { throw new Error('boom'); });
+    await panel._simulateMessage({ type: 'ready' });
+    expect(counted.mock.calls.map(([code]) => code)).toContain('handlerFailed');
+    expect(posted(panel).map((m) => m.type)).toContain('error');
+  });
+});
