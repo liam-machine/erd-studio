@@ -3,7 +3,7 @@
  * `selected` flag on each node — the source of truth for a multi-select; the
  * store's `selectedNode` holds one table only).
  *
- * The dbt command menu, the Delete key and the right-click menu all ask here,
+ * The dbt menu, the Delete key and the right-click menu all ask here,
  * so they never disagree about which tables are selected.
  */
 

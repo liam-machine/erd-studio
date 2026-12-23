@@ -10,7 +10,7 @@ Rules for this route, on top of SKILL.md's:
 - **Never tell the user to install dbt**, or imply they need it, and never run a `dbt` command.
 - **Never run `diff`.** It compares the design with a dbt project, so here it only exits with an
   error. The helper commands for this route are `doctor` and `export` (below).
-- In a folder without dbt the canvas has no **Physical** tab and no **Compare with dbt** button. Do not
+- In a folder without dbt the canvas has no **Physical** tab and no **dbt** menu. Do not
   mention them, physical models, drift or sync plans — except the one "Using dbt?" line in
   step 6.
 - Say "diagram", never "subject area".<!-- /dbt-only -->

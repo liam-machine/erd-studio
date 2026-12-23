@@ -1,5 +1,5 @@
 /**
- * The canvas toolbar's **dbt command** menu (GitHub #378): a ready-to-paste
+ * The canvas toolbar's **dbt** menu (GitHub #378): a ready-to-paste
  * `dbt build | run | test --select …` for the tables on the diagram, or the
  * ones selected. It runs nothing and writes no file: the host only puts the
  * text on the clipboard, so the developer decides when a warehouse job starts.
@@ -114,7 +114,7 @@ export function selectorNameGapsNote(gaps: readonly SelectorNameGap[]): string {
   const more = all.length - named.length;
   return `In dbt's files, ${one ? '1 table has' : `${all.length} tables have`} another name, `
     + `so ${one ? 'its selector' : 'their selectors'} may leave ${one ? 'it' : 'them'} out of a build. `
-    + 'The dbt command button on a diagram\'s toolbar copies a command with dbt\'s names. '
+    + 'The dbt menu on a diagram\'s toolbar copies a command with dbt\'s names. '
     + `${named.join('; ')}${more > 0 ? `; and ${more} more (Show Logs lists them all)` : ''}.`;
 }
 

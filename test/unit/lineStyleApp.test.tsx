@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The line style in the webview: the toolbar's Curved / Hops switch renders
+ * The line style in the webview: the View menu's Curved / Hops switch renders
  * both options on every stage (a view preference, so read-only and physical
  * diagrams have it too), a click switches the store at once and posts
  * `setLineStyle`, and the host's `lineStyle` message sets the store (an
@@ -42,6 +42,7 @@ function postFromHost(data: unknown) {
 
 const sent = () => mockVsCode.postMessage.mock.calls.map((c) => c[0] as { type: string; payload?: unknown });
 
+const openView = () => fireEvent.click(screen.getByRole('button', { name: 'View' }));
 const option = (name: string) => screen.getByRole('radio', { name });
 
 beforeAll(() => {
@@ -61,22 +62,23 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-describe('the toolbar line style switch', () => {
+describe('the View menu\'s line style switch', () => {
   it('shows Curved and Hops, Curved chosen by default, with hover text', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: subjectArea() });
-    const group = screen.getByRole('radiogroup', { name: 'Line style' });
+    openView();
+    const group = screen.getByRole('radiogroup', { name: 'Relationship lines' });
     expect(group).toBeTruthy();
     expect(option('Curved').getAttribute('aria-checked')).toBe('true');
     expect(option('Hops').getAttribute('aria-checked')).toBe('false');
     expect(option('Curved').getAttribute('title')).toBe('Curved: soft curved lines that go around tables');
     expect(option('Hops').getAttribute('title')).toBe(LINE_STYLE_LABELS.hops.title);
-    expect(option('Curved').className).toBe('line-style-switch__option line-style-switch__option--on');
   });
 
   it('a click switches at once and posts setLineStyle; a click on the chosen one posts nothing', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: subjectArea() });
+    openView();
     mockVsCode.postMessage.mockClear();
 
     fireEvent.click(option('Hops'));
@@ -91,9 +93,10 @@ describe('the toolbar line style switch', () => {
   it('is there on a read-only diagram and on the physical stage too', () => {
     render(<App />);
     postFromHost({ type: 'domainLoaded', payload: subjectArea({ readOnly: true }) });
-    expect(screen.getByRole('radiogroup', { name: 'Line style' })).toBeTruthy();
+    openView();
+    expect(screen.getByRole('radiogroup', { name: 'Relationship lines' })).toBeTruthy();
     postFromHost({ type: 'stageData', payload: subjectArea({ stage: 'physical', readOnly: true }) });
-    expect(screen.getByRole('radiogroup', { name: 'Line style' })).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'Relationship lines' })).toBeTruthy();
     fireEvent.click(option('Hops'));
     expect(sent().at(-1)).toEqual({ type: 'setLineStyle', payload: { lineStyle: 'hops' } });
   });
@@ -105,6 +108,7 @@ describe('the host\'s lineStyle message', () => {
     postFromHost({ type: 'lineStyle', payload: { lineStyle: 'hops' } });
     expect(useEditorStore.getState().lineStyle).toBe('hops');
     postFromHost({ type: 'domainLoaded', payload: subjectArea() });
+    openView();
     expect(option('Hops').getAttribute('aria-checked')).toBe('true');
 
     postFromHost({ type: 'lineStyle', payload: { lineStyle: 'wavy' } });

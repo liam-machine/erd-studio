@@ -50,6 +50,7 @@ import { useDiagramDrawn, useFirstPaintTiming } from './hooks/useFirstPaintTimin
 import { useEditorStore, editorStoreApi } from './store/editorStore';
 import { vscodeCanvasHost } from './host/vscodeCanvasHost';
 import { DragLine } from './components/Graph/DragLine';
+import { ZoomControls } from './components/ZoomControls/ZoomControls';
 import { Toolbar } from './components/Toolbar/Toolbar';
 import { NewTableDialog } from './components/NewModelDialog/NewModelDialog';
 import { NewFkDialog } from './components/NewFkDialog/NewFkDialog';
@@ -1112,6 +1113,7 @@ function EditorCanvas() {
             edges={edges}
           />
         </AreaErrorBoundary>
+        <ZoomControls />
         <StatusBar />
         <AreaErrorBoundary area="detailPanel">
           <DetailPanel />

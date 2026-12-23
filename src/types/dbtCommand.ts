@@ -1,5 +1,5 @@
 /**
- * The canvas toolbar's **dbt command** menu (`copyDbtCommand`): its choices
+ * The canvas toolbar's **dbt** menu (`copyDbtCommand`): its choices
  * and payload limit, shared by the webview, the message types and the host.
  * The command itself is built in `src/services/dbtCommand.ts`.
  */

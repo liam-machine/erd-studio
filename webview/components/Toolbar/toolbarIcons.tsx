@@ -89,14 +89,6 @@ export const IconRefresh = (p: IconProps) => (
   </Svg>
 );
 
-/** Select mode: a dashed marquee with a pointer. */
-export const IconMarquee = (p: IconProps) => (
-  <Svg {...p} name="marquee">
-    <path d="M2.5 5V3.5a1 1 0 0 1 1-1H5M7.25 2.5h1.5M11 2.5h1.5a1 1 0 0 1 1 1V5M2.5 7.25v1.5M2.5 11v1.5a1 1 0 0 0 1 1H5M7.25 13.5H8" />
-    <path d="M9.5 9.5l4.25 1.6-1.85.75-.75 1.85z" />
-  </Svg>
-);
-
 export const IconChevronDown = (p: IconProps) => <Svg {...p} name="chevron-down"><path d="M4.25 6.25L8 10l3.75-3.75" /></Svg>;
 
 /** Compare stages: two panes side by side. */
@@ -108,7 +100,7 @@ export const IconCompare = (p: IconProps) => (
   </Svg>
 );
 
-/** Terminal: a prompt chevron and a cursor line in a window (the dbt command menu). */
+/** Terminal: a prompt chevron and a cursor line in a window (the dbt menu). */
 export const IconTerminal = (p: IconProps) => (
   <Svg {...p} name="terminal">
     <rect x="2.25" y="3" width="11.5" height="10" rx="2" />

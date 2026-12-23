@@ -3234,7 +3234,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
           'openModelFile', 'layoutFinished', 'exportDiagram', 'requestExistingTables', 'requestNewRelationshipFiles',
           // Finding a table elsewhere: they open, select or copy, never write.
           'goToTable', 'showTableOnOtherDiagrams', 'copyTablePath', 'revealTableInLibrary',
-          // The toolbar's dbt command menu: puts a command on the clipboard; runs nothing, writes no file.
+          // The toolbar's dbt menu: puts a command on the clipboard; runs nothing, writes no file.
           'copyDbtCommand',
           // The onboarding guide: fixed action ids mapped to fixed commands and a fixed URL; writes no file.
           'guide',
@@ -3928,7 +3928,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             break;
           }
           case 'copyDbtCommand': {
-            // The toolbar's dbt command menu. Copies; runs nothing, writes nothing (physical allowlist).
+            // The toolbar's dbt menu. Copies; runs nothing, writes nothing (physical allowlist).
             const payload = (message as { payload?: unknown }).payload;
             const payloadError = validateCopyDbtCommandPayload(payload);
             if (payloadError) {
@@ -4637,7 +4637,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   }
 
   /**
-   * The toolbar's dbt command menu (`copyDbtCommand`, GitHub #378): put
+   * The toolbar's dbt menu (`copyDbtCommand`, GitHub #378): put
    * `dbt <verb> --select …` on the clipboard for the selected tables, or for
    * every table on the diagram, and say what was copied (`canvasNotice`).
    * Each table's dbt model, and whether it is in dbt at all, is the node the

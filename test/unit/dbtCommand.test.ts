@@ -193,7 +193,7 @@ describe('selectorNameGaps: the tables a diagram\'s selector does not select', (
 });
 
 describe('selectorNameGapsNote: what Regenerate dbt selectors.yml adds to its message', () => {
-  const POINTER = 'The dbt command button on a diagram\'s toolbar copies a command with dbt\'s names.';
+  const POINTER = 'The dbt menu on a diagram\'s toolbar copies a command with dbt\'s names.';
 
   it('says nothing when there are none', () => {
     expect(selectorNameGapsNote([])).toBe('');
