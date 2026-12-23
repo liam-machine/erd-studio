@@ -15,6 +15,10 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 - **The example you see first has one main button.** Its banner is one line: **Import Your Data Model…**, with **New Diagram…** beside it. Keeping the example, trying another one and discarding it are in the **…** menu.
 - **Show Me Around stays in one corner on a draft** instead of moving about over it, and highlights the button each step is about.
 
+### Fixed
+
+- **The pictures in the Get started walkthrough show again.** They were drawn as black boxes, most visibly beside **Open the folder your data model lives in**. That step also says more plainly where ERD Studio saves your diagrams.
+
 ## 2.0.27 — 2026-12-23
 
 ### Added

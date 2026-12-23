@@ -683,7 +683,7 @@
           {
             "id": "openProject",
             "title": "Open the folder your data model lives in",
-            "description": "Any folder works: ERD Studio keeps your design in .erd-studio/, next to your code.\n[Open Folder…](command:workbench.action.files.openFolder)\nOr: [More ways to start…](command:erdStudio.start?%5B%7B%22from%22%3A%22walkthrough%22%7D%5D)",
+            "description": "Any folder works, even an empty one. ERD Studio saves your diagrams inside it, in a folder called .erd-studio.\n[Open Folder…](command:workbench.action.files.openFolder)\nOr: [More ways to start…](command:erdStudio.start?%5B%7B%22from%22%3A%22walkthrough%22%7D%5D)",
             "when": "workspaceFolderCount == 0",
             "media": {
               "svg": "media/walkthrough/open-project.svg",

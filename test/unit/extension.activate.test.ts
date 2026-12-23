@@ -2851,7 +2851,7 @@ describe('Welcome panel: first run', () => {
     expect(step('convert').title).toBe('Convert to DBML');
     expect(step('convert').description).toContain(`[Convert to DBML…](${startCommandLink('convert', 'walkthrough')})`);
     // An empty window: Open Folder…, and the example among the more ways to start (it lands in a folder of its own).
-    expect(step('openProject').description).toBe(`Any folder works: ERD Studio keeps your design in .erd-studio/, next to your code.\n[Open Folder…](command:workbench.action.files.openFolder)\n${more}`);
+    expect(step('openProject').description).toBe(`Any folder works, even an empty one. ERD Studio saves your diagrams inside it, in a folder called .erd-studio.\n[Open Folder…](command:workbench.action.files.openFolder)\n${more}`);
     // No step offers the dbt sample project any more (the Getting Started panel still does, in a dbt project).
     expect(walkthrough.steps.filter((s) => s.description.includes('erdStudio.trySampleProject')).map((s) => s.id)).toEqual([]);
     expect(step('openProject').completionEvents).toEqual(['onContext:erdStudio.hasProject', 'onCommand:erdStudio.openExampleProject', 'onCommand:erdStudio.start']);
@@ -2874,6 +2874,9 @@ describe('Welcome panel: first run', () => {
     expect(svg).not.toMatch(/\.yml<|sales\.json<|\.dbdiagram<|_relationships\.dbml</);
     for (const s of walkthrough.steps) {
       expect(fs.existsSync(path.join(REPO_ROOT, s.media.svg)), s.media.svg).toBe(true);
+      // VS Code's walkthrough page blocks a picture's own <style> and style="…" (its CSP), so a
+      // class paints nothing and every shape falls back to black. Colours go on the shapes themselves.
+      expect(fs.readFileSync(path.join(REPO_ROOT, s.media.svg), 'utf-8'), s.media.svg).not.toMatch(/<style|\sstyle=|\sclass=/);
       expect(s.completionEvents.length, s.id).toBeGreaterThan(0);
       // Every command a step's button runs is one of ours (contributed) or a built-in;
       // a start link's argument is a valid { action, from: 'walkthrough' }.

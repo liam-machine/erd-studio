@@ -360,7 +360,7 @@ describe('panel script', () => {
   it('the open-a-folder card is one short line, a button and the example: no format parenthetical, not "saved as DBML"', () => {
     const html = buildGettingStartedHtml(HTML_INPUT);
     const card = html.slice(html.indexOf('<section class="gs-noproject"'), html.indexOf('<div class="gs-steps-wrap">'));
-    expect(card).toContain('Any folder works: ERD Studio keeps your design in <code>.erd-studio/</code>, next to your code.');
+    expect(card).toContain('Any folder works, even an empty one. ERD Studio saves your diagrams inside it, in a folder called <code>.erd-studio</code>.');
     expect(card).not.toContain('saved as DBML');
     expect(card).not.toMatch(/open format|YAML|JSON/);
   });

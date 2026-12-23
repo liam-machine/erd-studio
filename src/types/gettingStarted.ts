@@ -1537,7 +1537,7 @@ export function buildGettingStartedHtml(input: GettingStartedHtmlInput): string 
 
   <section class="gs-noproject" aria-label="Open a folder">
     <h2 class="gs-sample__title">Open the folder your data model lives in</h2>
-    <p class="gs-sample__text">Any folder works: ERD Studio keeps your design in <code>.erd-studio/</code>, next to your code.</p>
+    <p class="gs-sample__text">Any folder works, even an empty one. ERD Studio saves your diagrams inside it, in a folder called <code>.erd-studio</code>.</p>
     <button class="gs-btn gs-btn--primary gp-button gp-button--primary gp-button--lg" type="button" data-action="openFolder">${escapeHtml(OPEN_FOLDER_LABEL)}</button>
     <p class="gs-noproject__example">Or see a finished data model first: ${startButton('example', 'gs-btn gp-button', false)}</p>
   </section>
