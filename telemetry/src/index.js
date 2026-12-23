@@ -1028,6 +1028,10 @@ const FEATURES = [
   'hostHeldBySidePanel',
   'hostHeldByOther',
   'hostHeldUnclear',
+  // What the user did with the warning that projectPath names no folder (#463):
+  // opened the settings that hold it, or turned the warning off on this computer.
+  'projectPathOpenSettings',
+  'projectPathWarnOff',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */

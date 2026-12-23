@@ -7,8 +7,9 @@
  * value. A relative value in User settings is said once per workspace (it
  * applies to every folder, so it misses in every folder it was not written
  * for) and comes back when the key, the scope or the value changes; a value in
- * the workspace's settings, or an absolute path, is a fault in this window
- * and warns on every start; an empty window says nothing about a relative
+ * the workspace's settings is a fault in this window and warns on every start;
+ * an absolute path in User settings warns on every start until Don't Warn
+ * Again, which covers every workspace on this computer (#463); an empty window says nothing about a relative
  * path. `projectPathInvalid` is counted on every start, whatever the gate
  * decides, and nothing ever writes the setting.
  *
@@ -26,6 +27,7 @@ import { activate, _resetFirstRunGuardForTests } from '../../src/extension';
 import {
   OPEN_USER_SETTINGS_BUTTON,
   OPEN_WORKSPACE_SETTINGS_BUTTON,
+  PROJECT_PATH_WARN_OFF_BUTTON,
   projectPathInvalidMessage,
 } from '../../src/services/commandErrors';
 import { erdStudioSettingSource, getErdStudioSetting } from '../../src/services/configService';
@@ -119,6 +121,9 @@ describe('projectPathInvalidMessage', () => {
       expect(/User settings/.test(w.message)).toBe(scope === 'user');
       // An absolute path is not "in" any folder.
       if (absolute) expect(w.message).not.toMatch(/isn't in/);
+      // Only an absolute User path can be turned off, and it is never told to move (#463).
+      expect(w.canWarnOff ?? false).toBe(scope === 'user' && absolute);
+      expect(/move it to/.test(w.message)).toBe(scope === 'user' && !absolute);
       // The opened folder is named only when there is one.
       expect(w.message.includes('so ERD Studio opened my-folder instead')).toBe(opened !== undefined);
       // The button opens the settings that hold the value, at that key.
@@ -166,8 +171,7 @@ describe('projectPathInvalidDetailCodes', () => {
 // (c)-(e) the real activate()
 // ---------------------------------------------------------------------------
 
-function makeContext(root: string, workspaceState: Map<string, unknown>): Context {
-  const globalState = new Map<string, unknown>([['erdStudio.gettingStartedShown', true]]);
+function makeContext(root: string, workspaceState: Map<string, unknown>, globalState: Map<string, unknown>): Context {
   return {
     subscriptions: [],
     extension: { packageJSON: packageJson },
@@ -189,6 +193,7 @@ function makeContext(root: string, workspaceState: Map<string, unknown>): Contex
 let root: string;
 let ws: string;
 let wsState: Map<string, unknown>;
+let globalState: Map<string, unknown>;
 let context: Context;
 let warn: ReturnType<typeof vi.spyOn>;
 let settingWrites: unknown[][];
@@ -204,19 +209,19 @@ async function disposeAll(ctx: Context): Promise<void> {
   ctx.subscriptions.length = 0;
 }
 
-/** A window start in the same folder (Developer: Reload Window): same workspaceState, fresh activation. */
+/** A window start in the same folder (Developer: Reload Window): same workspaceState and globalState, fresh activation. */
 async function reload(): Promise<void> {
   await disposeAll(context);
   vscode._resetRegisteredCommands();
   _resetFirstRunGuardForTests();
-  context = makeContext(root, wsState);
+  context = makeContext(root, wsState, globalState);
   await activate(context);
 }
 
-/** Click the projectPath warning's first button, and return the settings commands that ran. */
-function clickFirstButton(): { settingsCommands: () => unknown[][] } {
+/** Click the projectPath warning's `button` (its first by default), and return the settings commands that ran. */
+function clickFirstButton(button?: string): { settingsCommands: () => unknown[][] } {
   warn.mockImplementation((async (m: string, ...items: string[]) =>
-    m.includes('projectPath') ? items[0] : undefined) as never);
+    m.includes('projectPath') ? items.find((i) => i === (button ?? items[0])) : undefined) as never);
   const exec = vi.spyOn(vscode.commands, 'executeCommand');
   return {
     settingsCommands: () => exec.mock.calls.filter((c) => /^workbench\.action\.open.*Settings/.test(String(c[0]))),
@@ -233,7 +238,8 @@ beforeEach(() => {
     ['erdStudio.diagramsNudgeShown', true],
     ['erdStudio.startSuggestion', { shown: 1, answered: true }],
   ]);
-  context = makeContext(root, wsState);
+  globalState = new Map<string, unknown>([['erdStudio.gettingStartedShown', true]]);
+  context = makeContext(root, wsState, globalState);
   vscode._resetRegisteredCommands();
   vscode._resetMockConfiguration();
   vscode._resetMockWorkspace();
@@ -380,15 +386,6 @@ describe('#370 boundary: a bad path in the workspace settings is still reported 
     await vi.waitFor(() => expect(settingsCommands()).toHaveLength(1));
     expect(settingsCommands()).toEqual([['workbench.action.openWorkspaceSettings', { query: 'erdStudio.projectPath' }]]);
   });
-
-  it('an absolute path in User settings warns on every start: it names no folder on this computer', async () => {
-    vscode._setMockConfiguration('erdStudio', 'projectPath', { globalValue: '/Users/someone-else/transform' });
-    await activate(context);
-    await reload();
-    expect(projectPathWarnings()).toHaveLength(2);
-    expect(projectPathWarnings()[0][0]).toContain('("/Users/someone-else/transform") isn\'t a folder on this computer');
-    expect(projectPathWarnings()[0][0]).not.toMatch(/isn't in/);
-  });
 });
 
 describe('#370: where a relative User value was looked for', () => {
@@ -466,8 +463,86 @@ describe('#370: an empty window', () => {
     expect(projectPathWarnings()).toEqual([[
       'ERD Studio: your setting erdStudio.projectPath ("/nowhere/analytics") isn\'t a folder on this computer. ' +
         'It is in your User settings, so it applies to every folder you open. ' +
-        "If it is meant for one project, move it to that project's Workspace settings.",
+        'Correct the path, or clear it to let ERD Studio find the project.',
       OPEN_USER_SETTINGS_BUTTON,
+      PROJECT_PATH_WARN_OFF_BUTTON,
     ]]);
+  });
+});
+
+describe('#463: an absolute User projectPath that is not on this computer', () => {
+  const MISSING = '/Users/someone-else/transform';
+  const warnedOff = () => vi.waitFor(() => expect(globalState.has('erdStudio.projectPathWarnOff')).toBe(true));
+
+  beforeEach(() => {
+    vscode._setMockConfiguration('erdStudio', 'projectPath', { globalValue: MISSING });
+  });
+
+  it("warns on every start until Don't Warn Again, and says to correct or clear the path", async () => {
+    await activate(context);
+    await reload();
+    const expected = [
+      `ERD Studio: your setting erdStudio.projectPath ("${MISSING}") isn't a folder on this computer, so ERD Studio opened my-folder instead. ` +
+        'It is in your User settings, so it applies to every folder you open. ' +
+        'Correct the path, or clear it to let ERD Studio find the project.',
+      OPEN_USER_SETTINGS_BUTTON,
+      PROJECT_PATH_WARN_OFF_BUTTON,
+    ];
+    expect(projectPathWarnings()).toEqual([expected, expected]);
+  });
+
+  it("Don't Warn Again stops it in this and every other workspace; the start is still counted and no setting is written", async () => {
+    const error = vi.spyOn(telemetry, 'error');
+    const feature = vi.spyOn(telemetry, 'feature');
+    const { settingsCommands } = clickFirstButton(PROJECT_PATH_WARN_OFF_BUTTON);
+    await activate(context);
+    await warnedOff();
+    await reload();
+    // Another folder, with a workspaceState of its own.
+    const other = path.join(root, 'other-folder');
+    fs.mkdirSync(other);
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(other), name: 'other-folder', index: 0 }];
+    wsState = new Map(wsState);
+    await reload();
+    // And an empty window.
+    vscode.workspace.workspaceFolders = [];
+    await reload();
+    expect(projectPathWarnings()).toHaveLength(1);
+    expect(error.mock.calls.filter((c) => c[0] === 'projectPathInvalid')).toHaveLength(4);
+    expect(feature.mock.calls.filter((c) => c[0] === 'projectPathWarnOff')).toHaveLength(1);
+    expect(feature.mock.calls.filter((c) => c[0] === 'projectPathOpenSettings')).toHaveLength(0);
+    expect(settingsCommands()).toEqual([]);
+    expect(settingWrites).toEqual([]);
+  });
+
+  it('a changed value warns again', async () => {
+    clickFirstButton(PROJECT_PATH_WARN_OFF_BUTTON);
+    await activate(context);
+    await warnedOff();
+    vscode._setMockConfiguration('erdStudio', 'projectPath', { globalValue: '/Users/someone-else/other' });
+    await reload();
+    expect(projectPathWarnings()).toHaveLength(2);
+    expect(projectPathWarnings()[1][0]).toContain('("/Users/someone-else/other")');
+  });
+
+  it('the same path in the workspace settings still warns: only the User setting was turned off', async () => {
+    clickFirstButton(PROJECT_PATH_WARN_OFF_BUTTON);
+    await activate(context);
+    await warnedOff();
+    vscode._setMockConfiguration('erdStudio', 'projectPath', { workspaceValue: MISSING });
+    await reload();
+    expect(projectPathWarnings().map((c) => c.slice(1))).toEqual([
+      [OPEN_USER_SETTINGS_BUTTON, PROJECT_PATH_WARN_OFF_BUTTON], [OPEN_WORKSPACE_SETTINGS_BUTTON],
+    ]);
+  });
+
+  it('Open User Settings opens the setting, is counted, and does not turn the warning off', async () => {
+    const feature = vi.spyOn(telemetry, 'feature');
+    const { settingsCommands } = clickFirstButton();
+    await activate(context);
+    await vi.waitFor(() => expect(settingsCommands()).toEqual([['workbench.action.openSettings', 'erdStudio.projectPath']]));
+    expect(feature.mock.calls.filter((c) => c[0] === 'projectPathOpenSettings')).toHaveLength(1);
+    await reload();
+    expect(projectPathWarnings()).toHaveLength(2);
   });
 });

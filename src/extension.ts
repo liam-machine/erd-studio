@@ -130,6 +130,7 @@ import {
   diagramNameTakenMessage,
   feedbackPrefill,
   oursMessage,
+  PROJECT_PATH_WARN_OFF_BUTTON,
   projectPathInvalidMessage,
   reportNotOpenedMessage,
   showErrorWithActions,
@@ -1044,6 +1045,14 @@ async function countThrow<T>(code: TelemetryErrorCode, fn: () => Promise<T>): Pr
 const PROJECT_PATH_INVALID_SHOWN_KEY = 'erdStudio.projectPathInvalidShown';
 
 /**
+ * globalState key: the absolute User-settings projectPath the user chose
+ * "Don't Warn Again" for, as `settingKey|scope|value` (#463), so a changed
+ * value warns again. Never passed to `setKeysForSync`: the path may be right
+ * on another computer that syncs the same settings, and wrong only here.
+ */
+const PROJECT_PATH_WARN_OFF_KEY = 'erdStudio.projectPathWarnOff';
+
+/**
  * Report a projectPath that names no folder (`invalidSetting`, from the
  * resolver). `opened` is the folder ERD Studio opened instead, or undefined
  * in an empty window. `projectPathInvalid` is counted on every start, before
@@ -1055,10 +1064,13 @@ const PROJECT_PATH_INVALID_SHOWN_KEY = 'erdStudio.projectPathInvalidShown';
  *   against, so it is not wrong there;
  * - a relative value in User settings is said once per workspace (it applies
  *   to every folder, so it misses in every folder it was not written for);
- * - anything else (a value in the workspace's settings, an absolute path) is
- *   a fault in this window and is said on every start.
+ * - an absolute value in User settings is said on every start until the user
+ *   picks Don't Warn Again, which holds in every workspace on this computer
+ *   until the value changes (#463);
+ * - anything else (a value in the workspace's settings) is a fault in this
+ *   window and is said on every start.
  *
- * Never writes a setting: the button only opens the settings that hold it.
+ * Never writes a setting: the settings button only opens the settings that hold it.
  */
 function reportInvalidProjectPath(context: vscode.ExtensionContext, invalidSetting: string, opened: string | undefined): void {
   const found = erdStudioSettingSource<string>('projectPath');
@@ -1071,11 +1083,12 @@ function reportInvalidProjectPath(context: vscode.ExtensionContext, invalidSetti
   for (const code of projectPathInvalidDetailCodes(source?.scope, absolute)) telemetry.error(code);
 
   if (opened === undefined && !absolute) return;
+  const setting = source ? `${source.settingKey}|${source.scope}|${source.value}` : undefined;
   if (source?.scope === 'user' && !absolute && opened !== undefined) {
-    const shown = `${source.settingKey}|${source.scope}|${source.value}`;
-    if (context.workspaceState.get<string>(PROJECT_PATH_INVALID_SHOWN_KEY) === shown) return;
-    void context.workspaceState.update(PROJECT_PATH_INVALID_SHOWN_KEY, shown);
+    if (context.workspaceState.get<string>(PROJECT_PATH_INVALID_SHOWN_KEY) === setting) return;
+    void context.workspaceState.update(PROJECT_PATH_INVALID_SHOWN_KEY, setting);
   }
+  if (absolute && setting !== undefined && context.globalState.get<string>(PROJECT_PATH_WARN_OFF_KEY) === setting) return;
   const warning = projectPathInvalidMessage({
     value: invalidSetting,
     settingKey: source?.settingKey ?? 'erdStudio.projectPath',
@@ -1088,8 +1101,19 @@ function reportInvalidProjectPath(context: vscode.ExtensionContext, invalidSetti
   showErrorWithActions(
     (message, ...items) => vscode.window.showWarningMessage(message, ...items),
     warning.message,
-    { [warning.button]: () => vscode.commands.executeCommand(warning.command, ...warning.args) },
-    (choice, err) => log.warn(`ERD Studio: ${choice} did not open:`, err),
+    {
+      [warning.button]: () => {
+        telemetry.feature('projectPathOpenSettings');
+        return vscode.commands.executeCommand(warning.command, ...warning.args);
+      },
+      ...(warning.canWarnOff && setting !== undefined ? {
+        [PROJECT_PATH_WARN_OFF_BUTTON]: () => {
+          telemetry.feature('projectPathWarnOff');
+          return context.globalState.update(PROJECT_PATH_WARN_OFF_KEY, setting);
+        },
+      } : {}),
+    },
+    (choice, err) => log.warn(`ERD Studio: ${choice} failed:`, err),
   );
 }
 

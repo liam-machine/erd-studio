@@ -911,7 +911,7 @@ describe('validation — acceptance and normalisation', () => {
     );
   });
 
-  it('keeps which kind of work held the host (#450), last in the list, and drops a time, a name or an error-side copy', async () => {
+  it('keeps which kind of work held the host (#450), after the #449 keys, and drops a time, a name or an error-side copy', async () => {
     const keys = [
       'hostHeldByOpen', 'hostHeldByEdit', 'hostHeldByLibrary', 'hostHeldByDbtYml', 'hostHeldByManifest', 'hostHeldByCatalog',
       'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',
@@ -923,7 +923,15 @@ describe('validation — acceptance and normalisation', () => {
     }));
     assert.deepEqual(JSON.parse(params[17]), features);
     assert.equal(params[18], '{}');
-    assert.deepEqual(WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('drawNoModelsCatalogHasColumns') + 1), keys);
+    const held = WORKER_FEATURES.indexOf('drawNoModelsCatalogHasColumns') + 1;
+    assert.deepEqual(WORKER_FEATURES.slice(held, held + keys.length), keys);
+  });
+
+  it('keeps what was done with the projectPath warning (#463), last in the list, and drops a look-alike', async () => {
+    const features = { projectPathOpenSettings: 1, projectPathWarnOff: 2 };
+    const params = await storedParams(heartbeat({ features: { ...features, projectPathValue: 1 } }));
+    assert.deepEqual(JSON.parse(params[17]), features);
+    assert.deepEqual(WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('hostHeldUnclear') + 1), Object.keys(features));
   });
 
   it('refuses a host-wait count over the per-key cap', async () => {
