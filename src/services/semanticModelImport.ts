@@ -2048,9 +2048,8 @@ function tmdlRelationship(node: TmdlNode, file: SemanticModelFile, warnings: str
 /**
  * `name` in snake_case, deterministically: accents dropped, camelCase split
  * (`CustomerKey` → `customer_key`, `HTTPStatus` → `http_status`), anything
- * but letters and digits a single `_`, lower case. A table name that does not
- * start with a letter gets `t_` (`2024 Budget` → `t_2024_budget`); an empty
- * result is `table` / `column`.
+ * but letters and digits a single `_`, lower case (`2024 Budget` →
+ * `2024_budget`); an empty result is `table` / `column`.
  */
 export function toSnakeCaseName(name: string, kind: 'table' | 'column'): string {
   let out = transliterate(name)
@@ -2065,7 +2064,6 @@ export function toSnakeCaseName(name: string, kind: 'table' | 'column'): string 
     .replace(/^_+|_+$/g, '')
     .toLowerCase();
   if (!out) out = kind;
-  if (kind === 'table' && !/^[a-z]/.test(out)) out = `t_${out}`;
   // A table is a file (`<name>.yml`): a name Power BI allows (hundreds of characters) would pass the file system's 255-byte limit.
   if (kind === 'table' && out.length > MAX_TABLE_NAME_LENGTH) out = out.slice(0, MAX_TABLE_NAME_LENGTH).replace(/_+$/, '');
   return out;

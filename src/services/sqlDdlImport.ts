@@ -2172,7 +2172,7 @@ class Converter implements ConverterContext {
       used.add(keyOf(table.schema, name));
       if (isWarehouseName(original)) table.alias = original;
       this.notes.push(
-        `Table "${original}" (${table.origin.file}) is imported as ${name}: table names start with a letter and use only letters, digits and underscores` +
+        `Table "${original}" (${table.origin.file}) is imported as ${name}: table names start with a letter or a digit and use only letters, digits and underscores` +
         (table.alias ? `; ${original} stays its warehouse name.` : '.'),
       );
       table.name = name;
@@ -2413,10 +2413,7 @@ function grammarName(name: string): string {
 /** The nearest `TABLE_NAME_PATTERN` name (Import DBML's rule: `sanitiseDbmlTableName`). */
 function sanitiseTableName(name: string): string {
   if (TABLE_NAME_PATTERN.test(name)) return name;
-  let out = withoutAccents(name).replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-  if (!out) return 'table';
-  if (!/^[A-Za-z]/.test(out)) out = `t_${out}`;
-  return out;
+  return withoutAccents(name).replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'table';
 }
 
 /** A name with its letters' accents taken off (`Über` → `Uber`, `naïve` → `naive`), so a rename keeps the word. */

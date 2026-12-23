@@ -436,7 +436,7 @@ domain JSON above, with `"relationships": []`.
 <!-- /dbt-only -->
 ## Names ERD Studio cannot use
 
-Model names must match `^[A-Za-z][A-Za-z0-9_]*$` — letters (either case), digits and `_`, starting with a letter.<!-- dbt-only --> The inventory
+Model names must match `^[A-Za-z0-9][A-Za-z0-9_]*$` — letters (either case), digits and `_`, starting with a letter or a digit.<!-- dbt-only --> The inventory
 already lists dbt models that do not as `skipped` with reason `invalid-name`. Do not rename or
 include them; tell the user in one line which were skipped and why.<!-- /dbt-only -->
 

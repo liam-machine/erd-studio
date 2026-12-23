@@ -242,10 +242,10 @@ describe('scorecard rules', () => {
     const meta = (name: string) => ({ [SEMANTIC_MODEL_META.name]: name });
     const s = scoreSample('pbi', pbi, run({
       tables: [
-        { name: 't_1_selected_metric', meta: meta('1) Selected Metric'), columns: [{ name: 'yoy_pct', dataType: 'double', description: '', meta: meta('YOY%') }] },
+        { name: '1_selected_metric', meta: meta('1) Selected Metric'), columns: [{ name: 'yoy_pct', dataType: 'double', description: '', meta: meta('YOY%') }] },
         { name: 'store', meta: meta('Store'), columns: [{ name: 'id', dataType: 'bigint', description: '', isPrimaryKey: true, meta: meta('Id') }, { name: 'metric_num', dataType: 'bigint', description: '', meta: meta('Metric #') }] },
       ] as never,
-      relationships: [{ fromModel: 'store', fromColumn: 'metric_num', toModel: 't_1_selected_metric', toColumn: 'yoy_pct', cardinality: 'many-to-one' }] as never,
+      relationships: [{ fromModel: 'store', fromColumn: 'metric_num', toModel: '1_selected_metric', toColumn: 'yoy_pct', cardinality: 'many-to-one' }] as never,
     }));
     expect(s.tables).toMatchObject({ matched: 2, extra: [] });
     expect(s.columns).toMatchObject({ matched: 3, extra: 0 });

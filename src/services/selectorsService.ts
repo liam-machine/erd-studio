@@ -54,7 +54,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { Document, parseDocument, isSeq, isMap } from 'yaml';
+import { Document, parseDocument, isSeq, isMap, visit } from 'yaml';
 import type { YAMLMap, YAMLSeq, Node, Scalar } from 'yaml';
 
 import type { SubjectAreaService } from './domainService';
@@ -214,6 +214,23 @@ type Plan =
   | { status: 'none' }
   | { status: 'malformed'; detail: string }
   | { status: 'ok'; generated: SelectorDef[]; modelsReferenced: number; collisions: NameCollisionInfo[]; loaded: LoadOk };
+
+/** Digits with underscores between them, as YAML 1.1 spells a number (`10_000`, `0x1_f`, `0b1_0`). */
+const YAML_11_NUMBER = /^(?:0b[01_]+|0x[0-9a-f_]+|[0-9][0-9_]*)$/i;
+
+/**
+ * Quotes the generated text YAML 1.1 would read as a number. dbt reads YAML
+ * with PyYAML (1.1), where a bare `10_000` is 10000; the `yaml` package writes
+ * 1.2, where it is text, and so leaves it bare. A table name may begin with a
+ * digit (#467), so a table called `2024_01` must reach dbt as that name.
+ */
+function quoteYaml11Numbers(node: Node): void {
+  visit(node, {
+    Scalar(_key, scalar) {
+      if (typeof scalar.value === 'string' && YAML_11_NUMBER.test(scalar.value)) { scalar.type = 'QUOTE_DOUBLE'; }
+    },
+  });
+}
 
 /**
  * What a selector's definition means, as one comparable string: the union of
@@ -530,7 +547,9 @@ export class SelectorsService {
     seq.commentBefore = null;
     for (const gen of generated) {
       const { source: _source, diagramPath: _diagramPath, ...selector } = gen;
-      seq.add(doc.createNode(selector));
+      const node = doc.createNode(selector);
+      quoteYaml11Numbers(node);
+      seq.add(node);
     }
     for (const item of preservedItems) {
       seq.add(item);

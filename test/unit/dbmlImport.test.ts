@@ -92,7 +92,7 @@ describe('sanitising names', () => {
     ['Order Items', 'Order_Items'],
     ['order-items', 'order_items'],
     ['  spaced  ', 'spaced'],
-    ['2024_sales', 't_2024_sales'],
+    ['2024_sales', '2024_sales'],
     ['_hidden', 'hidden'],
     ['ünïcode', 'n_code'],
     ['***', 'table'],
@@ -672,7 +672,7 @@ describe('foreign DBML (dbdiagram syntax)', () => {
 
     it('renames tables to names ERD Studio can use, keeping the original', () => {
       const p = odd();
-      expect(p.modelNames).toEqual(['Order_Items', 'silver_date', 'gold_date', 'Users', 'users_2', 't_2024_sales']);
+      expect(p.modelNames).toEqual(['Order_Items', 'silver_date', 'gold_date', 'Users', 'users_2', '2024_sales']);
       expect(tableOf(p, 'silver_date')).toMatchObject({ schema: 'silver', alias: 'date' });
       expect(tableOf(p, 'gold_date')).toMatchObject({ schema: 'gold', alias: 'date' });
       expect(tableOf(p, 'users_2').alias).toBe('users');
@@ -680,7 +680,8 @@ describe('foreign DBML (dbdiagram syntax)', () => {
       // Not a valid warehouse name: kept in meta.dbml.name instead.
       expect(tableOf(p, 'Order_Items')).toMatchObject({ meta: { dbml: { name: 'Order Items' } } });
       expect(tableOf(p, 'Order_Items').alias).toBeUndefined();
-      expect(tableOf(p, 't_2024_sales').meta).toEqual({ dbml: { name: '2024_sales' } });
+      // #467: a name may begin with a digit, so nothing about it changes.
+      expect(tableOf(p, '2024_sales').meta).toBeUndefined();
     });
 
     it('renames columns, keeping the original in meta.dbml.name, and keeps them unique', () => {
@@ -699,11 +700,10 @@ describe('foreign DBML (dbdiagram syntax)', () => {
         { kind: 'table', table: 'silver_date', from: 'silver.date', to: 'silver_date', reason: 'same-name' },
         { kind: 'table', table: 'gold_date', from: 'gold.date', to: 'gold_date', reason: 'same-name' },
         { kind: 'table', table: 'users_2', from: 'users', to: 'users_2', reason: 'same-name' },
-        { kind: 'table', table: 't_2024_sales', from: '2024_sales', to: 't_2024_sales', reason: 'invalid-name' },
         { kind: 'column', table: 'Order_Items', from: 'item id', to: 'item_id', reason: 'invalid-name' },
         { kind: 'column', table: 'Order_Items', from: 'unit-price', to: 'unit_price', reason: 'invalid-name' },
         { kind: 'column', table: 'Order_Items', from: 'Unit Price', to: 'Unit_Price_2', reason: 'invalid-name' },
-        { kind: 'column', table: 't_2024_sales', from: 'order item', to: 'order_item', reason: 'invalid-name' },
+        { kind: 'column', table: '2024_sales', from: 'order item', to: 'order_item', reason: 'invalid-name' },
       ]);
     });
 
@@ -733,8 +733,8 @@ describe('foreign DBML (dbdiagram syntax)', () => {
 
     it('relationships use the new names; a one-to-one between two keys is stored from its second end', () => {
       expect(odd().relationships.map((r) => `${ends(r)}${r.role ? ` (${r.role})` : ''}`)).toEqual([
-        't_2024_sales.order_item -> Order_Items.item_id many-to-one',
-        'silver_date.date_key -> t_2024_sales.id one-to-one (sale date)',
+        '2024_sales.order_item -> Order_Items.item_id many-to-one',
+        'silver_date.date_key -> 2024_sales.id one-to-one (sale date)',
         'Users.id -> users_2.id many-to-many',
       ]);
     });
@@ -1214,7 +1214,7 @@ describe('describeDbmlImportPlan', () => {
     // Six relationships, as the canvas draws them: the composite fk_merchant (two column pairs) once.
     expect(text).toContain('• 6 relationships.');
     const odd = describeDbmlImportPlan(plan(fixture('foreign/odd-names.dbml'), { layer: 'silver' }));
-    expect(odd).toContain('• Renamed to names ERD Studio can use: Order Items → Order_Items, silver.date → silver_date, gold.date → gold_date, users → users_2 and 5 more.');
+    expect(odd).toContain('• Renamed to names ERD Studio can use: Order Items → Order_Items, silver.date → silver_date, gold.date → gold_date, users → users_2 and 4 more.');
   });
 
   it('says when a layout places nothing, and its problems', () => {

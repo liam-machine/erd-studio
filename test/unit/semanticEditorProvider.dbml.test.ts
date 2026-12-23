@@ -778,9 +778,9 @@ describe('refusals (D20, §2.1)', () => {
     expect(r.after).toEqual(r.before);
   });
 
-  it('a DBML table may not be renamed to _relationships: the authoring rule (a letter first) refuses it', async () => {
+  it('a DBML table may not be renamed to _relationships: the authoring rule (a letter or a digit first) refuses it', async () => {
     const r = await run({ type: 'renameModel', payload: { oldName: 'bridge_empty', newName: '_relationships' } });
-    // A typed name always starts with a letter.
+    // A typed name never starts with an underscore.
     expect(r.errors).toEqual([expect.stringContaining(TABLE_NAME_RULE)]);
     expect(_appliedEdits).toHaveLength(0);
     expect(r.after).toEqual(r.before);
