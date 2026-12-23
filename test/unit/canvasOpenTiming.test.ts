@@ -135,6 +135,8 @@ describe('the ranges (#333)', () => {
       // #450: which kind of work held the host for over 5 s.
       'hostHeldByOpen', 'hostHeldByEdit', 'hostHeldByLibrary', 'hostHeldByDbtYml', 'hostHeldByManifest', 'hostHeldByCatalog',
       'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',
+      // #463: what the user did with the projectPath warning.
+      'projectPathOpenSettings', 'projectPathWarnOff',
     ]);
     // canvasLoadOver20s stays where 2.0.0 put it.
     expect(FEATURES.indexOf('canvasLoadOver20s')).toBeLessThan(FEATURES.indexOf('draftDropTimeLimit'));

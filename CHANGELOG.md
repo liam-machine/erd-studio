@@ -8,6 +8,16 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Fixed
+
+- **A project path that isn't on this computer no longer warns forever.** When `erdStudio.projectPath` in your User settings named a missing folder by its full path, ERD Studio warned on every start and suggested moving the setting, which could not help. It now says to correct or clear the path, and **Don't Warn Again** stops the warning on this computer until the path changes. (#463)
+
+### Changed
+
+- **Usage telemetry counts what was done with that warning:** `projectPathOpenSettings` and `projectPathWarnOff`, never the path. (#463)
+
 ## 2.0.23 — 2026-12-21
 
 ### Changed
