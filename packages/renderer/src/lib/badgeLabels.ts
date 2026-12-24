@@ -122,10 +122,15 @@ export const ADDITIVE_TITLE: Record<string, string> = {
  * the legend — and invisible to anyone who cannot tell amber from red.
  */
 export const DISCREPANCY_PHRASE: Record<'extra' | 'missing' | 'cardinality-mismatch', string> = {
-  'extra': 'only in the stage you are viewing',
-  'missing': 'only in the stage being compared against',
-  'cardinality-mismatch': 'cardinality differs between stages',
+  'extra': 'only in the design, not in dbt',
+  'missing': 'only in dbt',
+  'cardinality-mismatch': 'its kind differs in dbt',
 };
+
+/** What a comparison calls each stage: the design, and dbt. */
+export function compareSideName(stage: string | undefined): string {
+  return stage === 'logical' ? 'your design' : stage === 'physical' ? 'dbt' : 'the other side';
+}
 
 /** The fields of an edge that its hover text is built from. */
 export interface EdgeHoverInput {

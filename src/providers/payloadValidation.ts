@@ -11,6 +11,7 @@
  */
 
 import type { Cardinality, ColumnDef, TableRole, Stage } from '../types/semantic';
+import { isAiAssistantId } from '../types/aiAssistants';
 import { COLUMN_NAME_PATTERN, TABLE_NAME_PATTERN, TABLE_NAME_RULE, findDuplicateNames } from '../types/naming';
 import type { DuplicateMode, FeedbackKind } from '../types/feedback';
 import { ADD_EXISTING_TABLES_LIMIT, DROP_TABLES_URI_LIMIT, DROP_TABLES_URI_MAX_LENGTH, GO_TO_TABLE_QUERY_MAX, type LayoutFinishedPayload } from '../types/messages';
@@ -1360,6 +1361,30 @@ export function validateRemoveItemsPayload(payload: unknown): string | null {
 /** The removal toast's buttons (`undoRemoval`, `deleteRemovedFiles`): which removal they answer. */
 export function validateRemovalId(payload: unknown): payload is { id: number } {
   return Number.isInteger((payload as { id?: unknown } | null | undefined)?.id);
+}
+
+/** Most differences one Compare message may name (a diagram of a few hundred wide tables). */
+const COMPARE_KEYS_MAX = 20_000;
+
+function validateCompareKeys(keys: unknown): string | null {
+  if (!Array.isArray(keys) || keys.length === 0 || keys.length > COMPARE_KEYS_MAX || !keys.every((k) => typeof k === 'string' && k.length > 0)) {
+    return 'Choose at least one difference.';
+  }
+  return null;
+}
+
+/** Validate an `applyCompareChanges` payload. */
+export function validateApplyCompareChangesPayload(payload: unknown): string | null {
+  const { kind, keys } = (payload ?? {}) as { kind?: unknown; keys?: unknown };
+  if (kind !== 'take' && kind !== 'remove') return 'Unknown change.';
+  return validateCompareKeys(keys);
+}
+
+/** Validate a `requestDbtChanges` payload. */
+export function validateRequestDbtChangesPayload(payload: unknown): string | null {
+  const { keys, to } = (payload ?? {}) as { keys?: unknown; to?: unknown };
+  if (to !== 'read' && to !== 'copy' && !isAiAssistantId(to)) return 'Unknown assistant.';
+  return validateCompareKeys(keys);
 }
 
 /** Validate a `removeColumns` payload. */

@@ -16,11 +16,12 @@ import {
   clustersOf,
   initialFitViewOptions,
   DETAIL_PANEL_WIDTH_PX,
-  DISC_PANEL_GAP_PX,
-  DISC_PANEL_MAX_WIDTH_PX,
+  COMPARE_PANEL_GAP_PX,
+  COMPARE_PANEL_MAX_WIDTH_PX,
   MIN_FREE_CANVAS_PX,
   PANEL_MARGIN_PX,
   compareFocusRightInset,
+  hidesPartOfWholeDiagram,
   fitsBesideDetail,
   FALLBACK_TOP_INSET_PX,
   INITIAL_FIT_VIEW_OPTIONS,
@@ -80,10 +81,10 @@ describe('measureTopInset', () => {
 });
 
 describe('the Compare focus on a narrow canvas', () => {
-  const beside = (panel: number) => DETAIL_PANEL_WIDTH_PX + PANEL_MARGIN_PX + DISC_PANEL_GAP_PX + panel + PANEL_MARGIN_PX;
+  const beside = (panel: number) => DETAIL_PANEL_WIDTH_PX + PANEL_MARGIN_PX + COMPARE_PANEL_GAP_PX + panel + PANEL_MARGIN_PX;
 
   it('puts the panels side by side only where the table keeps its room', () => {
-    expect(BESIDE_DETAIL_MIN_FLOW_PX).toBe(beside(DISC_PANEL_MAX_WIDTH_PX) + MIN_FREE_CANVAS_PX);
+    expect(BESIDE_DETAIL_MIN_FLOW_PX).toBe(beside(COMPARE_PANEL_MAX_WIDTH_PX) + MIN_FREE_CANVAS_PX);
     expect(fitsBesideDetail(0)).toBe(true); // unmeasured
     expect(fitsBesideDetail(1440)).toBe(true);
     expect(fitsBesideDetail(BESIDE_DETAIL_MIN_FLOW_PX)).toBe(true);
@@ -109,6 +110,20 @@ describe('the Compare focus on a narrow canvas', () => {
   });
 });
 
+describe('hidesPartOfWholeDiagram', () => {
+  const size = { width: 1400, height: 800 };
+  const at = (bounds: { x: number; y: number; width: number; height: number }, zoom = 1) =>
+    hidesPartOfWholeDiagram(bounds, { x: 0, y: 0, zoom }, size, 400);
+
+  it('is true only for a diagram that was all in view and now lies partly under the panel', () => {
+    expect(at({ x: 100, y: 100, width: 1200, height: 600 })).toBe(true);
+    expect(at({ x: 100, y: 100, width: 800, height: 600 })).toBe(false); // clear of the panel
+    expect(at({ x: 100, y: 100, width: 1500, height: 600 })).toBe(false); // ran past the canvas already
+    expect(at({ x: -50, y: 100, width: 1200, height: 600 })).toBe(false); // panned away from
+    expect(at({ x: 0, y: 0, width: 0, height: 0 })).toBe(false); // nothing drawn
+  });
+});
+
 describe('the panel widths match the CSS', () => {
   const css = (rel: string): string => fs.readFileSync(path.resolve(__dirname, '../..', rel), 'utf-8');
   const rule = (text: string, selector: string): string => {
@@ -123,10 +138,10 @@ describe('the panel widths match the CSS', () => {
   });
 
   it('the Compare panel\'s max-width and its beside-detail margin use the same numbers', () => {
-    const text = css('webview/components/DiscrepancyPanel/DiscrepancyPanel.css');
-    expect(rule(text, '.disc-panel')).toMatch(new RegExp(`max-width: ${DISC_PANEL_MAX_WIDTH_PX}px;`));
-    expect(rule(text, '.react-flow__panel.disc-panel--beside-detail'))
-      .toContain(`margin-right: calc(${DETAIL_PANEL_WIDTH_PX}px + ${PANEL_MARGIN_PX}px + ${DISC_PANEL_GAP_PX}px);`);
+    const text = css('webview/components/ComparePanel/ComparePanel.css');
+    expect(rule(text, '.compare-panel')).toMatch(new RegExp(`max-width: ${COMPARE_PANEL_MAX_WIDTH_PX}px;`));
+    expect(rule(text, '.react-flow__panel.compare-panel--beside-detail'))
+      .toContain(`margin-right: calc(${DETAIL_PANEL_WIDTH_PX}px + ${PANEL_MARGIN_PX}px + ${COMPARE_PANEL_GAP_PX}px);`);
   });
 });
 

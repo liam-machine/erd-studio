@@ -55,6 +55,11 @@ export interface ColumnDiscrepancy {
   targetDataType?: string;
 }
 
+/** The key that names one column's difference in Compare's messages and sync plan selections. */
+export function columnDifferenceKey(tableName: string, columnName: string): string {
+  return `col:${tableName}:${columnName}`;
+}
+
 export interface RelationshipDiscrepancy {
   fromModel: string;
   fromColumn: string;

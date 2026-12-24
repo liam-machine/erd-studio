@@ -4,7 +4,7 @@
  * Each domain goes through `computeSubjectAreaDiff(…, 'logical')` — the one
  * orchestration the canvas's toggle also calls — and then through
  * `buildSyncPlan` with physical as the ground truth for every item, exactly
- * as "All Physical → Generate sync plan" would. The `fixes` below are a
+ * as taking dbt's side of every row in the Compare panel would. The `fixes` below are a
  * beginner-friendly re-reading of that plan and nothing more: there is no
  * comparison logic in this file, and there must never be (spec risk 6).
  */
@@ -641,7 +641,7 @@ export function diffSubjectArea(ctx: CliContext, file: string, strict: boolean):
     semanticDir: ctx.semanticDir,
     domain: unified.domain,
     layer: unified.layer,
-    // The canvas's lookups (generateSyncPlan): a new table goes in this diagram's layer.
+    // The canvas's lookups (compareSyncPlan): a new table goes in this diagram's layer.
     ...syncPlanLibraryLookups(ctx.tableLibraryService, {
       diagramFile: file,
       layerIds: new Set(ctx.layerService.getAllLayers().map((l) => l.id)),

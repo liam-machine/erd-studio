@@ -8,14 +8,14 @@
  * be measured (first paint, tests) a fallback inset close to its usual
  * height is used.
  *
- * The Compare focus (DiscrepancyPanel) also passes a right inset, so the
+ * The Compare focus (ComparePanel) also passes a right inset, so the
  * table it zooms to is not hidden behind the Detail Panel and the
- * discrepancy panel on the right: side by side on a wide canvas, stacked in
- * one column on a narrow one (`fitsBesideDetail`). The inset is capped so a
+ * Compare panel on the right: side by side on a wide canvas, one over the
+ * other on a narrow one (`fitsBesideDetail`). The inset is capped so a
  * narrow canvas still leaves room for the table (`compareFocusRightInset`).
  *
  * The widths here mirror CSS: `test/unit/fitViewPadding.test.ts` reads
- * DetailPanel.css and DiscrepancyPanel.css and fails if they drift apart.
+ * DetailPanel.css and ComparePanel.css and fails if they drift apart.
  */
 
 import type { FitViewOptions } from '@xyflow/react';
@@ -26,19 +26,19 @@ type Padding = NonNullable<FitViewOptions['padding']>;
 export const PANEL_MARGIN_PX = 15;
 /** Width of the Detail Panel (`.detail-panel` in the renderer). */
 export const DETAIL_PANEL_WIDTH_PX = 340;
-/** Space between the Compare panel and the Detail Panel side by side (`.disc-panel--beside-detail`). */
-export const DISC_PANEL_GAP_PX = 12;
-/** `.disc-panel`'s max-width, used when the panel cannot be measured. */
-export const DISC_PANEL_MAX_WIDTH_PX = 320;
+/** Space between the Compare panel and the Detail Panel side by side (`.compare-panel--beside-detail`). */
+export const COMPARE_PANEL_GAP_PX = 12;
+/** `.compare-panel`'s max-width, used when the panel cannot be measured. */
+export const COMPARE_PANEL_MAX_WIDTH_PX = 372;
 /** Canvas width the Compare focus always leaves for the table (half of a canvas narrower than twice this). */
 export const MIN_FREE_CANVAS_PX = 300;
 /**
  * The narrowest canvas that fits the Compare panel beside the Detail Panel
- * and still leaves {@link MIN_FREE_CANVAS_PX}: below it the two stack in the
- * right-hand column, as before the side-by-side layout.
+ * and still leaves {@link MIN_FREE_CANVAS_PX}: below it the Detail Panel lies
+ * over the Compare panel until it is closed.
  */
 export const BESIDE_DETAIL_MIN_FLOW_PX =
-  PANEL_MARGIN_PX + DISC_PANEL_MAX_WIDTH_PX + DISC_PANEL_GAP_PX + DETAIL_PANEL_WIDTH_PX + PANEL_MARGIN_PX + MIN_FREE_CANVAS_PX;
+  PANEL_MARGIN_PX + COMPARE_PANEL_MAX_WIDTH_PX + COMPARE_PANEL_GAP_PX + DETAIL_PANEL_WIDTH_PX + PANEL_MARGIN_PX + MIN_FREE_CANVAS_PX;
 /** Space between the toolbar's bottom edge and the first row of cards. */
 export const TOOLBAR_GAP_PX = 12;
 /**
@@ -70,6 +70,40 @@ export function measureTopInsetFrom(inside: Element | null | undefined): number 
   return measureTopInset(toolbar, toolbar?.closest('.react-flow'));
 }
 
+/**
+ * What the open Compare panel covers at the right of the canvas `inside` is
+ * in, for a fit that keeps the tables clear of it; undefined when it is
+ * closed (or covers most of a narrow canvas, where a fit would leave specks).
+ */
+export function comparePanelInset(inside?: Element | null): number | undefined {
+  const flow = inside?.closest('.react-flow') ?? (typeof document !== 'undefined' ? document.querySelector('.react-flow') : null);
+  const panel = flow?.querySelector('.compare-panel')?.getBoundingClientRect();
+  if (!flow || !panel || panel.width === 0) return undefined;
+  const room = flow.getBoundingClientRect();
+  const covered = room.right - panel.left + TOOLBAR_GAP_PX;
+  return room.width - covered >= MIN_FREE_CANVAS_PX ? covered : undefined;
+}
+
+/**
+ * Whether a diagram that was wholly in view has tables under a panel that
+ * now covers the right of the canvas (`covered` px of it): the view then
+ * moves to keep it all in sight. A diagram the user had zoomed into, or that
+ * runs past the canvas, stays where they left it.
+ */
+export function hidesPartOfWholeDiagram(
+  bounds: { x: number; y: number; width: number; height: number },
+  viewport: { x: number; y: number; zoom: number },
+  size: { width: number; height: number },
+  covered: number,
+): boolean {
+  if (!(size.width > 0) || !(bounds.width > 0)) return false;
+  const left = bounds.x * viewport.zoom + viewport.x;
+  const top = bounds.y * viewport.zoom + viewport.y;
+  const right = left + bounds.width * viewport.zoom;
+  const bottom = top + bounds.height * viewport.zoom;
+  return left >= 0 && top >= 0 && right <= size.width && bottom <= size.height && right > size.width - covered;
+}
+
 /** fitView padding: `topPx` at the top, optionally `rightPx` at the right, 0.1 elsewhere. */
 export function fitViewPadding(topPx: number, rightPx?: number): Padding {
   return {
@@ -88,14 +122,17 @@ export function fitsBesideDetail(flowWidth: number): boolean {
 /**
  * The Compare focus's right inset, in px: what the Detail Panel and the
  * Compare panel (`panelWidth` wide) cover at the right of a canvas
- * `flowWidth` px wide, side by side or stacked ({@link fitsBesideDetail}),
+ * `flowWidth` px wide, side by side or stacked ({@link fitsBesideDetail};
+ * the Compare panel alone while no table's details are open),
  * capped so at least {@link MIN_FREE_CANVAS_PX} (or half the canvas) stays
  * free for the table beside the 0.1 left padding. An unmeasured canvas (0)
  * gets the uncapped side-by-side inset.
  */
-export function compareFocusRightInset(flowWidth: number, panelWidth: number): number {
-  const covered = fitsBesideDetail(flowWidth)
-    ? DETAIL_PANEL_WIDTH_PX + PANEL_MARGIN_PX + DISC_PANEL_GAP_PX + panelWidth + PANEL_MARGIN_PX
+export function compareFocusRightInset(flowWidth: number, panelWidth: number, detailShown = true): number {
+  const covered = !detailShown
+    ? panelWidth + 2 * PANEL_MARGIN_PX
+    : fitsBesideDetail(flowWidth)
+    ? DETAIL_PANEL_WIDTH_PX + PANEL_MARGIN_PX + COMPARE_PANEL_GAP_PX + panelWidth + PANEL_MARGIN_PX
     : Math.max(DETAIL_PANEL_WIDTH_PX, panelWidth) + 2 * PANEL_MARGIN_PX;
   if (!(flowWidth > 0)) return covered;
   const room = flowWidth * (1 - BASE_PADDING) - Math.min(MIN_FREE_CANVAS_PX, flowWidth / 2);

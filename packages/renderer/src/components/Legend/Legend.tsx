@@ -685,23 +685,17 @@ export function Legend({ shortcuts }: { shortcuts?: readonly LegendShortcut[] } 
         {/* Comparing stages — only while a comparison is open (never in the viewer). */}
         {facts.comparing && (
           <section className="legend__section">
-            <h3 className="legend__section-title">Comparing Stages</h3>
+            <h3 className="legend__section-title">Comparing with dbt</h3>
             <div className="legend__items">
               <div className="legend__item">
                 <span className="legend__swatch legend__swatch--extra" />
                 <span className="legend__item-desc">
-                  Amber &mdash; only in the stage you are viewing (<code>only here</code>)
+                  Amber &mdash; differs from dbt; its label says how (<code>not in dbt</code>)
                 </span>
-              </div>
-              <div className="legend__item">
-                <span className="legend__swatch legend__swatch--mismatch" />
-                <span className="legend__item-desc">Red &mdash; declared differently in each stage</span>
               </div>
               <div className="legend__item">
                 <span className="legend__swatch legend__swatch--missing" />
-                <span className="legend__item-desc">
-                  Grey, struck through &mdash; only in the stage being compared against
-                </span>
+                <span className="legend__item-desc">Dim &mdash; only in dbt</span>
               </div>
             </div>
             <h4 className="legend__subsection-title">Relationship lines</h4>
@@ -710,13 +704,13 @@ export function Legend({ shortcuts }: { shortcuts?: readonly LegendShortcut[] } 
                 <svg className="legend__edge-sample" viewBox="0 0 48 8" aria-hidden="true">
                   <line x1="0" y1="4" x2="48" y2="4" className="legend__edge legend__edge--disc-extra" />
                 </svg>
-                <span className="legend__item-desc">Only in this stage</span>
+                <span className="legend__item-desc">Not in dbt</span>
               </div>
               <div className="legend__item">
                 <svg className="legend__edge-sample" viewBox="0 0 48 8" aria-hidden="true">
                   <line x1="0" y1="4" x2="48" y2="4" className="legend__edge legend__edge--disc-missing" />
                 </svg>
-                <span className="legend__item-desc">Only in the compared stage</span>
+                <span className="legend__item-desc">Only in dbt</span>
               </div>
               <div className="legend__item">
                 <svg className="legend__edge-sample" viewBox="0 0 48 8" aria-hidden="true">

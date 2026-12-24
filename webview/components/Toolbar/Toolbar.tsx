@@ -59,7 +59,7 @@ import { ConvertInfo } from './ConvertInfo';
 import { ViewMenu } from './ViewMenu';
 import { ComparingPill, DbtMenu } from './DbtMenu';
 import { useToolbarMenu } from './useToolbarMenu';
-import { FIT_MAX_ZOOM, fitViewPadding, measureTopInsetFrom } from '../../lib/fitViewPadding';
+import { FIT_MAX_ZOOM, fitViewPadding, comparePanelInset, measureTopInsetFrom } from '../../lib/fitViewPadding';
 import { isSingleLayerProject, matchesTableSearch } from '@erd-studio/renderer/editor';
 import type { TableFlowNode, FkFlowEdge, AnnotationFlowNode, AnnotationFlowEdge } from '@erd-studio/renderer/editor';
 import { ADD_EXISTING_TABLES_LABEL, ADD_MENU_LABEL } from '../../../src/types/canvasLabels';
@@ -365,7 +365,7 @@ export function Toolbar({ nodes, edges }: ToolbarProps) {
 
       // Wait one frame for React to flush, then fit viewport
       requestAnimationFrame(() => {
-        fitView({ padding: fitViewPadding(measureTopInsetFrom(toolbarRowRef.current)), maxZoom: FIT_MAX_ZOOM });
+        fitView({ padding: fitViewPadding(measureTopInsetFrom(toolbarRowRef.current), comparePanelInset(toolbarRowRef.current)), maxZoom: FIT_MAX_ZOOM });
       });
 
       // To the extension host: saved, or (an open's layout) held without a write.

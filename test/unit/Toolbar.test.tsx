@@ -88,6 +88,7 @@ const mockStoreState: Record<string, unknown> = {
   discrepancyCompareStage: null,
   setDiscrepancyVisible: noop,
   setDiscrepancyCompareStage: noop,
+  setComparePending: noop,
   setToastMessage: vi.fn(),
   recordError: vi.fn(),
   setFeedbackDialogOpen: vi.fn(),
@@ -474,13 +475,17 @@ describe('the dbt menu', () => {
     expect((screen.getByRole('menuitem', { name: 'Refresh dbt data' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('on the physical tab it compares with the design', () => {
+  it('on the physical tab it opens the design first, and the comparison starts there', () => {
     mockStoreState.domain = { ...mockSubjectArea, stage: 'physical' as const, readOnly: true };
+    const setComparePending = vi.fn();
+    mockStoreState.setComparePending = setComparePending;
     render(<Toolbar {...defaultProps} />);
     fireEvent.click(dbtButton()!);
     pickItem('Compare with design');
-    expect(mockPostMessage).toHaveBeenCalledWith({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'logical' } });
-    expect(mockStoreState.setDiscrepancyVisible).toHaveBeenCalledWith(true);
+    expect(mockPostMessage.mock.calls).toEqual([[{ type: 'switchStage', payload: { stage: 'logical', requestId: expect.any(Number) } }]]);
+    expect(setComparePending).toHaveBeenCalledWith(true);
+    expect(mockStoreState.setDiscrepancyVisible).not.toHaveBeenCalled();
+    mockStoreState.setComparePending = noop;
   });
 
   it('a comparison that is on is named beside the tabs, and stops from there or from the menu', () => {
@@ -499,7 +504,7 @@ describe('the dbt menu', () => {
     pickItem('Stop comparing');
     expect(mockPostMessage).toHaveBeenCalledTimes(2);
     expect(mockPostMessage).toHaveBeenLastCalledWith(stop);
-    expect(compareWording('physical').comparing).toBe('Comparing with your design');
+    expect(compareWording('physical').comparing).toBe('Comparing with dbt');
   });
 });
 

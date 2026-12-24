@@ -17,6 +17,7 @@
  * provider round trip (Compare, then Sync) that writes the plan.
  */
 
+import { canvasSyncPlan } from './helpers/canvasSyncPlan';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -189,7 +190,7 @@ async function waitFor(panel: Panel, type: string, test: (m: Posted) => boolean 
 }
 
 /** Open `diagram` (relative to the semantic dir) on a fresh canvas and run Compare with dbt. */
-export async function compare(root: string, diagram: string): Promise<{ panel: Panel; report: DiscrepancyReport }> {
+export async function compare(root: string, diagram: string): Promise<{ provider: SemanticEditorProvider; panel: Panel; report: DiscrepancyReport }> {
   const provider = buildProvider(root);
   const file = path.join(root, '.erd-studio', ...diagram.split('/'));
   const document = createMockTextDocument(file, fs.readFileSync(file, 'utf-8'), { persist: true });
@@ -200,20 +201,19 @@ export async function compare(root: string, diagram: string): Promise<{ panel: P
   await waitFor(panel, 'domainLoaded');
   await panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
   const report = (await waitFor(panel, 'discrepancyReport', (m) => !!m.payload)).payload as DiscrepancyReport;
-  return { panel, report };
+  return { provider, panel, report };
 }
 
-/** Compare, then Sync with `selections` (keys as `allSelections` builds them): the plan the canvas writes. */
+/** Compare, then the plan the canvas builds for `selections` (keys as `allSelections` builds them). */
 export async function generatePlan(
   root: string,
   diagram: string,
   choose: (report: DiscrepancyReport) => Record<string, GroundTruth>,
 ): Promise<{ plan: SyncPlan; report: DiscrepancyReport }> {
-  const { panel, report } = await compare(root, diagram);
-  await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: choose(report) } });
-  await waitFor(panel, 'syncPlanGenerated');
+  const { provider, panel, report } = await compare(root, diagram);
+  const plan = await canvasSyncPlan(provider, panel, choose(report));
   expect(errorsOf(panel)).toEqual([]);
-  const plan = JSON.parse(fs.readFileSync(path.join(root, '.erd-studio', '.sync-plan.json'), 'utf-8')) as SyncPlan;
+  if (!plan) throw new Error('the canvas built no plan');
   return { plan, report };
 }
 

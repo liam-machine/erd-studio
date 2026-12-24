@@ -574,6 +574,33 @@ export const COPILOT_CHAT_NOT_OPENED_MESSAGE =
   `Open Copilot Chat from its icon in VS Code's title bar or sidebar. Switch it to Agent mode with the mode picker under the input, then send ${SETUP_PROMPT} (it's on your clipboard).`;
 
 /**
+ * Open the chat view in Agent mode with `query` typed in but not sent. `open`:
+ * it is there; `openEmpty`: this editor's chat takes no text, so it opened
+ * empty; `failed`: it did not open (#355); `none`: there is no chat view.
+ */
+export async function openCopilotChatWith(query: string): Promise<'open' | 'openEmpty' | 'failed' | 'none'> {
+  const available = new Set(await vscode.commands.getCommands(true));
+  if (!available.has(COPILOT_CHAT_OPEN_COMMAND)) {
+    telemetry.feature('copilotChatNotFound');
+    return 'none';
+  }
+  try {
+    await vscode.commands.executeCommand(COPILOT_CHAT_OPEN_COMMAND, { query, isPartialQuery: true, mode: 'agent' });
+    return 'open';
+  } catch {
+    try {
+      await vscode.commands.executeCommand(COPILOT_CHAT_OPEN_COMMAND);
+      telemetry.feature('copilotChatNoArgs');
+      return 'openEmpty';
+    } catch (err) {
+      telemetry.error('copilotChatOpenFailed');
+      log.warn('[GettingStarted] Could not open Copilot Chat:', err);
+      return 'failed';
+    }
+  }
+}
+
+/**
  * "Open Copilot Chat": copy the prompt, then open the chat view in Agent mode
  * (`mode: 'agent'` — the skill runs tools, which Ask/Edit mode cannot) with
  * the prompt typed in but not sent (`isPartialQuery`), so the user presses
@@ -583,26 +610,12 @@ export const COPILOT_CHAT_NOT_OPENED_MESSAGE =
  */
 export async function openCopilotChat(opts: { dbtRoot: string | null; workspaceFolder: string | null; logicalOnly?: boolean }): Promise<void> {
   await vscode.env.clipboard.writeText(SETUP_PROMPT);
-  const available = new Set(await vscode.commands.getCommands(true));
-  if (!available.has(COPILOT_CHAT_OPEN_COMMAND)) {
-    telemetry.feature('copilotChatNotFound');
+  const outcome = await openCopilotChatWith(SETUP_PROMPT);
+  if (outcome === 'none') {
     await vscode.env.openExternal(vscode.Uri.parse(GETTING_STARTED_EXTERNAL_URLS.copilotDocs));
     return;
   }
-  // Only an open that ran says the chat is open (#355): both throwing left it closed.
-  let opened = true;
-  try {
-    await vscode.commands.executeCommand(COPILOT_CHAT_OPEN_COMMAND, { query: SETUP_PROMPT, isPartialQuery: true, mode: 'agent' });
-  } catch {
-    try {
-      await vscode.commands.executeCommand(COPILOT_CHAT_OPEN_COMMAND);
-      telemetry.feature('copilotChatNoArgs');
-    } catch (err) {
-      opened = false;
-      telemetry.error('copilotChatOpenFailed');
-      log.warn('[GettingStarted] Could not open Copilot Chat:', err);
-    }
-  }
+  const opened = outcome === 'open' || outcome === 'openEmpty';
   const lead = opened ? COPILOT_CHAT_OPENED_MESSAGE : COPILOT_CHAT_NOT_OPENED_MESSAGE;
   const dbtRoot = opts.dbtRoot;
   const nested = dbtRoot && opts.workspaceFolder

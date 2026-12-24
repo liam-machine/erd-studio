@@ -354,15 +354,15 @@ describe('Legend — a dbt project', () => {
     const { container, text } = renderLegend(plain());
     expect(container.querySelector('.legend__model-card--logical')).not.toBeNull();
     expect(container.querySelector('.legend__model-card--physical')).toBeNull();
-    expect(text()).not.toContain('Comparing Stages');
+    expect(text()).not.toContain('Comparing with dbt');
     expect(text()).not.toContain('Line colour follows the stage');
     expect(text()).toContain("Its lines light up in the layer's colour");
   });
 
   it('the editor with a comparison open: its colours, and the lines no longer grey', () => {
     const { container, text } = renderLegend(plain(), { report: REPORT });
-    expect(text()).toContain('Comparing Stages');
-    expect(container.querySelectorAll('.legend__swatch')).toHaveLength(3);
+    expect(text()).toContain('Comparing with dbt');
+    expect(container.querySelectorAll('.legend__swatch')).toHaveLength(2);
     expect(container.querySelectorAll('.legend__edge--disc-extra, .legend__edge--disc-missing, .legend__edge--disc-mismatch')).toHaveLength(3);
     expect(text()).not.toContain("Its lines light up in the layer's colour");
   });

@@ -1549,7 +1549,7 @@
           "scope": "machine",
           "type": "boolean",
           "default": false,
-          "markdownDescription": "When **Execute with Claude** launches Claude Code to apply a sync plan, pass `--dangerously-skip-permissions` so it edits files without asking. Off by default: Claude Code prompts before each file change. The launch command is always shown for confirmation first. Read from your user settings only: a workspace's `.vscode/settings.json` cannot turn it on."
+          "markdownDescription": "When Compare with dbt opens Claude Code to update your dbt files, pass `--dangerously-skip-permissions` so it edits files without asking. Off by default: Claude Code prompts before each file change. The launch command is always shown for confirmation first. Read from your user settings only: a workspace's `.vscode/settings.json` cannot turn it on."
         },
         "erdStudio.feedback.aiAssist": {
           "scope": "machine",

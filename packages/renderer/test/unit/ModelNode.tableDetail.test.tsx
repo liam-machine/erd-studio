@@ -176,14 +176,14 @@ describe('TableNode comparison rows at a level', () => {
   it('all: the "only in" rows show; the footer counts the differences', () => {
     const { container, footer } = renderNode({ tableDetail: 'all', ...extra });
     expect(container.querySelector('.model-node__column--disc-missing')!.textContent).toContain('shipped_at');
-    expect(footer()).toContain('2 diffs');
+    expect(footer()).toContain('2 differences');
   });
 
   it.each(['keys', 'name'] as const)('%s: no "only in" rows until the table is opened; the footer still counts', (tableDetail) => {
     const closed = renderNode({ tableDetail, ...extra });
     expect(closed.container.querySelector('.model-node__column--disc-missing')).toBeNull();
     expect(closed.container.querySelector('.model-node__separator--disc')).toBeNull();
-    expect(closed.footer()).toContain('2 diffs');
+    expect(closed.footer()).toContain('2 differences');
     // At name the footer is the button, and the count is still in it.
     expect(closed.container.querySelector('.model-node__footer')!.tagName).toBe(tableDetail === 'name' ? 'BUTTON' : 'DIV');
     closed.unmount();

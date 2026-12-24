@@ -2,10 +2,11 @@
  * Sync plan construction — turns a `DiscrepancyReport` plus the user's
  * per-item ground-truth choices into a `SyncPlan`.
  *
- * Extracted from `SemanticEditorProvider.handleGenerateSyncPlan`, which now
- * only reads the setting, writes `.sync-plan.json` and opens it. The
- * `erd-studio diff` CLI builds its plan here too (with `allSelections(report,
- * 'physical')`), so the fixes it reports are the ones the canvas would write.
+ * Both of Compare's buttons go through it (`compareSyncPlan` in
+ * `SemanticEditorProvider`): the changes to the design with dbt as the ground
+ * truth, the request for dbt with the design as it. The `erd-studio diff` CLI
+ * builds its plan here too (with `allSelections(report, 'physical')`), so the
+ * fixes it reports are the ones the canvas would make.
  *
  * `buildSyncPlan` is pure: no I/O and no `vscode` — bundled into `dist/cli.js`.
  * `syncPlanLibraryLookups` only reads through the table library it is given.
@@ -120,7 +121,7 @@ export type SyncPlanLibrary = Pick<TableLibraryService,
 
 /**
  * The library lookups of a {@link SyncPlanContext} for the diagram at
- * `where.diagramFile`, the one place the canvas (`generateSyncPlan`) and the
+ * `where.diagramFile`, the one place the canvas (`compareSyncPlan`) and the
  * CLI (`diff`) take them from, so both name the same files. A table with no
  * file goes where a table created from that diagram goes
  * (`newTableHomeFor`: its layer), and on a DBML diagram in its dbt custom

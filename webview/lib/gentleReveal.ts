@@ -32,8 +32,8 @@ export interface Insets {
   left: number;
 }
 
-/** What floats over the canvas and hides part of it (the editor's toolbar, its corner buttons, the detail panel). */
-export const FLOATING_PANEL_SELECTOR = '.toolbar-container .toolbar__island, .toolbar-container .stage-tabs, .toolbar__corner, .detail-panel';
+/** What floats over the canvas and hides part of it (the editor's toolbar, its corner buttons, the detail panel, Compare). */
+export const FLOATING_PANEL_SELECTOR = '.toolbar-container .toolbar__island, .toolbar-container .stage-tabs, .toolbar__corner, .detail-panel, .compare-panel';
 
 /** The room left around a box brought into view, in screen pixels (shrunk when the free area is small). */
 export const REVEAL_MARGIN = 48;

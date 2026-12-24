@@ -17,6 +17,7 @@
  * - `selectors.yml`: the same `domain_*` selectors, user selectors kept.
  */
 
+import { canvasSyncPlan } from './helpers/canvasSyncPlan';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -281,17 +282,13 @@ describe.each([
     run().report = report;
   });
 
-  it('Sync writes .sync-plan.json naming the files in this storage', async () => {
-    const { panel } = await open(root, showcase);
+  it('the sync plan names the files in this storage', async () => {
+    const { panel, provider } = await open(root, showcase);
     await panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
     const report = (await waitFor(panel, 'discrepancyReport', (m) => !!m.payload)).payload as DiscrepancyReport;
-    await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: allSelections(report, 'physical') } });
-    const generated = await waitFor(panel, 'syncPlanGenerated');
+    const plan = (await canvasSyncPlan(provider, panel, allSelections(report, 'physical')))!;
     expect(errorsOf(panel)).toEqual([]);
-    const planFile = path.join(root, '.erd-studio', '.sync-plan.json');
-    expect(generated.payload.filePath).toBe(planFile);
-    const plan = JSON.parse(fs.readFileSync(planFile, 'utf-8')) as SyncPlan;
-    expect(generated.payload.totalActions).toBe(countSyncPlanActions(plan));
+    expect(countSyncPlanActions(plan)).toBeGreaterThan(0);
     expect(plan).toMatchObject({ domain: 'showcase', layer: 'silver', sourceStage: 'logical', targetStage: 'physical' });
     for (const ctx of Object.values(plan.modelContext)) {
       // Every table of the showcase has a file: the plan names it, in this storage's layout.

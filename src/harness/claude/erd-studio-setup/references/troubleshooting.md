@@ -296,8 +296,8 @@ When no route to the helper works, follow SKILL.md's stages with these changes:
   descriptions, table shape, folders, `packages.yml`, snapshots), then confirm as usual.
 - **Stage 4:** as normal, but only copy relationships that a dbt `relationships` test declares
   between two chosen models.
-- **Stage 5:** use "Fallback A" in `references/verify-and-fix.md` (the canvas writes a sync plan
-  you then read), and if that is not possible, "Fallback B" (a best-effort manual comparison,
+- **Stage 5:** use "Fallback A" in `references/verify-and-fix.md` (the canvas makes the
+  changes itself), and if that is not possible, "Fallback B" (a best-effort manual comparison,
   labelled as such).
 
 Tell the user once that checks in this mode are less exact than with the helper.<!-- /dbt-only -->

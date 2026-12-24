@@ -1,3 +1,4 @@
+import { canvasSyncPlan } from './helpers/canvasSyncPlan';
 import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -264,8 +265,8 @@ describe('buildSyncPlan', () => {
   });
 });
 
-describe.each(DBT_FIXTURES)('SemanticEditorProvider.handleGenerateSyncPlan parity (%s storage)', (storage, fixture) => {
-  it('writes exactly the plan buildSyncPlan builds for the same selections', async () => {
+describe.each(DBT_FIXTURES)('SemanticEditorProvider.compareSyncPlan parity (%s storage)', (storage, fixture) => {
+  it('is exactly the plan buildSyncPlan builds for the same selections', async () => {
     const tmp = copyDbtFixture(fixture, 'sync-plan-builder');
     try {
       const layerService = new LayerService(tmp, '.erd-studio');
@@ -308,10 +309,7 @@ describe.each(DBT_FIXTURES)('SemanticEditorProvider.handleGenerateSyncPlan parit
 
       const selections = allSelections(shown, 'physical');
       expect(Object.keys(selections).length).toBeGreaterThan(0);
-      panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections } });
-      await vi.waitFor(() => expect(posted().some((m) => m.type === 'syncPlanGenerated')).toBe(true), { timeout: 4000 });
-
-      const written = JSON.parse(fs.readFileSync(path.join(tmp, '.erd-studio', '.sync-plan.json'), 'utf-8'));
+      const written = (await canvasSyncPlan(provider, panel, selections))!;
       const manifest = await manifestService.loadManifest(tmp);
       const ymlData = await ymlParserService.loadYmlData(tmp, undefined);
       const expected = buildSyncPlan(shown, selections, {
@@ -329,7 +327,6 @@ describe.each(DBT_FIXTURES)('SemanticEditorProvider.handleGenerateSyncPlan parit
         .filter(([, , onDisk]) => onDisk !== undefined);
       expect(held.length).toBeGreaterThan(0);
       for (const [, planned, onDisk] of held) expect(planned).toBe(path.relative(tmp, onDisk!).split(path.sep).join('/'));
-      expect(posted().find((m) => m.type === 'syncPlanGenerated')!.payload.totalActions).toBe(countSyncPlanActions(expected));
       // dbtSqlPath names a SQL file that is there, or is null: dim_customer has only a yml.
       const contexts = written.modelContext as Record<string, { dbtSqlPath: string | null }>;
       for (const [name, c] of Object.entries(contexts)) {

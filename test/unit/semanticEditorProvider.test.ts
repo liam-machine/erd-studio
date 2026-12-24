@@ -1070,13 +1070,13 @@ describe('payload validation (H21)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// H36 — launching Claude Code for a sync plan
+// H36 — asking Claude Code to update dbt from Compare
 // ---------------------------------------------------------------------------
 
-describe.each(DBT_FIXTURES)('launchClaudeSync (H36) (%s storage)', (_storage, fixture) => {
+describe.each(DBT_FIXTURES)('Ask Claude Code from Compare (H36) (%s storage)', (_storage, fixture) => {
   useFixture(fixture);
 
-  // Execute with Claude needs the AI helper's sync guide (the DBML twin ships without .claude/).
+  // It needs the AI helper's sync guide (the DBML twin ships without .claude/).
   const SYNC_GUIDE = path.join('.claude', 'skills', 'erd-studio', 'SYNC.md');
   beforeEach(() => {
     const guide = path.join(root, SYNC_GUIDE);
@@ -1086,14 +1086,30 @@ describe.each(DBT_FIXTURES)('launchClaudeSync (H36) (%s storage)', (_storage, fi
     }
   });
 
+  const PLAN = path.join('.erd-studio', '.sync-plan.json');
+  const ASK = { type: 'requestDbtChanges', payload: { keys: ['col:fct_task_event:duration_hours'], to: 'claude' } };
+
+  /** The showcase with Compare open, and no plan from before. */
+  async function openComparison() {
+    fs.rmSync(path.join(root, PLAN), { force: true });
+    const opened = await openShowcase(root);
+    opened.panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
+    await vi.waitFor(() => expect((opened.panel._postedMessages as Array<{ type: string; payload?: unknown }>)
+      .some((m) => m.type === 'discrepancyReport' && m.payload)).toBe(true), { timeout: 8000 });
+    return opened;
+  }
+
+  const answered = (panel: Awaited<ReturnType<typeof openShowcase>>['panel']): boolean =>
+    (panel._postedMessages as Array<{ type: string }>).some((m) => m.type === 'dbtRequest');
+
   it('offers Set Up My AI Helper instead of launching when the sync guide is missing', async () => {
     fs.rmSync(path.join(root, SYNC_GUIDE));
-    const { panel } = await openShowcase(root);
+    const { panel } = await openComparison();
     const warn = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Set Up My AI Helper' as never);
     const exec = vi.spyOn(vscode.commands, 'executeCommand');
 
-    panel._simulateMessage({ type: 'launchClaudeSync' });
-    await vi.waitFor(() => expect(exec).toHaveBeenCalledWith('erdStudio.setupAiHelper'));
+    panel._simulateMessage(ASK);
+    await vi.waitFor(() => expect(exec).toHaveBeenCalledWith('erdStudio.setupAiHelper'), { timeout: 8000 });
 
     expect(vscode.window.terminals).toHaveLength(0);
     const [message, options] = warn.mock.calls[0] as unknown as [string, { modal: boolean; detail: string }];
@@ -1109,16 +1125,19 @@ describe.each(DBT_FIXTURES)('launchClaudeSync (H36) (%s storage)', (_storage, fi
   }
 
   it('does nothing when the confirmation is dismissed', async () => {
-    const { panel } = await openShowcase(root);
+    const { panel } = await openComparison();
     const warn = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue(undefined as never);
 
-    panel._simulateMessage({ type: 'launchClaudeSync' });
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    panel._simulateMessage(ASK);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1), { timeout: 8000 });
     await flushMicrotasks();
 
     expect(vscode.window.terminals).toHaveLength(0);
+    // Nothing was handed over, so nothing is written or said to be.
+    expect(fs.existsSync(path.join(root, PLAN))).toBe(false);
+    expect(answered(panel)).toBe(false);
     const [message, options] = warn.mock.calls[0] as unknown as [string, { modal: boolean; detail: string }];
-    expect(message).toMatch(/Launch Claude Code/);
+    expect(message).toMatch(/Open Claude Code/);
     expect(options.modal).toBe(true);
     expect(options.detail).toContain('Command: claude');
   });
@@ -1127,12 +1146,11 @@ describe.each(DBT_FIXTURES)('launchClaudeSync (H36) (%s storage)', (_storage, fi
     + 'Read .claude/skills/erd-studio/SYNC.md for the action reference and follow the execution steps.';
 
   it('passes the prompt as claude\'s initial-prompt argument and never types into its TUI later', async () => {
-    const { panel } = await openShowcase(root);
-    const warn = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Launch' as never);
+    const { panel } = await openComparison();
+    const warn = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Open Claude Code' as never);
+    panel._simulateMessage(ASK);
+    await vi.waitFor(() => expect(vscode.window.terminals[0]?._sentText).toHaveLength(1), { timeout: 8000 });
     vi.useFakeTimers();
-
-    panel._simulateMessage({ type: 'launchClaudeSync' });
-    await flushMicrotasks();
 
     expect(vscode.window.terminals).toHaveLength(1);
     const terminal = vscode.window.terminals[0];
@@ -1141,6 +1159,10 @@ describe.each(DBT_FIXTURES)('launchClaudeSync (H36) (%s storage)', (_storage, fi
     expect(terminal._sentText).toEqual([`claude "${SYNC_PROMPT}"`]);
     const [, options] = warn.mock.calls[0] as unknown as [string, { detail: string }];
     expect(options.detail).toContain(`Command: claude "${SYNC_PROMPT}"`);
+    // The plan it is given holds the one change that was asked for.
+    const plan = JSON.parse(fs.readFileSync(path.join(root, PLAN), 'utf-8'));
+    expect(plan.columns).toHaveLength(1);
+    expect(plan.columns[0]).toMatchObject({ modelName: 'fct_task_event', columnName: 'duration_hours', action: 'add-column-to-physical' });
 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(terminal._sentText).toHaveLength(1);
@@ -1148,16 +1170,15 @@ describe.each(DBT_FIXTURES)('launchClaudeSync (H36) (%s storage)', (_storage, fi
   });
 
   it('adds --dangerously-skip-permissions only when the setting is enabled and says so in the prompt', async () => {
-    const { panel } = await openShowcase(root);
+    const { panel } = await openComparison();
     vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
       get: (_k: string, d?: unknown) => d,
       inspect: (key: string) => (key === 'claudeSync.skipPermissions' ? { globalValue: true } : undefined),
     } as never);
-    const warn = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Launch' as never);
+    const warn = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Open Claude Code' as never);
+    panel._simulateMessage(ASK);
+    await vi.waitFor(() => expect(vscode.window.terminals[0]?._sentText).toHaveLength(1), { timeout: 8000 });
     vi.useFakeTimers();
-
-    panel._simulateMessage({ type: 'launchClaudeSync' });
-    await flushMicrotasks();
 
     const [, options] = warn.mock.calls[0] as unknown as [string, { detail: string }];
     expect(options.detail).toContain(`Command: claude --dangerously-skip-permissions "${SYNC_PROMPT}"`);
@@ -1165,12 +1186,11 @@ describe.each(DBT_FIXTURES)('launchClaudeSync (H36) (%s storage)', (_storage, fi
   });
 
   it('closing the terminal right after launch throws nothing later', async () => {
-    const { panel } = await openShowcase(root);
-    vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Launch' as never);
+    const { panel } = await openComparison();
+    vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Open Claude Code' as never);
+    panel._simulateMessage(ASK);
+    await vi.waitFor(() => expect(vscode.window.terminals[0]?._sentText).toHaveLength(1), { timeout: 8000 });
     vi.useFakeTimers();
-
-    panel._simulateMessage({ type: 'launchClaudeSync' });
-    await flushMicrotasks();
     const terminal = vscode.window.terminals[0];
     expect(terminal._sentText).toHaveLength(1);
 

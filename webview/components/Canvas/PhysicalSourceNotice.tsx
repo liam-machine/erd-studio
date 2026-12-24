@@ -7,7 +7,7 @@
  * itself, so the canvas looks entirely normal while every schema is empty and
  * types appear only for the columns whose yml declares `data_type:` — a quieter
  * lie than the old one. This strip is the replacement signal, and it is the
- * only one: the manifestStaleness banner lives in the DiscrepancyPanel and is
+ * only one: the manifestStaleness banner lives in the ComparePanel and is
  * only ever shown while a comparison is open.
  *
  * The copy deliberately does NOT offer `dbt compile` as a route to column

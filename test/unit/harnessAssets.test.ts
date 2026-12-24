@@ -189,13 +189,16 @@ describe('harnessAssets', () => {
     it("names the canvas's real button labels", () => {
       const compare = fs.readFileSync(path.resolve(__dirname, '../../webview/components/Toolbar/useCompare.ts'), 'utf-8');
       const menu = fs.readFileSync(path.resolve(__dirname, '../../webview/components/Toolbar/DbtMenu.tsx'), 'utf-8');
-      const panel = fs.readFileSync(path.resolve(__dirname, '../../webview/components/DiscrepancyPanel/DiscrepancyPanel.tsx'), 'utf-8');
+      const panel = fs.readFileSync(path.resolve(__dirname, '../../webview/components/ComparePanel/ComparePanel.tsx'), 'utf-8');
       expect(compare).toContain("'Compare with dbt'");
       expect(menu).toContain('<span className="toolbar__label">dbt</span>');
-      expect(panel).toContain('⊕ Sync');
+      for (const label of ['Add all', 'Missing from your design', 'Remove from your design', 'Different type']) {
+        expect(panel).toContain(label);
+        expect(CLAUDE_SETUP_SKILL_FILES.some((a) => a.content.includes(`**${label}`)), label).toBe(true);
+      }
       const all = CLAUDE_SETUP_SKILL_FILES.map((a) => a.content).join('\n');
       expect(all).toContain("**Compare with dbt** in the canvas toolbar's **dbt** menu");
-      expect(all).not.toMatch(/⊕ Diff|Compare to Physical|\*\*Compare\*\*|All Physical/);
+      expect(all).not.toMatch(/⊕ Diff|⊕ Sync|Apply Changes|Compare to Physical|\*\*Compare\*\*|All Physical/);
     });
 
     it('uses no `!` dynamic-context injection', () => {
@@ -563,7 +566,7 @@ describe('setup skill: the Without dbt route', () => {
     expect(text.replace('never "subject area"', '')).not.toMatch(/subject area/i);
     // No Physical tab, Diff or sync plan in a folder without dbt — only the one "Using dbt?" line.
     expect(text).toContain('"Using dbt? Open its folder to compare your design with what dbt built."');
-    expect(text).not.toContain('⊕ Sync');
+    expect(text).not.toContain('Compare with dbt');
   });
 });
 

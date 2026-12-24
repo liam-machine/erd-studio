@@ -117,7 +117,7 @@ Its changes are file edits you review like any other. The helper also adds a gui
 
 ## Using dbt?
 
-dbt is optional. Open the folder that holds your `dbt_project.yml` and the start screen leads with **Import from dbt**, which drafts a first diagram from your dbt models to refine by hand or with your AI assistant. The canvas gets two tabs, **Logical** (your design) · **Physical** (read from dbt), and **Compare with dbt** highlights missing columns, type differences and relationship mismatches. [Using ERD Studio with dbt](docs/dbt.md) covers the rest.
+dbt is optional. Open the folder that holds your `dbt_project.yml` and the start screen leads with **Import from dbt**, which drafts a first diagram from your dbt models to refine by hand or with your AI assistant. The canvas gets two tabs, **Logical** (your design) · **Physical** (read from dbt), and **Compare with dbt** settles missing columns, type differences and relationship mismatches. [Using ERD Studio with dbt](docs/dbt.md) covers the rest.
 
 ## Learn more
 

@@ -8,6 +8,7 @@
  * project, turned (wholly or partly) into the v6 naming by `toTableNaming`.
  */
 
+import { canvasSyncPlan } from './helpers/canvasSyncPlan';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -135,7 +136,7 @@ async function open(relative: string) {
     () => expect(posted(panel).some((m) => m.type === 'domainLoaded' || m.type === 'error')).toBe(true),
     { timeout: 4000, interval: 20 },
   );
-  return { doc, panel };
+  return { doc, panel, provider };
 }
 
 /** Open `relative` on a canvas whose edits really land: applyEdit and save write the files (#182). */
@@ -506,13 +507,11 @@ describe('the Breaker\'s cases (#181)', () => {
 describe('code review follow-ups (#191)', () => {
   it('a sync plan from a v6 diagram is named after its subjectArea, as the CLI names it', async () => {
     toTableNaming();
-    const { panel } = await open('silver/showcase.json');
-    await panel._simulateMessage({ type: 'switchStage', payload: { stage: 'physical', requestId: 1 } });
-    await panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'logical' } });
+    const { panel, provider } = await open('silver/showcase.json');
+    await panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
     const report = posted(panel).filter((m) => m.type === 'discrepancyReport').at(-1)?.payload;
     expect(report).toBeTruthy();
-    await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: allSelections(report, 'logical') } });
-    const plan = JSON.parse(fs.readFileSync(path.join(erd, '.sync-plan.json'), 'utf-8'));
+    const plan = (await canvasSyncPlan(provider, panel, allSelections(report, 'logical')))!;
     expect(plan.domain).toBe('showcase');
     expect(plan.modelContext.dim_task.logicalModelPath).toBe('.erd-studio/tables/dim_task.yml');
   });

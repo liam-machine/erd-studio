@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * useStatePersistence — restore + persist of the extended PersistedState
- * (canvas mode, discrepancy overlay, sync-merge selections) and the
+ * (canvas mode, an open comparison) and the
  * hide-time flush (H20).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -51,7 +51,7 @@ afterEach(() => {
 });
 
 describe('useStatePersistence restore', () => {
-  it('restores canvas mode, discrepancy overlay and sync-merge selections and re-requests the report', () => {
+  it('restores canvas mode and an open comparison, and re-requests the report', () => {
     const persisted: PersistedState = {
       selectedNode: 'a',
       viewport: { x: 1, y: 2, zoom: 1.5 },
@@ -61,8 +61,6 @@ describe('useStatePersistence restore', () => {
       canvasMode: 'select',
       discrepancyVisible: true,
       discrepancyCompareStage: 'physical',
-      syncMode: true,
-      syncSelections: { 'model:a': 'logical', 'model:b': 'physical', 'column:a.x': 'logical' },
     };
     mockVsCode.getState.mockReturnValue(persisted);
     useEditorStore.setState({ domain: subjectArea });
@@ -73,8 +71,6 @@ describe('useStatePersistence restore', () => {
     expect(s.canvasMode).toBe('select');
     expect(s.discrepancyVisible).toBe(true);
     expect(s.discrepancyCompareStage).toBe('physical');
-    expect(s.syncMode).toBe(true);
-    expect(s.syncSelections).toEqual(persisted.syncSelections);
     expect(s.selectedNode).toBe('a');
     expect(s.detailPanelOpen).toBe(true);
     expect(s.expandedNodes.has('a')).toBe(true);
@@ -86,19 +82,20 @@ describe('useStatePersistence restore', () => {
     });
   });
 
-  it('restores which table decisions were inferred, only where the selection still holds that side', () => {
-    mockVsCode.getState.mockReturnValue({
+  it('does not reopen a comparison made from the Physical tab, which an older version could keep', () => {
+    const persisted = {
       selectedNode: null, viewport: { x: 0, y: 0, zoom: 1 }, detailPanelOpen: false, expandedNodes: [], allExpanded: false,
-      discrepancyVisible: true, discrepancyCompareStage: 'physical', syncMode: true,
-      syncSelections: { 'model:a': 'logical', 'model:b': 'physical' },
-      // model:b's selection no longer holds the inferred side; model:c has none.
-      syncInferredTableKeys: { 'model:a': 'logical', 'model:b': 'logical', 'model:c': 'physical' },
-    } satisfies PersistedState);
+      discrepancyVisible: true, discrepancyCompareStage: 'logical',
+      // The Sync window's choices, from before Compare made the changes itself.
+      syncMode: true, syncSelections: { 'model:a': 'logical' },
+    };
+    mockVsCode.getState.mockReturnValue(persisted);
     useEditorStore.setState({ domain: subjectArea });
 
     renderHook(() => useStatePersistence());
 
-    expect(useEditorStore.getState().syncInferredTableKeys).toEqual({ 'model:a': 'logical' });
+    expect(useEditorStore.getState().discrepancyVisible).toBe(false);
+    expect(mockVsCode.postMessage).not.toHaveBeenCalled();
   });
 
   it('does not touch overlay state or request a report when the overlay was off', () => {
@@ -109,8 +106,6 @@ describe('useStatePersistence restore', () => {
       expandedNodes: [],
       allExpanded: false,
       discrepancyVisible: false,
-      syncMode: true, // stale without an overlay — must be ignored
-      syncSelections: { 'model:a': 'logical' },
     } satisfies PersistedState);
     useEditorStore.setState({ domain: subjectArea });
 
@@ -118,13 +113,11 @@ describe('useStatePersistence restore', () => {
 
     const s = useEditorStore.getState();
     expect(s.discrepancyVisible).toBe(false);
-    expect(s.syncMode).toBe(false);
-    expect(s.syncSelections).toEqual({});
     expect(s.canvasMode).toBe('pan');
     expect(mockVsCode.postMessage).not.toHaveBeenCalled();
   });
 
-  it('does not restore Diff or ask for a report without a dbt project (logicalOnly)', () => {
+  it('does not restore Compare or ask for a report without a dbt project (logicalOnly)', () => {
     mockVsCode.getState.mockReturnValue({
       selectedNode: null,
       viewport: { x: 0, y: 0, zoom: 1 },
@@ -133,8 +126,6 @@ describe('useStatePersistence restore', () => {
       allExpanded: false,
       discrepancyVisible: true,
       discrepancyCompareStage: 'physical',
-      syncMode: true,
-      syncSelections: { 'model:a': 'logical' },
     } satisfies PersistedState);
     useEditorStore.setState({ domain: subjectArea, logicalOnly: true });
 
@@ -143,8 +134,6 @@ describe('useStatePersistence restore', () => {
     const s = useEditorStore.getState();
     expect(s.discrepancyVisible).toBe(false);
     expect(s.discrepancyCompareStage).toBeNull();
-    expect(s.syncMode).toBe(false);
-    expect(s.syncSelections).toEqual({});
     expect(mockVsCode.postMessage).not.toHaveBeenCalled();
   });
 
@@ -172,9 +161,6 @@ describe('useStatePersistence persist', () => {
       useEditorStore.getState().setCanvasMode('select');
       useEditorStore.getState().setDiscrepancyCompareStage('physical');
       useEditorStore.getState().setDiscrepancyVisible(true);
-      useEditorStore.getState().setSyncMode(true);
-      useEditorStore.getState().setSyncSelection('model:a', 'physical');
-      useEditorStore.getState().setInferredTableChoice('model:b', 'logical');
     });
     act(() => {
       vi.advanceTimersByTime(300);
@@ -185,9 +171,6 @@ describe('useStatePersistence persist', () => {
       canvasMode: 'select',
       discrepancyVisible: true,
       discrepancyCompareStage: 'physical',
-      syncMode: true,
-      syncSelections: { 'model:a': 'physical', 'model:b': 'logical' },
-      syncInferredTableKeys: { 'model:b': 'logical' },
     });
   });
 

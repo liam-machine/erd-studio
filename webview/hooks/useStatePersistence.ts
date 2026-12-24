@@ -2,9 +2,8 @@
  * useStatePersistence — persists webview UI state to VS Code's webview state API.
  *
  * Subscribes to relevant Zustand store slices (selectedNode, viewport,
- * detailPanelOpen, expandedNodes, allExpanded, tableDetail, columnFilter, canvasMode, discrepancy
- * overlay state, sync-merge selections and the drag-to-relate tip's
- * dismissal) and debounces writes to
+ * detailPanelOpen, expandedNodes, allExpanded, tableDetail, columnFilter, canvasMode, whether a
+ * comparison is open and the drag-to-relate tip's dismissal) and debounces writes to
  * vscode.setState(). On mount, restores state from vscode.getState() if
  * available. Pending writes are flushed immediately when the webview is
  * hidden so a tab switch never loses the last 300 ms of changes.
@@ -22,7 +21,6 @@ import { isTableDetail, normaliseColumnFilter, type ColumnFilter, type TableDeta
 
 import { useEditorStore } from '../store/editorStore';
 import type { Stage } from '../../src/types/semantic';
-import type { GroundTruth } from '../../src/types/syncPlan';
 import type { WebviewMessage } from './useMessageBus';
 
 // ---------------------------------------------------------------------------
@@ -54,12 +52,6 @@ export interface PersistedState {
   discrepancyVisible?: boolean;
   /** The stage the overlay compared against (needed to re-request the report). */
   discrepancyCompareStage?: Stage | null;
-  /** Whether the sync-merge modal was open. */
-  syncMode?: boolean;
-  /** Ground-truth choices made in the sync-merge modal. */
-  syncSelections?: Record<string, GroundTruth>;
-  /** Which of those table decisions the modal inferred from their columns. Optional for older blobs. */
-  syncInferredTableKeys?: Record<string, GroundTruth>;
   /** The drag-to-relate tip was closed; it stays closed in this webview. */
   dragHintDismissed?: boolean;
 }
@@ -94,9 +86,6 @@ export function useStatePersistence(): {
   const canvasMode = useEditorStore((s) => s.canvasMode);
   const discrepancyVisible = useEditorStore((s) => s.discrepancyVisible);
   const discrepancyCompareStage = useEditorStore((s) => s.discrepancyCompareStage);
-  const syncMode = useEditorStore((s) => s.syncMode);
-  const syncSelections = useEditorStore((s) => s.syncSelections);
-  const syncInferredTableKeys = useEditorStore((s) => s.syncInferredTableKeys);
   const dragHintDismissed = useEditorStore((s) => s.dragHintDismissed);
 
   // Zustand actions for restoration
@@ -109,9 +98,6 @@ export function useStatePersistence(): {
   const setCanvasMode = useEditorStore((s) => s.setCanvasMode);
   const setDiscrepancyVisible = useEditorStore((s) => s.setDiscrepancyVisible);
   const setDiscrepancyCompareStage = useEditorStore((s) => s.setDiscrepancyCompareStage);
-  const setSyncMode = useEditorStore((s) => s.setSyncMode);
-  const setSyncSelectionBulk = useEditorStore((s) => s.setSyncSelectionBulk);
-  const restoreSyncInferredTableKeys = useEditorStore((s) => s.restoreSyncInferredTableKeys);
   const setDragHintDismissed = useEditorStore((s) => s.setDragHintDismissed);
 
   // Check synchronously on mount if we have a persisted viewport (for fitView skip)
@@ -149,9 +135,6 @@ export function useStatePersistence(): {
   const canvasModeRef = useRef(canvasMode);
   const discrepancyVisibleRef = useRef(discrepancyVisible);
   const discrepancyCompareStageRef = useRef(discrepancyCompareStage);
-  const syncModeRef = useRef(syncMode);
-  const syncSelectionsRef = useRef(syncSelections);
-  const syncInferredTableKeysRef = useRef(syncInferredTableKeys);
   const dragHintDismissedRef = useRef(dragHintDismissed);
 
   // Keep refs in sync with state (single effect for efficiency)
@@ -166,14 +149,10 @@ export function useStatePersistence(): {
     canvasModeRef.current = canvasMode;
     discrepancyVisibleRef.current = discrepancyVisible;
     discrepancyCompareStageRef.current = discrepancyCompareStage;
-    syncModeRef.current = syncMode;
-    syncSelectionsRef.current = syncSelections;
-    syncInferredTableKeysRef.current = syncInferredTableKeys;
     dragHintDismissedRef.current = dragHintDismissed;
   }, [
     selectedNode, viewport, detailPanelOpen, expandedNodes, allExpanded, tableDetail, columnFilter,
-    canvasMode, discrepancyVisible, discrepancyCompareStage, syncMode, syncSelections,
-    syncInferredTableKeys, dragHintDismissed,
+    canvasMode, discrepancyVisible, discrepancyCompareStage, dragHintDismissed,
   ]);
 
   // Helper to build and write persisted state (avoids duplication)
@@ -189,11 +168,6 @@ export function useStatePersistence(): {
       canvasMode: canvasModeRef.current,
       discrepancyVisible: discrepancyVisibleRef.current,
       discrepancyCompareStage: discrepancyCompareStageRef.current,
-      syncMode: syncModeRef.current,
-      syncSelections: { ...syncSelectionsRef.current },
-      ...(Object.keys(syncInferredTableKeysRef.current).length > 0
-        ? { syncInferredTableKeys: { ...syncInferredTableKeysRef.current } }
-        : {}),
       ...(dragHintDismissedRef.current ? { dragHintDismissed: true } : {}),
     };
     vscode.setState(state);
@@ -272,34 +246,18 @@ export function useStatePersistence(): {
       setDragHintDismissed(true);
     }
 
-    // Restore discrepancy overlay + sync-merge state. The report itself is not
-    // persisted (it can be large and goes stale) — re-request it from the
-    // extension host, which re-runs the comparison and posts `discrepancyReport`.
-    // Order matters: setDiscrepancyVisible(false) clears sync state, so the
-    // overlay must be enabled before sync mode / selections are restored.
-    // Not without a dbt project: there is nothing to compare against.
+    // Open the comparison again. The report itself is not persisted (it can be
+    // large and goes stale): the host re-runs the comparison and posts
+    // `discrepancyReport`. Only one made from the design: an older blob can
+    // hold one made from the Physical tab, which there no longer is. Not
+    // without a dbt project: there is nothing to compare against.
     if (
-      restored.discrepancyVisible && restored.discrepancyCompareStage &&
+      restored.discrepancyVisible && restored.discrepancyCompareStage === 'physical' && domain.stage === 'logical' &&
       !useEditorStore.getState().logicalOnly
     ) {
       const compareAgainst = restored.discrepancyCompareStage;
       setDiscrepancyCompareStage(compareAgainst);
       setDiscrepancyVisible(true);
-
-      if (restored.syncMode) {
-        setSyncMode(true);
-      }
-      const selections = restored.syncSelections ?? {};
-      const byChoice: Record<GroundTruth, string[]> = { logical: [], physical: [] };
-      for (const [key, choice] of Object.entries(selections)) {
-        if (choice === 'logical' || choice === 'physical') {
-          byChoice[choice].push(key);
-        }
-      }
-      if (byChoice.logical.length > 0) setSyncSelectionBulk(byChoice.logical, 'logical');
-      if (byChoice.physical.length > 0) setSyncSelectionBulk(byChoice.physical, 'physical');
-      // After the selections (a bulk set marks its keys as the user's own).
-      if (restored.syncInferredTableKeys) restoreSyncInferredTableKeys(restored.syncInferredTableKeys);
 
       const message: WebviewMessage = {
         type: 'toggleDiscrepancy',
@@ -309,8 +267,7 @@ export function useStatePersistence(): {
     }
   }, [
     domain, vscode, setDetailPanelOpen, setViewport, selectNode, setExpandedNodes, setTableDetail, setColumnFilter,
-    setCanvasMode, setDiscrepancyVisible, setDiscrepancyCompareStage, setSyncMode, setSyncSelectionBulk,
-    restoreSyncInferredTableKeys, setDragHintDismissed,
+    setCanvasMode, setDiscrepancyVisible, setDiscrepancyCompareStage, setDragHintDismissed,
   ]);
 
   // ---------------------------------------------------------------------------
@@ -343,8 +300,7 @@ export function useStatePersistence(): {
     };
   }, [
     selectedNode, viewport, detailPanelOpen, expandedNodes, allExpanded, tableDetail, columnFilter,
-    canvasMode, discrepancyVisible, discrepancyCompareStage, syncMode, syncSelections,
-    syncInferredTableKeys, dragHintDismissed, persistState,
+    canvasMode, discrepancyVisible, discrepancyCompareStage, dragHintDismissed, persistState,
   ]);
 
   // Flush a pending debounced write the moment the webview is hidden — the
