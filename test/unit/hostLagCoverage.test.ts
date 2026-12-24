@@ -167,12 +167,12 @@ describe('canvas messages', () => {
 
   it('a slow message is named by its type, also when its handler fails', async () => {
     const handle = boundaryOf(buildProvider())(createMockWebviewPanel().webview, async (m) => {
-      if ((m as { type: string }).type === 'generateSyncPlan') throw new Error('boom');
+      if ((m as { type: string }).type === 'requestDbtChanges') throw new Error('boom');
     });
     clockStepping(400);
     await handle({ type: 'switchStage', payload: { stage: 'physical' } });
-    await handle({ type: 'generateSyncPlan', payload: {} });
-    expect(sighted()).toEqual(expect.arrayContaining(['Canvas message "switchStage"', 'Canvas message "generateSyncPlan"']));
+    await handle({ type: 'requestDbtChanges', payload: {} });
+    expect(sighted()).toEqual(expect.arrayContaining(['Canvas message "switchStage"', 'Canvas message "requestDbtChanges"']));
   });
 
   it('a quick message leaves nothing for the monitor', async () => {

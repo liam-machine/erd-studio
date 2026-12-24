@@ -40,7 +40,7 @@
  *    `manifestMissing` flag forced on (the host never sets it without dbt;
  *    the strip must stay away anyway), a stale webview asking for the
  *    Physical stage (the host must answer with the logical stage), and in the
- *    dbt project Compare with dbt (whose panel offers Sync). Also the
+ *    dbt project Compare with dbt (whose panel asks an assistant to update dbt). Also the
  *    right-click menus on a table, a relationship line and a note, each
  *    table-menu entry that opens a host prompt (Move Table…, Show on Other
  *    Diagrams…), the New Table dialog and the Send Feedback dialog.
@@ -54,7 +54,7 @@
  * Matcher: `/\bdbt\b/i` (so `DBML`, `dbdiagram` and ids such as
  * `drawFromDbt` / `hasDbtProject` never match; the self-test proves it) plus
  * an explicit list of dbt-only controls whose words name no dbt (Try the
- * Sample Project, Refresh Manifest, the Physical tab, Sync, the Warehouse
+ * Sample Project, Refresh Manifest, the Physical tab, the request to update dbt, the Warehouse
  * name editor on a table without an alias, …).
  *
  * Out of scope, on purpose:
@@ -115,7 +115,7 @@ const DBT_CONTROLS = [
   'Strip Legacy Domain Tags',
   'Physical tab',
   'Compare with dbt',
-  'Sync',
+  'Ask to update dbt',
   'Run dbt parse',
   'Add Tables from dbt',
   'Warehouse name editor on a table without alias',
@@ -469,7 +469,7 @@ async function canvasText(provider: SemanticEditorProvider, file: string, c: Cas
     if (named(/Refresh dbt data/i)) { control('Refresh Manifest'); }
     if (named(/Add Tables from dbt/)) { control('Add Tables from dbt'); }
     if (named(/Run dbt parse/)) { control('Run dbt parse'); }
-    if (named(/^\s*⊕?\s*Sync\b/)) { control('Sync'); }
+    if (named(/^Ask .* to update dbt/)) { control('Ask to update dbt'); }
   };
 
   const doc = vscode.createMockTextDocument(file, fs.readFileSync(file, 'utf-8'));
@@ -532,7 +532,7 @@ async function canvasText(provider: SemanticEditorProvider, file: string, c: Cas
   collect('add existing table');
   act(() => { store().setAddExistingModelDialogOpen(false); });
 
-  // Compare with dbt (dbt project only), and the panel it opens (Sync).
+  // Compare with dbt (dbt project only), and the panel it opens (the request to update dbt).
   const dbtMenu = document.querySelector<HTMLElement>('button[aria-label="dbt"]');
   if (dbtMenu) {
     act(() => { fireEvent.click(dbtMenu); });

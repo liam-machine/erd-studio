@@ -165,3 +165,9 @@ export const IconClose = (p: IconProps) => (
     <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
   </Svg>
 );
+
+/** Back to the list: an arrow to the left. */
+export const IconBack = (p: IconProps) => <Svg {...p} name="back"><path d="M9.75 4L5.75 8l4 4" /></Svg>;
+
+/** Chosen: a tick. */
+export const IconCheck = (p: IconProps) => <Svg {...p} name="check"><path d="M3.5 8.5l3 3 6-7" /></Svg>;

@@ -565,3 +565,19 @@ describe('a table named by its file (sourcePath, sourcePaths)', () => {
     expect(validateAddExistingModelsPayload({ modelNames: ['a'], sourcePaths: ['../a.dbml'] })).toMatch(/inside/);
   });
 });
+
+describe("Compare's two messages", async () => {
+  const { validateApplyCompareChangesPayload, validateRequestDbtChangesPayload } = await import('../../src/providers/payloadValidation');
+
+  it('takes a known kind or destination and at least one difference', () => {
+    expect(validateApplyCompareChangesPayload({ kind: 'take', keys: ['col:a:b'] })).toBeNull();
+    expect(validateRequestDbtChangesPayload({ to: 'codex', keys: ['col:a:b'] })).toBeNull();
+    for (const keys of [undefined, [], [''], [1], 'col:a:b']) {
+      expect(validateApplyCompareChangesPayload({ kind: 'remove', keys }), String(keys)).toBe('Choose at least one difference.');
+      expect(validateRequestDbtChangesPayload({ to: 'read', keys }), String(keys)).toBe('Choose at least one difference.');
+    }
+    expect(validateApplyCompareChangesPayload({ kind: 'drop', keys: ['a'] })).toBe('Unknown change.');
+    expect(validateRequestDbtChangesPayload({ to: 'rm -rf', keys: ['a'] })).toBe('Unknown assistant.');
+    expect(validateApplyCompareChangesPayload(undefined)).toBe('Unknown change.');
+  });
+});

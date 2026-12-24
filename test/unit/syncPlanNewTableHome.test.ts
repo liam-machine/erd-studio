@@ -7,6 +7,7 @@
  * CLI take the paths from one place (`syncPlanLibraryLookups`).
  */
 
+import { canvasSyncPlan } from './helpers/canvasSyncPlan';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -140,7 +141,7 @@ describe('a sync plan puts a new table where Import from dbt would', () => {
   });
 });
 
-/** The plan the canvas writes for `diagram` (relative to the semantic dir): Compare, then Sync with dbt as the truth. */
+/** The plan the canvas builds for `diagram` (relative to the semantic dir): Compare, with dbt as the truth. */
 async function canvasPlan(root: string, diagram: string): Promise<SyncPlan> {
   const layerService = new LayerService(root, '.erd-studio');
   const subjectAreaService = new SubjectAreaService(layerService);
@@ -170,9 +171,7 @@ async function canvasPlan(root: string, diagram: string): Promise<SyncPlan> {
   await panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
   await vi.waitFor(() => expect(posted().some((m) => m.type === 'discrepancyReport' && m.payload)).toBe(true), { timeout: 8000 });
   const report = posted().find((m) => m.type === 'discrepancyReport' && m.payload)!.payload;
-  await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: allSelections(report, 'physical') } });
-  await vi.waitFor(() => expect(posted().some((m) => m.type === 'syncPlanGenerated')).toBe(true), { timeout: 8000 });
-  return JSON.parse(fs.readFileSync(path.join(root, '.erd-studio', '.sync-plan.json'), 'utf-8')) as SyncPlan;
+  return (await canvasSyncPlan(provider, panel, allSelections(report, 'physical')))!;
 }
 
 describe('the canvas\'s sync plan names the same new-table path as the CLI', () => {

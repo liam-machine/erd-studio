@@ -400,23 +400,46 @@
   box-shadow: inset 2px 0 0 var(--discrepancy-extra);
 }
 
-/* Column discrepancy: type mismatch — red edge on the left */
+/* Column discrepancy: declared differently — the same amber; its label says how */
 .model-node__column--disc-mismatch {
-  background: color-mix(in srgb, var(--discrepancy-mismatch) 9%, transparent);
-  box-shadow: inset 2px 0 0 var(--discrepancy-mismatch);
+  background: color-mix(in srgb, var(--discrepancy-extra) 8%, transparent);
+  box-shadow: inset 2px 0 0 var(--discrepancy-extra);
 }
 
-/* Column discrepancy: missing — ghost row */
+/* Column discrepancy: missing — only in what the design is compared with */
 .model-node__column--disc-missing {
-  opacity: 0.55;
   cursor: default;
-  font-style: italic;
 }
 
-.model-node__column--disc-missing .model-node__col-name {
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--stage-ghost) 70%, transparent);
-  color: var(--stage-ghost);
+.model-node__column--disc-missing .model-node__col-name,
+.model-node__column--disc-missing .model-node__col-type {
+  color: var(--text-tertiary);
+}
+
+/* "Add" on such a row: takes the column into the design at once */
+.model-node__col-disc-add {
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  background: var(--control-fill);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.model-node__col-disc-add:hover {
+  background: var(--control-fill-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.model-node__col-disc-add:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
 }
 
 /* Column discrepancy badge (inline small label) */
@@ -428,8 +451,10 @@
   font-weight: var(--weight-semibold);
   font-style: normal;
   line-height: 14px;
-  text-transform: uppercase;
-  letter-spacing: var(--tracking-caps);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-node__col-disc-badge--extra {
@@ -437,12 +462,7 @@
   color: var(--discrepancy-extra);
 }
 
-.model-node__col-disc-badge--missing {
-  background: var(--glass-tint-ghost);
-  color: var(--stage-ghost);
-}
-
-/* Type mismatch — two-line layout with stage labels */
+/* Type mismatch — the design's type, and what the other side has under it */
 .model-node__col-type--mismatch {
   display: flex;
   flex-direction: column;
@@ -459,11 +479,9 @@
   white-space: nowrap;
 }
 
-.model-node__col-type-stage {
+.model-node__col-type-line--other {
+  color: var(--discrepancy-extra);
   font-family: var(--font-ui);
-  font-size: 9px;
-  opacity: 0.75;
-  text-transform: capitalize;
 }
 
 /* Separator between column groups */

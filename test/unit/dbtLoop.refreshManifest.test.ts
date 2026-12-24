@@ -14,6 +14,7 @@
  * `test/fixtures/dbt-project-dbml`, each on a temp copy.
  */
 
+import { canvasSyncPlan } from './helpers/canvasSyncPlan';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -21,7 +22,12 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { activate, _resetFirstRunGuardForTests } from '../../src/extension';
-import { SYNC_COMPARISON_GONE_MESSAGE, SYNC_NOTHING_TO_CHANGE_MESSAGE, type SemanticEditorProvider } from '../../src/providers/SemanticEditorProvider';
+import {
+  COMPARE_GONE_MESSAGE,
+  COMPARE_NOTHING_TO_CHANGE_MESSAGE,
+  PHYSICAL_READ_ONLY_MESSAGE,
+  type SemanticEditorProvider,
+} from '../../src/providers/SemanticEditorProvider';
 import { allSelections } from '../../src/services/syncPlanBuilder';
 import type { DiscrepancyReport } from '../../src/types/discrepancy';
 import type { SyncPlan } from '../../src/types/syncPlan';
@@ -234,7 +240,7 @@ describe.each([
     expect(errorsOf(panel)).toEqual([]);
   });
 
-  it('an open Compare overlay is worked out again, and Sync plans from the new report', { timeout: 30_000 }, async () => {
+  it('an open Compare overlay is worked out again, and its buttons act on the new report', { timeout: 30_000 }, async () => {
     const panel = await openShowcase();
     await panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
     const first = (await waitFor(panel, 'discrepancyReport', (m) => !!m.payload)).payload as DiscrepancyReport;
@@ -247,10 +253,8 @@ describe.each([
     expect(again.relationships.find(isDateLink)?.status).toBe('missing');
     expect(again.domain).toBe('showcase');
 
-    // Sync uses the refreshed report, not the one cached before the refresh.
-    await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: allSelections(again, 'physical') } });
-    await waitFor(panel, 'syncPlanGenerated');
-    const plan = JSON.parse(fs.readFileSync(path.join(ws, '.erd-studio', '.sync-plan.json'), 'utf-8')) as SyncPlan;
+    // They use the refreshed report, not the one cached before the refresh.
+    const plan = (await canvasSyncPlan(provider, panel, allSelections(again, 'physical')))!;
     expect(plan.relationships.some((r) => isDateLink(r as unknown as Rel))).toBe(true);
     expect(errorsOf(panel)).toEqual([]);
   });
@@ -325,25 +329,24 @@ describe.each([
     });
   }
 
-  /** Sync answers as it does with no comparison open. */
-  async function expectNoCachedReport(panel: Panel): Promise<void> {
+  /** A Compare button answers as it does with no comparison open. */
+  async function expectNoCachedReport(panel: Panel, message = COMPARE_GONE_MESSAGE): Promise<void> {
     panel._postedMessages.length = 0;
-    await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: { 'model:fct_task_event': 'physical' } } });
+    await panel._simulateMessage({ type: 'requestDbtChanges', payload: { keys: ['model:fct_task_event'], to: 'read' } });
     await waitFor(panel, 'error');
-    expect(errorsOf(panel)).toEqual([SYNC_COMPARISON_GONE_MESSAGE]);
+    expect(errorsOf(panel)).toEqual([message]);
   }
 
-  it('Apply Changes with choices that change nothing says so, and what would change something (#419)', { timeout: 30_000 }, async () => {
+  it('a Compare button whose difference has gone since says so (#419)', { timeout: 30_000 }, async () => {
     const panel = await openShowcase();
     await panel._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
     await waitFor(panel, 'discrepancyReport', (m) => !!m.payload);
     panel._postedMessages.length = 0;
-    // A choice whose difference has gone since: nothing to plan.
-    await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: { 'model:no_longer_different': 'physical' } } });
+    await panel._simulateMessage({ type: 'applyCompareChanges', payload: { kind: 'take', keys: ['model:no_longer_different'] } });
     await waitFor(panel, 'error');
-    expect(errorsOf(panel)).toEqual([SYNC_NOTHING_TO_CHANGE_MESSAGE]);
-    expect(SYNC_NOTHING_TO_CHANGE_MESSAGE).not.toMatch(/resolution|discrepanc/i);
-    expect(SYNC_COMPARISON_GONE_MESSAGE).not.toMatch(/resolution|discrepanc/i);
+    expect(errorsOf(panel)).toEqual([COMPARE_NOTHING_TO_CHANGE_MESSAGE]);
+    expect(COMPARE_NOTHING_TO_CHANGE_MESSAGE).not.toMatch(/resolution|discrepanc/i);
+    expect(COMPARE_GONE_MESSAGE).not.toMatch(/resolution|discrepanc/i);
   });
 
   it('a Compare closed while the refresh redraws stays closed, on the host too', { timeout: 30_000 }, async () => {
@@ -373,6 +376,10 @@ describe.each([
     await refresh(panel);
     await waitFor(panel, 'stageData', (m) => m.requestId === 7);
     expect(posted(panel).filter((m) => m.type === 'discrepancyReport' && m.payload)).toEqual([]);
+    // The Compare buttons act on the design only, so the Physical tab refuses them first.
+    await expectNoCachedReport(panel, PHYSICAL_READ_ONLY_MESSAGE);
+    await panel._simulateMessage({ type: 'switchStage', payload: { stage: 'logical', requestId: 8 } });
+    await waitFor(panel, 'stageData', (m) => m.requestId === 8);
     await expectNoCachedReport(panel);
   });
 

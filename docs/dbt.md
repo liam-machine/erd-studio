@@ -90,9 +90,17 @@ A fresh clone has no `manifest.json`, so the Physical stage cannot show your dbt
 - models that depend on `target.name`, `target.schema` or a custom `generate_schema_name` may come out differently from your real target;
 - the next `dbt parse` with your own profile replaces the manifest (it parses the whole project again, because the profile changed). Before it replaces a manifest written with a real profile (yours, or one committed to the repo or copied from CI), ERD Studio asks.
 
-## Compare and sync
+## Compare with dbt
 
-Open the **dbt** menu on the toolbar and choose **Compare with dbt**. Missing columns, type differences and relationship mismatches appear on the canvas. From the comparison you can generate a sync plan for your AI assistant to apply only the changes you choose. The [AI assistants](ai-assistants.md) page has the guided setup that builds and checks the design against dbt for you.
+Open the **dbt** menu on the toolbar and choose **Compare with dbt**. The differences show on the diagram, and a panel beside it lists them in three groups:
+
+- **Missing from your design:** columns and relationships only dbt has. **Add** puts one into your design at once, **Add all** takes the lot, and **Undo** takes them back out.
+- **Different type:** choose **Use** to take dbt's type, or **Keep** to have dbt changed to yours.
+- **Missing from dbt:** what your design has and dbt does not. Tick what dbt should gain. If the design is wrong instead, a row's **…** menu has **Remove from your design**.
+
+ERD Studio never edits your dbt files. **Ask Copilot to update dbt** writes the changes you ticked as a request, names the files they belong in, and opens Copilot Chat with it ready to send. The arrow beside the button lists the other assistants (Claude Code, Codex, Gemini CLI, Cursor), and lets you read or copy the request first. Rows clear from the panel as your dbt files change.
+
+The [AI assistants](ai-assistants.md) page has the guided setup that builds and checks the design against dbt for you.
 
 **Metadata from dbt.** Fields your dbt models already record in `meta:` (an owner, a `pii` flag) can be copied onto your design: list them in `.erd-studio/fields.yml` with `filled_by: dbt`, and your AI assistant copies each value exactly from the dbt model, never types one in, and writes nothing when dbt has no value. List another tool's settings (Lightdash's `dimension` or `metrics`, say) under `left_out` and they are never copied. The setup guide proposes this list from what your models already record. ERD Studio itself never compares metadata with dbt or syncs it back. See [Your fields](ai-assistants.md#your-fields).
 

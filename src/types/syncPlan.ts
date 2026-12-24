@@ -28,9 +28,7 @@ export function tableKey(modelName: string): string {
   return `model:${modelName}`;
 }
 
-export function columnKey(modelName: string, columnName: string): string {
-  return `col:${modelName}:${columnName}`;
-}
+export { columnDifferenceKey as columnKey } from '@erd-studio/core';
 
 export function relationshipKey(
   fromModel: string,

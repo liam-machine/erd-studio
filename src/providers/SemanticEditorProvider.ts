@@ -12,8 +12,8 @@
  *   Webview → Extension:  ready, switchStage, refreshManifest, undo/redo,
  *                         schema mutations (addModel … removeRelationships),
  *                         canvas metadata (updatePositions, *Annotation*),
- *                         sync flow (toggleDiscrepancy, generateSyncPlan,
- *                         runDbtCompile, runDbtParse, launchClaudeSync),
+ *                         Compare (toggleDiscrepancy, applyCompareChanges,
+ *                         requestDbtChanges, runDbtCompile, runDbtParse),
  *                         feedback (requestFeedbackContext, analyzeFeedback,
  *                         submitFeedback, copyFeedbackReport,
  *                         openFeedbackLink),
@@ -24,7 +24,7 @@
  *   Extension → Webview:  loading (first answer to ready), domainLoaded,
  *                         existingTables, stageData (echoes switchStage
  *                         requestId), discrepancyReport, manifestStaleness,
- *                         syncPlanGenerated, openFeedback, feedbackContext,
+ *                         dbtRequest, openFeedback, feedbackContext,
  *                         feedbackAnalysis, feedbackSubmitted, error
  *
  * Writes and save semantics:
@@ -41,9 +41,9 @@
  *   - Payloads are validated at the boundary (providers/payloadValidation.ts)
  *     before anything reaches disk.
  *   - While a panel shows the physical stage only NON_MUTATION_TYPES (see
- *     resolveCustomTextEditor) are accepted — positions, annotations, the
- *     sync-plan flow and every feedback message are allowed (the first two
- *     write only to the shared viewConfig, feedback writes nothing at all);
+ *     resolveCustomTextEditor) are accepted — positions, annotations and
+ *     every feedback message are allowed (the first two write only to the
+ *     shared viewConfig, feedback writes nothing at all);
  *     schema mutations and undo/redo are answered with
  *     PHYSICAL_READ_ONLY_MESSAGE.
  *   - `withMessageErrorBoundary` turns a throwing/rejecting handler into an
@@ -78,7 +78,10 @@ import { computeSubjectAreaDiff } from '../services/stageDiff';
 import { buildDbtCommand, selectorNameGaps, type DbtCommandTable } from '../services/dbtCommand';
 import { buildSyncPlan, countSyncPlanActions, syncPlanLibraryLookups } from '../services/syncPlanBuilder';
 import { findVenvDir } from '../services/dbtEnv';
-import { claudeTerminalLaunch } from './GettingStartedPanel';
+import { compareEditMessage, compareEditOf, planCompareEdit, type CompareEditCounts } from '../services/compareEdit';
+import { buildCompareRequest } from '../services/compareRequest';
+import { assistantInfo, isAiAssistantId, type AiAssistantId } from '../types/aiAssistants';
+import { claudeTerminalLaunch, detectAiAssistants, openCopilotChatWith } from './GettingStartedPanel';
 import { runDbtParse } from '../commands/runDbtParse';
 import { runDbtCompile } from '../commands/runDbtCompile';
 import { nothingToDraw, withCatalogColumns } from '../services/dbtNoColumns';
@@ -171,10 +174,10 @@ import type { YmlData } from '../types/ymlData';
 import type { DiscrepancyReport } from '../types/discrepancy';
 import type { DisplaySubjectArea, DisplayRelationship } from '../types/display';
 import type { Rationale, Cardinality, ColumnDef, DesignTable, Meta, Stage } from '../types/semantic';
-import type { CanvasFrame, CanvasNoticeMessage, CanvasVisibilityMessage, CopyDbtCommandMessage, DropTablesMessage, ItemsRemovedMessage, RemoveItemsMessage, LibraryDragEndedMessage, LibraryDragRelease, LibraryDragReleasedMessage, LibraryDragStartedMessage, RevealRelationshipMessage, RevealTableMessage, SelectTablesMessage, UpdateColumnPayloadColumn, UpdateMetaMessage } from '../types/messages';
+import type { ApplyCompareChangesMessage, CanvasFrame, CanvasNoticeMessage, CanvasVisibilityMessage, CopyDbtCommandMessage, DropTablesMessage, ItemsRemovedMessage, RemoveItemsMessage, LibraryDragEndedMessage, LibraryDragRelease, LibraryDragReleasedMessage, LibraryDragStartedMessage, RevealRelationshipMessage, RequestDbtChangesMessage, RevealTableMessage, SelectTablesMessage, UpdateColumnPayloadColumn, UpdateMetaMessage } from '../types/messages';
 import { GO_TO_TABLE_COMMAND, REVEAL_IN_TABLE_LIBRARY_COMMAND, projectRelativePath } from '../commands/goToTable';
 import { MOVE_TABLE_COMMAND } from '../commands/moveDbml';
-import type { GroundTruth } from '../types/syncPlan';
+import type { GroundTruth, SyncPlan } from '../types/syncPlan';
 import type { NodePosition, Relationship, SemanticTable, TableRelationship, UnifiedSubjectArea } from '../types/semantic';
 import { describeUnsupportedSubjectAreaFormat, detectSubjectAreaFormat } from '../types/semantic';
 import { telemetry } from '../services/telemetryService';
@@ -858,6 +861,8 @@ import {
   validateSubmitFeedbackPayload,
   type AnnotationPositionPayload,
   validateRemovalId,
+  validateApplyCompareChangesPayload,
+  validateRequestDbtChangesPayload,
   validateRemoveColumnsPayload,
   validateRemoveItemsPayload,
   validateUpdateColumnsPayload,
@@ -944,24 +949,20 @@ export function afterDragLands(
   return pending.onScreen?.has(panelKey) === true;
 }
 
-/**
- * Compare with dbt → Apply Changes when the chosen sides change nothing
- * (#419): keeping a table only the design has, say, or a choice whose
- * difference has gone since. Nobody's mistake, so it says what would change
- * something.
- */
-export const SYNC_NOTHING_TO_CHANGE_MESSAGE =
-  'Nothing to change: each side you chose keeps things as they are. To change a difference, choose the other side for it, or close the dialog.';
+/** A Compare button whose difference has gone since: nobody's mistake. */
+export const COMPARE_NOTHING_TO_CHANGE_MESSAGE =
+  'Nothing to change: your design and dbt already agree on that.';
 
-/**
- * Apply Changes when the host no longer holds the comparison the dialog
- * shows (#419): the stage changed, or Compare was stopped or re-run, while
- * the dialog was open. Stop comparing clears the choices (editorStore's
- * `setDiscrepancyVisible`), so it says they must be made again.
- */
-export const SYNC_COMPARISON_GONE_MESSAGE =
-  'The comparison behind this dialog is no longer loaded, so nothing was applied. ' +
-  'Close the dialog, click Stop comparing, then compare again; you will need to choose each side again.';
+/** A Compare button when the host no longer holds the comparison the panel shows (#419). */
+export const COMPARE_GONE_MESSAGE =
+  'This comparison is no longer loaded, so nothing was changed. Close it, then choose Compare with dbt again.';
+
+/** A Compare button on a diagram that keeps its tables inside its own file (schema v4). */
+const COMPARE_NEEDS_LIBRARY_MESSAGE =
+  'Changing the design from Compare needs the central Table Library. Run "ERD Studio: Migrate Subject Areas to the Central Table Library" first.';
+
+/** globalState key: the assistant Compare last wrote a request for. */
+const COMPARE_ASSISTANT_KEY = 'erdStudio.compareAssistant';
 
 /** The answer to a drop on the canvas that names no table. */
 export const DROP_TABLES_NOTHING_MESSAGE =
@@ -1453,11 +1454,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       activeStage: Stage;
       /** The tab's panel, to tell a canvas VS Code closed without its dispose reaching us (see {@link panelIsGone}). */
       panel?: vscode.WebviewPanel;
-      /** Cached discrepancy report from the last comparison (used by sync plan generation). */
+      /** The report of the comparison on screen (Compare's buttons act on it). */
       lastDiscrepancyReport?: DiscrepancyReport | null;
       /** What the last comparison knew of tables two schema folders share (`tableIdsOf`, `dbtModelNamesOf`), by lower-case reference. */
       lastDiscrepancyTables?: { ids: ReadonlyMap<string, TableId>; dbtModels: ReadonlyMap<string, string | null> };
-      /** The target stage from the last discrepancy comparison (used to refresh after stub toggle). */
+      /** The target stage of the comparison on screen: every redraw of the canvas works it out again. */
       lastCompareAgainst?: Stage;
       /**
        * Bumped by every Compare toggle and every stage change: a comparison
@@ -3239,15 +3240,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         // Allowed through in physical: non-mutations (ready, switching, viewing,
         // navigation) plus writes that only touch shared canvas metadata —
         // positions and annotations live in the global viewConfig (physical
-        // inherits logical positions), and generateSyncPlan is the
-        // physical-stage "Compare to Logical" flow.
+        // inherits logical positions). Compare's own buttons are not here:
+        // Compare is always made from the logical stage.
         // undo/redo are NOT allowed: they would rewind the logical document
         // while the user is looking at a derived, read-only view.
         const panel = this.openPanels.get(panelKey);
         const NON_MUTATION_TYPES = new Set([
           'ready', 'updatePositions', 'switchStage', 'toggleDiscrepancy',
           'refreshManifest',
-          'viewFile', 'generateSyncPlan', 'runDbtCompile', 'runDbtParse', 'launchClaudeSync',
+          'viewFile', 'runDbtCompile', 'runDbtParse',
           'addAnnotation', 'updateAnnotation', 'removeAnnotation', 'removeAnnotations',
           'requestReload', 'openGettingStarted', 'showLogs', 'closeEditor', 'openAnotherDomain', 'newDiagram', 'addDiagramLayer',
           'requestFeedbackContext', 'analyzeFeedback', 'setFeedbackProvider',
@@ -4342,12 +4343,25 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             }
             break;
           }
-          case 'generateSyncPlan': {
-            const payload = (message as { payload?: { selections: Record<string, GroundTruth> } }).payload;
-            if (payload) {
-              telemetry.feature('syncPlan');
-              await this.handleGenerateSyncPlan(panelKey, document, panelWebview, payload.selections);
+          case 'applyCompareChanges': {
+            const payload = (message as { payload?: unknown }).payload;
+            const payloadError = validateApplyCompareChangesPayload(payload);
+            if (payloadError) {
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to change your design: ${payloadError}` } });
+              break;
             }
+            await this.queueEdit(panelKey, () =>
+              this.handleApplyCompareChanges(panelKey, document, panelWebview, payload as ApplyCompareChangesMessage['payload']));
+            break;
+          }
+          case 'requestDbtChanges': {
+            const payload = (message as { payload?: unknown }).payload;
+            const payloadError = validateRequestDbtChangesPayload(payload);
+            if (payloadError) {
+              this.post(panelWebview, { type: 'error', payload: { message: `Failed to write the request: ${payloadError}` } });
+              break;
+            }
+            await this.handleRequestDbtChanges(panelKey, document, panelWebview, payload as RequestDbtChangesMessage['payload']);
             break;
           }
           case 'runDbtCompile': {
@@ -4361,11 +4375,6 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
             // refreshes this canvas once manifest.json appears, and a parse
             // that wrote it offers Open Physical view for this canvas.
             await runDbtParse(this.workspaceRoot, { origin: document.uri });
-            break;
-          }
-          case 'launchClaudeSync': {
-            telemetry.feature('launchClaude');
-            await this.handleLaunchClaudeSync();
             break;
           }
           case 'reorderColumns': {
@@ -7488,7 +7497,24 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * (the `ready` path's #371 telemetry: which step held a slow open).
    */
   private async sendSubjectAreaData(...args: Parameters<SemanticEditorProvider['sendSubjectAreaDataNow']>): ReturnType<SemanticEditorProvider['sendSubjectAreaDataNow']> {
-    return inSpan(canvasLog, `Read and post ${path.basename(args[0].uri.fsPath)}${args[3]?.firstLoad ? ' (first load)' : ' (refresh)'}`, () => this.sendSubjectAreaDataNow(...args), { group: 'open' });
+    const sent = await inSpan(canvasLog, `Read and post ${path.basename(args[0].uri.fsPath)}${args[3]?.firstLoad ? ' (first load)' : ' (refresh)'}`, () => this.sendSubjectAreaDataNow(...args), { group: 'open' });
+    const [document, webview, panelKey = document.uri.toString()] = args;
+    await this.refreshComparison(panelKey, document, webview);
+    return sent;
+  }
+
+  /**
+   * Work out the comparison on screen again after the canvas was redrawn (an
+   * edit, an undo, a change to dbt's files, Refresh dbt data): otherwise it,
+   * the staleness note and the report Compare's buttons act on would still
+   * describe the files before. Only one made from the stage on screen: a
+   * stage switch closes it in the webview.
+   */
+  private async refreshComparison(panelKey: string, document: vscode.TextDocument, webview: vscode.Webview): Promise<void> {
+    // The live entry: Compare may have been closed, or the stage switched, while the redraw awaited.
+    const live = this.openPanels.get(panelKey);
+    if (!live?.lastCompareAgainst || live.lastCompareAgainst === live.activeStage || this.logicalOnly || this.disposedWebviews.has(webview)) return;
+    await this.handleToggleDiscrepancy(panelKey, document, webview, { enabled: true, compareAgainst: live.lastCompareAgainst });
   }
 
   /** {@link sendSubjectAreaData}, without its span. */
@@ -8313,7 +8339,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     // Held (holdRefreshes): the command that holds redraws every canvas once it releases.
     if (this.refreshHolds > 0) { this.droppedRefreshes++; return; }
     let failed = false;
-    for (const [panelKey, { document, webview, activeStage, lastCompareAgainst }] of Array.from(this.openPanels.entries())) {
+    for (const [panelKey, { document, webview, activeStage }] of Array.from(this.openPanels.entries())) {
       // The snapshot may include a panel that was disposed while an earlier
       // iteration awaited — skip it rather than refreshing a dead webview.
       if (this.disposedWebviews.has(webview) || !this.openPanels.has(panelKey) || this.forgetIfGone(panelKey)) {
@@ -8322,20 +8348,9 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       try {
         if (activeStage === 'physical') {
           await this.handleSwitchStage(panelKey, document, webview, 'physical');
+          await this.refreshComparison(panelKey, document, webview);
         } else {
           await this.sendSubjectAreaData(document, webview, panelKey);
-        }
-        // An open Compare overlay is worked out again (Refresh Manifest, a new
-        // catalog, …): otherwise it, the staleness banner and the report Sync
-        // plans from would still describe the data before the refresh. Only a
-        // comparison made from the stage on screen: a stage switch closes the
-        // overlay in the webview.
-        // Read from the live entry, not the snapshot: Compare may have been
-        // closed, or the stage switched, while the redraw above awaited.
-        const live = lastCompareAgainst ? this.openPanels.get(panelKey) : undefined;
-        if (live?.lastCompareAgainst && live.lastCompareAgainst !== live.activeStage && !this.logicalOnly
-          && !this.disposedWebviews.has(webview)) {
-          await this.handleToggleDiscrepancy(panelKey, document, webview, { enabled: true, compareAgainst: live.lastCompareAgainst });
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -8931,6 +8946,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       try {
         if (activeStage === 'physical') {
           await this.handleSwitchStage(panelKey, document, webview, 'physical');
+          await this.refreshComparison(panelKey, document, webview);
         } else {
           await this.sendSubjectAreaData(document, webview, panelKey);
         }
@@ -12117,7 +12133,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         panelEntry.lastCompareAgainst = targetStage;
       }
 
-      webview.postMessage({ type: 'discrepancyReport', payload: report });
+      this.post(webview, { type: 'discrepancyReport', payload: report, assistant: this.compareAssistant() });
 
       // Also check manifest staleness and send alongside
       try {
@@ -12135,100 +12151,228 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
   }
 
   // ---------------------------------------------------------------------------
-  // Sync reconciliation handlers
+  // Compare's own actions
   // ---------------------------------------------------------------------------
 
+  /** The assistant Compare offers first: the one last used, else the first found here, else Copilot (VS Code's own chat). */
+  private compareAssistant(): AiAssistantId {
+    const used = this.context.globalState?.get<unknown>(COMPARE_ASSISTANT_KEY);
+    if (isAiAssistantId(used)) return used;
+    if (this.foundAssistant === undefined) {
+      try {
+        this.foundAssistant = detectAiAssistants()[0] ?? 'copilot';
+      } catch {
+        this.foundAssistant = 'copilot';
+      }
+    }
+    return this.foundAssistant;
+  }
+
+  /** {@link compareAssistant}'s search of this machine, made once. */
+  private foundAssistant: AiAssistantId | undefined;
+
   /**
-   * Generate a .sync-plan.json file from user's ground truth selections.
+   * The sync plan of `selections` over the comparison on screen, with every
+   * file path it needs, or null (and the user told) when there is none.
    */
-  private async handleGenerateSyncPlan(
+  private async compareSyncPlan(
     panelKey: string,
     document: vscode.TextDocument,
     webview: vscode.Webview,
     selections: Record<string, GroundTruth>,
-  ): Promise<void> {
-    try {
-      const panel = this.openPanels.get(panelKey);
-      if (!panel?.lastDiscrepancyReport) {
-        webview.postMessage({
-          type: 'error',
-          payload: { message: SYNC_COMPARISON_GONE_MESSAGE },
-        });
-        return;
-      }
+  ): Promise<SyncPlan | null> {
+    const panel = this.openPanels.get(panelKey);
+    const report = panel?.lastDiscrepancyReport;
+    if (!panel || !report) {
+      this.post(webview, { type: 'error', payload: { message: COMPARE_GONE_MESSAGE } });
+      return null;
+    }
+    // As the comparison knew them, whatever is compared next.
+    const tables = panel.lastDiscrepancyTables;
+    const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
+    const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
 
-      const report = panel.lastDiscrepancyReport;
-      const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
-      const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
-      const semanticDir = getErdStudioSetting('semanticDir', '.erd-studio');
-
-      // Parse domain info from the document (a v6 file names it `subjectArea`, #162)
-      const raw = this.parseSubjectAreaDocument(document);
-      const parsed = detectSubjectAreaFormat(raw) === 'v6' ? normaliseSubjectAreaDocument(raw) : raw;
-
-      const syncPlan = buildSyncPlan(report, selections, {
+    // Parse domain info from the document (a v6 file names it `subjectArea`, #162)
+    const raw = this.parseSubjectAreaDocument(document);
+    const parsed = detectSubjectAreaFormat(raw) === 'v6' ? normaliseSubjectAreaDocument(raw) : raw;
+    const plan = buildSyncPlan(report, selections, {
+      manifest,
+      ymlData,
+      projectRoot: this.workspaceRoot,
+      semanticDir: getErdStudioSetting('semanticDir', '.erd-studio'),
+      domain: (parsed.domain as string | undefined) ?? '',
+      layer: (parsed.layer as string | undefined) ?? '',
+      // The CLI's lookups (diff): a new table goes where one created from this diagram goes.
+      ...syncPlanLibraryLookups(this.tableLibraryService, {
+        diagramFile: document.uri.fsPath,
+        layerIds: new Set(this.layerService.getAllLayers().map((l) => l.id)),
         manifest,
         ymlData,
-        projectRoot: this.workspaceRoot,
-        semanticDir,
-        domain: (parsed.domain as string | undefined) ?? '',
-        layer: (parsed.layer as string | undefined) ?? '',
-        // The CLI's lookups (diff): a new table goes where one created from this diagram goes.
-        ...syncPlanLibraryLookups(this.tableLibraryService, {
-          diagramFile: document.uri.fsPath,
-          layerIds: new Set(this.layerService.getAllLayers().map((l) => l.id)),
-          manifest,
-          ymlData,
-          tableIdOf: (name) => panel.lastDiscrepancyTables?.ids.get(name.toLowerCase()),
-        }),
-        dbtModelOf: (name) => panel.lastDiscrepancyTables?.dbtModels.get(name.toLowerCase()),
+        tableIdOf: (name) => tables?.ids.get(name.toLowerCase()),
+      }),
+      dbtModelOf: (name) => tables?.dbtModels.get(name.toLowerCase()),
+    });
+    if (countSyncPlanActions(plan) === 0) {
+      // Everything chosen is in a table whose file does not read: say so,
+      // rather than that nothing differs.
+      const unreadable = plan.unreadableTables ?? [];
+      this.post(webview, {
+        type: 'error',
+        payload: {
+          message: unreadable.length > 0
+            ? `Nothing was changed: ${unreadable.join(', ')} could not be read. Fix the file, then compare again.`
+            : COMPARE_NOTHING_TO_CHANGE_MESSAGE,
+        },
       });
+      return null;
+    }
+    return plan;
+  }
 
-      const totalActions = countSyncPlanActions(syncPlan);
-      if (totalActions === 0) {
-        // Everything selected touched a table whose file does not read: say
-        // so, rather than suggest the selection was empty.
-        const unreadable = syncPlan.unreadableTables ?? [];
-        webview.postMessage({
-          type: 'error',
-          payload: {
-            message: unreadable.length > 0
-              ? `Nothing to sync yet: ${unreadable.join(', ')} could not be read. Fix the file, then compare again.`
-              : SYNC_NOTHING_TO_CHANGE_MESSAGE,
-          },
-        });
+  /**
+   * Compare's Add, Use, Add all and Remove from your design: every difference
+   * in `keys` settled the way dbt has it, as one edit and one undo step
+   * (`planCompareEdit`), then the canvas's note with Undo. The redraw works
+   * the comparison out again.
+   */
+  private async handleApplyCompareChanges(
+    panelKey: string,
+    document: vscode.TextDocument,
+    webview: vscode.Webview,
+    payload: ApplyCompareChangesMessage['payload'],
+  ): Promise<void> {
+    try {
+      if (!this.isSubjectAreaV5(this.parseSubjectAreaDocument(document))) {
+        this.post(webview, { type: 'error', payload: { message: COMPARE_NEEDS_LIBRARY_MESSAGE } });
         return;
       }
+      const dbtModels = this.openPanels.get(panelKey)?.lastDiscrepancyTables?.dbtModels;
+      const plan = await this.compareSyncPlan(panelKey, document, webview, Object.fromEntries(payload.keys.map((key) => [key, 'physical' as const])));
+      if (!plan) return;
+      const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
+      const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
+      const catalog = await this.loadCatalog();
+      const dbt = dbtKeyIndexOf(ymlData, manifest);
+      await this.warmLibraryForPlan('a change from Compare');
 
-      // Write to disk directly (not via WorkspaceEdit) — this is a generated output
-      // file, not a domain mutation, so undo/redo integration is not needed.
-      const syncPlanPath = path.join(this.workspaceRoot, semanticDir, '.sync-plan.json');
-      const fs = await import('fs');
-      const dir = path.dirname(syncPlanPath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      fs.writeFileSync(syncPlanPath, JSON.stringify(syncPlan, null, 2) + '\n', 'utf-8');
-
-      // Notify the webview
-      webview.postMessage({
-        type: 'syncPlanGenerated',
-        payload: { filePath: syncPlanPath, totalActions },
+      const refs = this.diagramLibraryRefs(document);
+      const toLibrary = (name: string): string => {
+        const ref = refs ? refs.toLibrary(name) : name;
+        // A JSON diagram names tables by name alone (owner decision F).
+        if (!refs && this.schemaScoped() && !this.isDbmlDocument(document)) this.refuseSharedNameOnJsonDiagram(ref);
+        return ref;
+      };
+      const seeds = new Map<string, SemanticTable | undefined>();
+      const edit = compareEditOf(plan, toLibrary, (table, column) => {
+        const found = dbtModels?.get(table.toLowerCase());
+        const name = found === undefined ? table : found;
+        if (name === null) return undefined;
+        if (!seeds.has(name)) seeds.set(name, seedTableFromDbt(name, ymlData, manifest, catalog));
+        return seeds.get(name)?.columns?.find((c) => sameName(c.name, column));
       });
 
-      // Open the sync plan in VS Code editor for review
-      const uri = vscode.Uri.file(syncPlanPath);
-      await vscode.window.showTextDocument(uri, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+      const library = this.libraryTables();
+      const home = this.relationshipsInLibrary(library.models, document) ? 'library' : 'domain';
+      const save: TableFileSave[] = [];
+      let counts: CompareEditCounts | undefined;
+      let steps: RelationshipWriteStep[] = [];
+      const written = await this.applySubjectAreaEdit(
+        document,
+        (section) => {
+          const held = (section.relationships ?? []) as Relationship[];
+          const planned = planCompareEdit(edit, {
+            home,
+            models: library.models,
+            domainRelationships: refs ? held.map((r) => relationshipEndsRenamed(r, refs.toLibrary)) : held,
+            dbt,
+          });
+          if (!planned.ok) throw new EditRefused(planned.missingModel ? this.tableUnavailableMessage(planned.missingModel) : planned.error);
+          ({ counts, steps } = planned);
+          if (planned.changed.length === 0 && planned.domainRelationships === null) {
+            throw new EditRefused(COMPARE_NOTHING_TO_CHANGE_MESSAGE);
+          }
+          if (planned.domainRelationships) {
+            section.relationships = refs ? planned.domainRelationships.map((r) => relationshipEndsRenamed(r, refs.toDiagram)) : planned.domainRelationships;
+          }
+          save.push(...planned.changed.map((model) => library.save(model)));
+        },
+        { webview, stage: 'logical', errorLabel: 'Failed to change your design.', modelFiles: { save } },
+      );
+      if (!written || !counts) return;
+      const message = compareEditMessage(payload.kind, counts, edit);
+      if (message) {
+        const removal: Removal = { id: ++this.lastRemovalId, steps: 1, files: [] };
+        this.removals.set(panelKey, removal);
+        this.post(webview, { type: 'itemsRemoved', payload: { id: removal.id, message, files: 0 } } satisfies ItemsRemovedMessage);
+      }
+      await yieldToEventLoop();
+      const audit = this.auditRelationshipSteps({ steps, keyModels: undefined });
+      if (steps.length > 0) telemetry.relationshipUsage(audit?.usage ?? []);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logHandlerFailure(`[SemanticEditorProvider] Sync plan generation failed: ${msg}`, err);
+      const message = err instanceof Error ? err.message : String(err);
+      logHandlerFailure(`[SemanticEditorProvider] Change from Compare failed: ${message}`, err);
       recordHandlerFailure('compare', err);
-      this.postHandlerFailure(webview, err, { label: 'Failed to generate sync plan', title: 'Generating the sync plan', doing: 'while writing or opening the plan', outcome: 'the plan may not have been written' });
+      this.postHandlerFailure(webview, err, { label: 'Failed to change your design', title: 'Changing the design from Compare' });
     }
   }
 
   /**
-   * Launch Claude Code in a terminal to execute the sync plan.
+   * Write the request that asks an assistant to make the dbt side of `keys`
+   * match the design, and show it, copy it, or hand it over: Copilot Chat
+   * opens with it typed in and not sent, Claude Code runs the sync plan it is
+   * given in a terminal after asking, any other assistant gets it by
+   * clipboard.
+   */
+  private async handleRequestDbtChanges(
+    panelKey: string,
+    document: vscode.TextDocument,
+    webview: vscode.Webview,
+    { keys, to }: RequestDbtChangesMessage['payload'],
+  ): Promise<void> {
+    try {
+      const plan = await this.compareSyncPlan(panelKey, document, webview, Object.fromEntries(keys.map((key) => [key, 'logical' as const])));
+      if (!plan) return;
+      const { text, changes } = buildCompareRequest(plan);
+      if (to === 'read') {
+        this.post(webview, { type: 'dbtRequest', payload: { to, text, changes } });
+        return;
+      }
+      telemetry.feature('syncPlan');
+      const notice = (message: string): void => {
+        this.post(webview, { type: 'canvasNotice', payload: { message } } satisfies CanvasNoticeMessage);
+      };
+      if (to === 'claude') {
+        telemetry.feature('launchClaude');
+        if (!await this.launchClaudeWithPlan(plan)) return;
+      } else {
+        // On the clipboard for Copilot too: a chat that takes no text opens empty.
+        await vscode.env.clipboard.writeText(text);
+        if (to === 'copilot') {
+          const outcome = await openCopilotChatWith(text);
+          if (outcome === 'none' || outcome === 'failed') {
+            // Only copied, so the panel must not say Copilot has it.
+            notice('Copilot Chat could not be opened here. The request is copied: paste it into your assistant.');
+            this.post(webview, { type: 'dbtRequest', payload: { to: 'copy', changes } });
+            return;
+          }
+          if (outcome === 'openEmpty') notice('Copilot Chat is open. Paste the request into it, then send it.');
+        } else {
+          notice(to === 'copy' ? 'Copied the request.' : `Copied the request. Paste it into ${assistantInfo(to).name} to start.`);
+        }
+      }
+      if (to !== 'copy') void this.context.globalState?.update(COMPARE_ASSISTANT_KEY, to);
+      this.post(webview, { type: 'dbtRequest', payload: { to, changes } });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logHandlerFailure(`[SemanticEditorProvider] Writing the dbt request failed: ${message}`, err);
+      recordHandlerFailure('compare', err);
+      this.postHandlerFailure(webview, err, { label: 'Failed to write the request', title: 'Writing the request for your assistant' });
+    }
+  }
+
+  /**
+   * Launch Claude Code in a terminal to carry out `plan`, written to
+   * `.sync-plan.json` for its sync guide. True once it was launched.
    *
    * The user is shown a modal that names the exact command before anything
    * runs. `--dangerously-skip-permissions` is only added when the
@@ -12241,7 +12385,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * its folder-trust prompt with "No, exit" preselected, where typed text is
    * lost and its newline would confirm the highlighted option.
    */
-  private async handleLaunchClaudeSync(): Promise<void> {
+  private async launchClaudeWithPlan(plan: SyncPlan): Promise<boolean> {
     const semanticDir = getErdStudioSetting('semanticDir', '.erd-studio');
     const skipPermissions = getErdStudioSetting<boolean>('claudeSync.skipPermissions', false) === true;
     const planPath = `${semanticDir}/.sync-plan.json`;
@@ -12254,14 +12398,14 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     if (!fs.existsSync(path.join(this.workspaceRoot, syncGuide))) {
       const SETUP = 'Set Up My AI Helper';
       const pick = await vscode.window.showWarningMessage(
-        'Claude Code needs ERD Studio\'s AI helper files to apply the sync plan.',
-        { modal: true, detail: `${syncGuide} is missing. Set Up My AI Helper installs it (choose Claude Code), then run Execute with Claude again. The plan stays at ${planPath}.` },
+        'Claude Code needs ERD Studio\'s AI helper files to change dbt for you.',
+        { modal: true, detail: `${syncGuide} is missing. Set Up My AI Helper installs it (choose Claude Code). Then ask Claude Code again from Compare.` },
         SETUP,
       );
       if (pick === SETUP) {
         await vscode.commands.executeCommand('erdStudio.setupAiHelper');
       }
-      return;
+      return false;
     }
 
     const launch = claudeTerminalLaunch('claude', process.platform, {
@@ -12277,21 +12421,27 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       : `Command: ${launch.display}\n\n` +
         'Claude Code asks before editing files unless your own Claude Code settings allow edits. ' +
         'Enable "erdStudio.claudeSync.skipPermissions" in your user settings to run unattended with --dangerously-skip-permissions.';
-    const LAUNCH = 'Launch';
+    const LAUNCH = 'Open Claude Code';
     const choice = await vscode.window.showWarningMessage(
-      `Launch Claude Code in a terminal to execute the sync plan at ${planPath}?`,
+      'Open Claude Code in a terminal and ask it to update dbt?',
       { modal: true, detail },
       LAUNCH,
     );
     if (choice !== LAUNCH) {
-      return;
+      return false;
     }
+
+    // Written directly, not by a WorkspaceEdit: a generated file for the
+    // assistant, never part of the design or of Undo.
+    const planFile = path.join(this.workspaceRoot, semanticDir, '.sync-plan.json');
+    fs.mkdirSync(path.dirname(planFile), { recursive: true });
+    fs.writeFileSync(planFile, `${JSON.stringify(plan, null, 2)}\n`, 'utf-8');
 
     if (launch.kind === 'process') {
       vscode.window.createTerminal({
         name: 'ERD Studio Sync', cwd: this.workspaceRoot, shellPath: launch.shellPath, shellArgs: launch.shellArgs, env: launch.env,
       }).show();
-      return;
+      return true;
     }
     const terminal = vscode.window.createTerminal({
       name: 'ERD Studio Sync',
@@ -12299,6 +12449,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     });
     terminal.show();
     terminal.sendText(launch.line);
+    return true;
   }
 
   /**

@@ -20,8 +20,9 @@ import { createCanvasSlice, type CanvasActions, type CanvasSet, type CanvasState
 import type { DisplaySubjectArea, ManifestModelPreview } from '../../src/types/display';
 import type { DiscrepancyReport } from '../../src/types/discrepancy';
 import type { TableTemplate, Stage } from '../../src/types/semantic';
-import type { GroundTruth } from '../../src/types/syncPlan';
-import type { ErrorMessage, RevealRelationshipMessage } from '../../src/types/messages';
+import type { AiAssistantId } from '../../src/types/aiAssistants';
+import { mergeCompareRows, type CompareRow } from '../lib/compareRows';
+import type { DbtRequestMessage, ErrorMessage, RevealRelationshipMessage } from '../../src/types/messages';
 import type { FileNote } from '../../src/types/filesNotShown';
 import type {
   FeedbackAnalysis,
@@ -162,21 +163,16 @@ export interface EditorState extends CanvasState {
   discrepancyCompareStage: Stage | null;
   /** The active discrepancy report from the extension, or null. */
   discrepancyReport: DiscrepancyReport | null;
-  /** Whether the sync resolution UI is active (ground truth radios visible). */
-  syncMode: boolean;
-  /** Per-discrepancy ground truth selections (key → 'logical' | 'physical'). */
-  syncSelections: Record<string, GroundTruth>;
-  /**
-   * Table keys whose decision the Sync modal inferred from the table's
-   * columns, each with the side it set (lib/syncSelections). Kept here, not
-   * in the modal, so closing and reopening Sync does not turn an inferred
-   * decision into one the user made. Any user action on a key drops it.
-   */
-  syncInferredTableKeys: Record<string, GroundTruth>;
+  /** The comparison's differences as the panel lists them, settled ones included (lib/compareRows). */
+  compareRows: CompareRow[];
+  /** The assistant Compare offers first (the host's pick), or null before the first report. */
+  compareAssistant: AiAssistantId | null;
+  /** The host's last answer about the dbt request: its text to read, or that it was handed over. */
+  dbtRequest: DbtRequestMessage['payload'] | null;
+  /** Compare was asked for on the Physical tab: it starts once the design is on screen. */
+  comparePending: boolean;
   /** Whether the manifest is stale (source files newer than manifest). */
   manifestStale: boolean;
-  /** Info about the last generated sync plan, or null. */
-  syncPlanGenerated: { filePath: string; totalActions: number } | null;
   /**
    * Canvas interaction mode.
    * - 'pan' (default): drag on empty canvas pans the viewport. Shift+drag still rubber-bands.
@@ -248,7 +244,7 @@ export interface EditorState extends CanvasState {
   /**
    * The open project has no `dbt_project.yml`, so there is no Physical stage
    * to show (the host's `logicalOnly` envelope flag). The Toolbar hides the
-   * stage tabs, Diff (and with it Sync) and the manifest refresh; Alt+2, the
+   * stage tabs, Compare and the manifest refresh; Alt+2, the
    * first-open "Two Stages" modal and the dbt wording in the empty states go
    * too. Follows every `domainLoaded` / `stageData`, like `manifestMissing`,
    * and is deliberately NOT touched by `setDomain`.
@@ -307,8 +303,8 @@ export interface EditorActions extends CanvasActions {
   dismissManifestHint: () => void;
   /**
    * Store the `logicalOnly` flag of the latest host payload. Turning it on
-   * also drops any Diff / discrepancy and sync state (there is nothing to
-   * compare against) and closes the "Two Stages" modal without dismissing it.
+   * also ends any comparison (there is nothing to compare
+   * against) and closes the "Two Stages" modal without dismissing it.
    */
   setLogicalOnly: (logicalOnly: boolean) => void;
   setError: (
@@ -353,36 +349,13 @@ export interface EditorActions extends CanvasActions {
   setDiscrepancyVisible: (visible: boolean) => void;
   /** Set the stage being compared against. */
   setDiscrepancyCompareStage: (stage: Stage | null) => void;
-  /** Set the discrepancy report from the extension. */
-  setDiscrepancyReport: (report: DiscrepancyReport | null) => void;
-  /** Toggle sync resolution mode (shows ground truth radios in discrepancy panel). */
-  setSyncMode: (active: boolean) => void;
-  /** Set ground truth for a single discrepancy item. */
-  setSyncSelection: (key: string, choice: GroundTruth) => void;
-  /**
-   * Pick a side for one item, or clear the decision when that side is
-   * already the chosen one (the Sync modal's click-again-to-undo).
-   */
-  toggleSyncSelection: (key: string, choice: GroundTruth) => void;
-  /** Drop the decision for one item, leaving it undecided. */
-  clearSyncSelection: (key: string) => void;
-  /** Set ground truth for multiple items at once (bulk). */
-  setSyncSelectionBulk: (keys: string[], choice: GroundTruth) => void;
-  /** Drop the decisions for several items at once (clicking a table's Keep all again). */
-  clearSyncSelectionBulk: (keys: string[]) => void;
-  /**
-   * The Sync modal's inferred table decision: set the table key to `choice`
-   * and record it as inferred, or with null clear both.
-   */
-  setInferredTableChoice: (key: string, choice: GroundTruth | null) => void;
-  /** Restore which table keys were inferred (webview state persistence), after their selections. */
-  restoreSyncInferredTableKeys: (inferred: Record<string, GroundTruth>) => void;
-  /** Clear all sync selections. */
-  clearSyncSelections: () => void;
+  /** Show a comparison worked out by the host (null: none), with the assistant it offers first. */
+  setDiscrepancyReport: (report: DiscrepancyReport | null, assistant?: AiAssistantId) => void;
+  /** Store the host's answer about the dbt request, or clear it. */
+  setDbtRequest: (request: DbtRequestMessage['payload'] | null) => void;
+  setComparePending: (pending: boolean) => void;
   /** Set manifest staleness flag. */
   setManifestStale: (stale: boolean) => void;
-  /** Set sync plan generation result. */
-  setSyncPlanGenerated: (info: { filePath: string; totalActions: number } | null) => void;
   /** Set the canvas interaction mode. */
   setCanvasMode: (mode: 'pan' | 'select') => void;
   /** Show (or clear with null) a transient toast notification, with any buttons it offers. */
@@ -411,13 +384,11 @@ function samePhysicalSources(
   return a.yml === b.yml && a.manifest === b.manifest && a.catalog === b.catalog;
 }
 
-/** `inferred` without `keys`: the same object when none of them is in it. */
-function withoutInferred(inferred: Record<string, GroundTruth>, keys: readonly string[]): Record<string, GroundTruth> {
-  if (!keys.some((key) => key in inferred)) return inferred;
-  const next = { ...inferred };
-  for (const key of keys) delete next[key];
-  return next;
-}
+/** No comparison on screen, and nothing left of the last one. */
+const NO_COMPARISON = {
+  discrepancyVisible: false, discrepancyCompareStage: null, discrepancyReport: null,
+  compareRows: [], dbtRequest: null, manifestStale: false,
+} satisfies Partial<EditorState>;
 
 // ---------------------------------------------------------------------------
 // Store
@@ -458,14 +429,9 @@ export const useEditorStore = create<EditorState & EditorActions>()((set) => ({
   feedbackAnalysisState: 'idle',
   feedbackError: null,
   recentErrors: [],
-  discrepancyVisible: false,
-  discrepancyCompareStage: null,
-  discrepancyReport: null,
-  syncMode: false,
-  syncSelections: {},
-  syncInferredTableKeys: {},
-  manifestStale: false,
-  syncPlanGenerated: null,
+  ...NO_COMPARISON,
+  compareAssistant: null,
+  comparePending: false,
   canvasMode: 'pan',
   toastMessage: null,
   toastActions: null,
@@ -506,8 +472,8 @@ export const useEditorStore = create<EditorState & EditorActions>()((set) => ({
     logicalOnly
       ? {
           logicalOnly: true,
-          discrepancyVisible: false, discrepancyCompareStage: null, discrepancyReport: null,
-          syncMode: false, syncSelections: {}, syncInferredTableKeys: {}, manifestStale: false, syncPlanGenerated: null,
+          ...NO_COMPARISON,
+          comparePending: false,
         }
       : { logicalOnly: false },
   ),
@@ -570,77 +536,16 @@ export const useEditorStore = create<EditorState & EditorActions>()((set) => ({
     set((state) => ({
       recentErrors: [...state.recentErrors, `${new Date().toISOString()} [${source}] ${message}`].slice(-20),
     })),
-  setDiscrepancyVisible: (visible) => set({
-    discrepancyVisible: visible,
-    // Clear sync state when discrepancy overlay is hidden
-    ...(!visible ? { syncMode: false, syncSelections: {}, syncInferredTableKeys: {}, manifestStale: false, syncPlanGenerated: null } : {}),
-  }),
+  setDiscrepancyVisible: (visible) => set(visible ? { discrepancyVisible: true } : { ...NO_COMPARISON }),
   setDiscrepancyCompareStage: (stage) => set({ discrepancyCompareStage: stage }),
-  setDiscrepancyReport: (report) => set({ discrepancyReport: report }),
-  setSyncMode: (active) => set({ syncMode: active, syncPlanGenerated: null }),
-  // Every change to the decisions discards a prepared plan: it was built
-  // from the old ones, so "N actions ready" would no longer be true.
-  // A user action on a key also makes its decision the user's own
-  // (`withoutInferred`); only setInferredTableChoice records an inferred one.
-  setSyncSelection: (key, choice) =>
-    set((state) => ({
-      syncSelections: { ...state.syncSelections, [key]: choice },
-      syncInferredTableKeys: withoutInferred(state.syncInferredTableKeys, [key]),
-      syncPlanGenerated: null,
-    })),
-  toggleSyncSelection: (key, choice) =>
-    set((state) => {
-      const next = { ...state.syncSelections };
-      if (next[key] === choice) delete next[key];
-      else next[key] = choice;
-      return { syncSelections: next, syncInferredTableKeys: withoutInferred(state.syncInferredTableKeys, [key]), syncPlanGenerated: null };
-    }),
-  clearSyncSelection: (key) =>
-    set((state) => {
-      if (!(key in state.syncSelections)) return {};
-      const next = { ...state.syncSelections };
-      delete next[key];
-      return { syncSelections: next, syncInferredTableKeys: withoutInferred(state.syncInferredTableKeys, [key]), syncPlanGenerated: null };
-    }),
-  setSyncSelectionBulk: (keys, choice) =>
-    set((state) => {
-      const next = { ...state.syncSelections };
-      for (const key of keys) next[key] = choice;
-      return { syncSelections: next, syncInferredTableKeys: withoutInferred(state.syncInferredTableKeys, keys), syncPlanGenerated: null };
-    }),
-  clearSyncSelectionBulk: (keys) =>
-    set((state) => {
-      if (!keys.some((key) => key in state.syncSelections)) return {};
-      const next = { ...state.syncSelections };
-      for (const key of keys) delete next[key];
-      return { syncSelections: next, syncInferredTableKeys: withoutInferred(state.syncInferredTableKeys, keys), syncPlanGenerated: null };
-    }),
-  setInferredTableChoice: (key, choice) =>
-    set((state) => {
-      const selections = { ...state.syncSelections };
-      const inferred = { ...state.syncInferredTableKeys };
-      if (choice === null) {
-        if (!(key in selections) && !(key in inferred)) return {};
-        delete selections[key];
-        delete inferred[key];
-      } else {
-        selections[key] = choice;
-        inferred[key] = choice;
-      }
-      return { syncSelections: selections, syncInferredTableKeys: inferred, syncPlanGenerated: null };
-    }),
-  restoreSyncInferredTableKeys: (inferred) =>
-    set((state) => {
-      // Only entries whose selection still holds the inferred side.
-      const kept: Record<string, GroundTruth> = {};
-      for (const [key, choice] of Object.entries(inferred)) {
-        if ((choice === 'logical' || choice === 'physical') && state.syncSelections[key] === choice) kept[key] = choice;
-      }
-      return { syncInferredTableKeys: kept };
-    }),
-  clearSyncSelections: () => set({ syncSelections: {}, syncInferredTableKeys: {}, syncPlanGenerated: null }),
+  setDiscrepancyReport: (report, assistant) => set((state) => ({
+    discrepancyReport: report,
+    compareRows: report ? mergeCompareRows(state.compareRows, report, state.domain) : [],
+    ...(assistant ? { compareAssistant: assistant } : {}),
+  })),
+  setDbtRequest: (request) => set({ dbtRequest: request }),
+  setComparePending: (pending) => set({ comparePending: pending }),
   setManifestStale: (stale) => set({ manifestStale: stale }),
-  setSyncPlanGenerated: (info) => set({ syncPlanGenerated: info }),
 
   setCanvasMode: (mode) => set({ canvasMode: mode }),
   setToastMessage: (message, actions) => set({
@@ -676,11 +581,10 @@ export const useEditorStore = create<EditorState & EditorActions>()((set) => ({
         : false,
     // Clear column selection on domain reload
     selectedColumns: [], lastSelectedColumn: null, editingColumn: null,
-    // Clear discrepancy + sync state when switching stages (stage changed)
+    // A stage switch ends the comparison (stage changed)
     ...(state.domain && state.domain.stage !== domain.stage
       ? {
-          discrepancyVisible: false, discrepancyCompareStage: null, discrepancyReport: null,
-          syncMode: false, syncSelections: {}, syncInferredTableKeys: {}, manifestStale: false, syncPlanGenerated: null,
+          ...NO_COMPARISON,
           // Reset canvas mode to pan on stage switch; select mode is short-lived UI intent
           // and shouldn't persist across a stage change (physical is read-only).
           canvasMode: 'pan' as const,

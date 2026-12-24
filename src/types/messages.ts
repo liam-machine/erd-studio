@@ -4,7 +4,7 @@
  * Messages are categorised by direction:
  *   Extension → Webview:  loading, domainLoaded, stageData, existingTables, newRelationshipFiles,
  *                         dbmlEmbeddedTables, discrepancyReport,
- *                         manifestStaleness, syncPlanGenerated, error,
+ *                         manifestStaleness, dbtRequest, error,
  *                         openFeedback, feedbackContext, feedbackAnalysis,
  *                         feedbackSubmitted, revealRelationship, canvasContext,
  *                         revealTable, selectTables, libraryDragStarted, libraryDragReleased,
@@ -43,7 +43,7 @@ import type { DisplaySubjectArea } from './display';
 import type { DiscrepancyReport } from './discrepancy';
 import type { AnnotationColor, Cardinality, DesignTable, Stage } from './semantic';
 import type { ColumnPair } from '@erd-studio/core';
-import type { GroundTruth } from './syncPlan';
+import type { AiAssistantId } from './aiAssistants';
 import type { CanvasGuideStart, GuideActionPayload } from './onboardingGuide';
 import type { CrashFallbackPayload, LayoutFailureDetail, LayoutFallbackRung, WebviewErrorPayload } from './webviewError';
 import type { CanvasLineStyle } from './lineStyle';
@@ -81,6 +81,7 @@ import type {
   OpenFieldsFileMessage,
   AddExistingModelMessage,
   AddExistingModelsMessage,
+  ApplyCompareChangesMessage,
   CanvasContext,
 } from '@erd-studio/core';
 
@@ -114,6 +115,8 @@ export type {
   OpenFieldsFileMessage,
   AddExistingModelMessage,
   AddExistingModelsMessage,
+  ApplyCompareChangesMessage,
+  CompareChangeKind,
   CanvasEditMessage,
   CanvasContext,
   OffDiagramRelationship,
@@ -371,6 +374,8 @@ export interface StageDataMessage {
 export interface DiscrepancyReportMessage {
   type: 'discrepancyReport';
   payload: DiscrepancyReport | null;
+  /** The assistant Compare offers first: the one last used for a request, else one found on this machine. */
+  assistant?: AiAssistantId;
 }
 
 /**
@@ -388,14 +393,15 @@ export interface ManifestStalenessMessage {
 }
 
 /**
- * Sent after the extension writes a .sync-plan.json file.
+ * The answer to `requestDbtChanges`: the request's own text for `to: 'read'`,
+ * else word that it is with the assistant (or on the clipboard). Not sent
+ * when the user called it off or it failed.
  */
-export interface SyncPlanGeneratedMessage {
-  type: 'syncPlanGenerated';
-  payload: {
-    filePath: string;
-    totalActions: number;
-  };
+export interface DbtRequestMessage {
+  type: 'dbtRequest';
+  payload:
+    | { to: 'read'; text: string; changes: number }
+    | { to: 'copy' | AiAssistantId; changes: number };
 }
 
 /**
@@ -538,7 +544,8 @@ export interface CanvasNoticeMessage {
 
 /**
  * Tables, relationships or notes were just removed from the diagram at the
- * user's request: the canvas shows `message` with an Undo button and, when
+ * user's request, or a Compare button just changed the design: the canvas
+ * shows `message` with an Undo button and, when
  * `files` is not 0, Delete File Too… (the removed tables whose files are
  * still in the Table Library). `id` names the removal when a button is
  * pressed. A null payload takes the toast away: the diagram has changed
@@ -782,7 +789,7 @@ export type ExtensionMessage =
   | StageDataMessage
   | DiscrepancyReportMessage
   | ManifestStalenessMessage
-  | SyncPlanGeneratedMessage
+  | DbtRequestMessage
   | RevealRelationshipMessage
   | CanvasContextMessage
   | FilesNotShownMessage
@@ -1529,19 +1536,18 @@ export interface ExportDiagramMessage {
 }
 
 // ---------------------------------------------------------------------------
-// Webview → Extension: Sync reconciliation messages
+// Webview → Extension: Compare messages
 // ---------------------------------------------------------------------------
 
 /**
- * Request the extension to generate a .sync-plan.json file
- * from the user's ground truth selections.
+ * Write the request that asks an AI assistant to change dbt to match the
+ * design for the differences in `keys`, and show it (`read`), copy it
+ * (`copy`), or hand it to an assistant. Answered with `dbtRequest`. ERD
+ * Studio never edits a dbt file itself.
  */
-export interface GenerateSyncPlanMessage {
-  type: 'generateSyncPlan';
-  payload: {
-    /** Map of selection key → ground truth choice. */
-    selections: Record<string, GroundTruth>;
-  };
+export interface RequestDbtChangesMessage {
+  type: 'requestDbtChanges';
+  payload: { keys: string[]; to: 'read' | 'copy' | AiAssistantId };
 }
 
 /**
@@ -1558,13 +1564,6 @@ export interface RunDbtCompileMessage {
  */
 export interface RunDbtParseMessage {
   type: 'runDbtParse';
-}
-
-/**
- * Request the extension to launch Claude Code in a terminal to execute the sync plan.
- */
-export interface LaunchClaudeSyncMessage {
-  type: 'launchClaudeSync';
 }
 
 // ---------------------------------------------------------------------------
@@ -1717,10 +1716,10 @@ export type WebviewMessage =
   | DropShownMessage
   | CanvasPaintedMessage
   | ExportDiagramMessage
-  | GenerateSyncPlanMessage
+  | ApplyCompareChangesMessage
+  | RequestDbtChangesMessage
   | RunDbtCompileMessage
   | RunDbtParseMessage
-  | LaunchClaudeSyncMessage
   | AddAnnotationMessage
   | UpdateAnnotationMessage
   | RemoveAnnotationMessage

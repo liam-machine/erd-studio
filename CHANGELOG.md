@@ -8,6 +8,22 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Added
+
+- **Compare with dbt changes your design for you.** A panel beside the diagram lists what differs. **Add** puts a column or relationship only dbt has into your design, **Add all** takes every one, and **Use** takes dbt's type. Each click is one step, with **Undo**. You can also press **Add** on the column in the diagram, or remove something only your design has.
+- **Compare writes the dbt changes out for your AI assistant.** Tick what dbt should gain, then **Ask Copilot to update dbt**: Copilot Chat opens with the request typed in, naming the files to change, and nothing starts until you press send. Claude Code, Codex, Gemini CLI and Cursor are in the menu beside it, and you can read or copy the request first. ERD Studio still never edits a dbt file.
+
+### Changed
+
+- **Compare uses plain words on the diagram:** "not in dbt", "varchar in dbt" and "only in dbt" instead of stage names, and a column only dbt has is no longer crossed out.
+- **Compare always runs from the Logical tab,** where its changes are made. **Compare with design** on the Physical tab opens your design first.
+
+### Removed
+
+- The full-screen **Sync** window and its **Apply Changes** and **Execute with Claude** buttons. The new panel does both jobs without covering the diagram.
+
 ## 2.0.28 — 2026-12-23
 
 ### Changed

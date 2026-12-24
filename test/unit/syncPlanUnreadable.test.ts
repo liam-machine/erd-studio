@@ -10,6 +10,7 @@
  * `syncPlanLibraryLookups`).
  */
 
+import { canvasSyncPlan } from './helpers/canvasSyncPlan';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -53,14 +54,9 @@ async function cliPlan(root: string, diagram: string): Promise<SyncPlan> {
 }
 
 async function canvasPlan(root: string, diagram: string, truth: GroundTruth): Promise<SyncPlan | string[]> {
-  const { panel, report } = await compare(root, diagram);
+  const { provider, panel, report } = await compare(root, diagram);
   panel._postedMessages.length = 0;
-  await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: allSelections(report, truth) } });
-  const file = path.join(root, '.erd-studio', '.sync-plan.json');
-  if (!fs.existsSync(file)) return errorsOf(panel);
-  const plan = JSON.parse(fs.readFileSync(file, 'utf-8')) as SyncPlan;
-  fs.rmSync(file);
-  return plan;
+  return await canvasSyncPlan(provider, panel, allSelections(report, truth)) ?? errorsOf(panel);
 }
 
 const touches = (plan: SyncPlan): unknown[] => [
