@@ -11,7 +11,7 @@ on the canvas.
 3. Who decides: the fix rules
 4. The loop
 5. Adding dbt relationship tests
-6. Fallback A — the canvas writes a sync plan
+6. Fallback A — the canvas makes the changes
 7. Fallback B — manual comparison
 
 ---
@@ -216,37 +216,28 @@ and `not_null` (also `severity: warn`) in the same change.
 Afterwards run `dbt parse` if dbt is available (ERD Studio also reads the yml directly, so the
 link appears even without dbt), then run the diff again.
 
-## 6. Fallback A — the canvas writes a sync plan
+## 6. Fallback A — the canvas makes the changes
 
-Use this when the helper cannot run. Ask the user to:
+Use this when the helper cannot run. The Compare panel changes the design itself, one click and one
+undo step at a time, and never touches dbt files. Ask the user to:
 
 > 1. Open the domain from the ERD Studio sidebar.
 > 2. On the **Logical** tab, choose **Compare with dbt** in the toolbar's **dbt** menu.
-> 3. In the comparison panel that opens, click **⊕ Sync**.
-> 4. In the window that opens, click **Keep all** in the **Physical** column for each model, and
->    pick the Physical side for any row still waiting (relationships have their own rows). Then
->    click **Apply Changes** at the bottom.
-> 5. Come back here and tell me when it's done. (If VS Code offers **Execute with Claude**, you
->    can skip that — I'll take it from here.)
+> 3. Under **Missing from your design**, click **Add all**.
+> 4. Under **Different type**, click dbt's side of each row to use its type.
+> 5. Under **Missing from dbt**, tell me what is listed. Don't send anything to dbt.
 
-That writes `.erd-studio/.sync-plan.json`. Read it. Its `columns[]`, `relationships[]` and
-`models[]` entries carry an `action` and, for types, `resolvedDataType` — always write
-`resolvedDataType`, never `sourceDataType`/`targetDataType`. The logical-side actions map to the
-edits above:
+Decide each **Missing from dbt** item with the rules in section 3. For one the design should not
+have, ask the user to open its **…** menu and choose **Remove from your design**. Items kept on
+purpose stay listed, which is fine. A whole table dbt has no model for is a question for the user,
+never a removal you suggest.
 
-| Sync-plan action | Same as |
-|---|---|
-| `add-column-to-logical` | `add-column` |
-| `remove-column-from-logical` | `remove-column` |
-| `update-type-in-logical` | `set-type` (write `resolvedDataType`) |
-| `add-relationship-to-logical` | `add-relationship` |
-| `remove-relationship-from-logical` | `remove-relationship` (ask first, section 3) |
-| `update-cardinality-in-logical` | `set-cardinality` (write `targetCardinality`) |
-| `add-to-logical` / `remove-from-logical` | ask first — adding or removing a whole model from the domain |
+If the user would rather you made the edits, ask them to read out the panel's rows and make them
+yourself: **Missing from your design** is `add-column` or `add-relationship`, **Different type** is
+`set-type` with dbt's type, all in section 2.
 
-Apply the same rules from section 3 about who decides. Delete `.erd-studio/.sync-plan.json` when
-you are done, then ask the user to choose **Compare with dbt** again to confirm. Treat the canvas's result as the
-check, up to the same 3 rounds.
+Then ask the user what the panel still lists. Treat its answer as the check, up to the same 3
+rounds. "Your design and dbt match" means you are done.
 
 ## 7. Fallback B — manual comparison
 

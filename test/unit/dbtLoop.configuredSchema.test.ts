@@ -16,6 +16,7 @@
  * its schema.
  */
 
+import { canvasSyncPlan } from './helpers/canvasSyncPlan';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -114,12 +115,16 @@ async function waitFor(panel: Panel, type: string, test: (m: Posted) => boolean 
   return posted(panel).filter((m) => m.type === type && test(m)).at(-1)!;
 }
 
+/** Which provider drives each open canvas. */
+const providers = new WeakMap<Panel, SemanticEditorProvider>();
+
 async function open(root: string, diagram: string): Promise<Panel> {
   const provider = buildProvider(root);
   const file = path.join(root, '.erd-studio', ...diagram.split('/'));
   const document = createMockTextDocument(file, fs.readFileSync(file, 'utf-8'), { persist: true });
   (vscode.workspace.textDocuments as unknown[]).push(document);
   const panel = createMockWebviewPanel();
+  providers.set(panel, provider);
   await provider.resolveCustomTextEditor(
     document as unknown as vscode.TextDocument,
     panel as unknown as vscode.WebviewPanel,
@@ -301,9 +306,7 @@ describe.each([
     // Compare matches it to dbt by name: no "missing" either side.
     const row = report.models.find((m) => m.name === 'stg_raw_refunds');
     expect(row?.status).toBe('matched');
-    await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: allSelections(report, 'physical') } });
-    await waitFor(panel, 'syncPlanGenerated');
-    const plan = JSON.parse(fs.readFileSync(path.join(root, '.erd-studio', '.sync-plan.json'), 'utf-8')) as { modelContext: Record<string, { logicalModelPath: string }> };
+    const plan = (await canvasSyncPlan(providers.get(panel)!, panel, allSelections(report, 'physical')))!;
     // Every table the plan names is where the library has it (the new one under its configured schema on DBML).
     for (const [name, ctx] of Object.entries(plan.modelContext)) {
       expect(ctx.logicalModelPath, name).toBe(`.erd-studio/${fileOf(root, name)}`);

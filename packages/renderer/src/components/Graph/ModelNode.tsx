@@ -18,7 +18,7 @@ import { memo, useCallback, useMemo, useEffect, useRef, useState, type CSSProper
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { TableFlowNode, TableNodeData, ColumnDisplay } from '../../types/graph';
 import type { TableLoadError, TableLoadWarning, Stage } from '@erd-studio/core';
-import type { ColumnDiscrepancy } from '@erd-studio/core';
+import { columnDifferenceKey, type ColumnDiscrepancy } from '@erd-studio/core';
 import type { PhysicalColumnSource, PhysicalProvenance } from '@erd-studio/core';
 import { resolveVisibleColumns } from '../../lib/tableDetail';
 import { useLongPressDrag } from '../../hooks/useLongPressDrag';
@@ -33,7 +33,6 @@ import { useHoverTip } from './HoverTip';
 import { SampleRowsPeek } from './SampleRowsPeek';
 import { metaRows } from '../../lib/metaFormat';
 import { tableFocusRole } from '../../lib/canvasFocus';
-import { STAGE_HEX } from '../../lib/stageColors';
 import { getDataTypeColor } from '../../lib/dataTypeColors';
 import { layerAbbreviation } from '../../lib/layerCues';
 import { headerName } from '../../lib/modelLabels';
@@ -48,6 +47,7 @@ import {
   SCD_TITLE,
   ADDITIVE_BADGE,
   ADDITIVE_TITLE,
+  compareSideName,
 } from '../../lib/badgeLabels';
 import './ModelNode.css';
 
@@ -64,7 +64,7 @@ import './ModelNode.css';
 const GHOST_REASON_TITLE: Record<NonNullable<TableNodeData['ghostReason']>, string> = {
   'not-in-project': 'not found in your dbt project (no .sql/.py/.csv file, no schema .yml entry, no manifest node)',
   'disabled': 'disabled in dbt (enabled: false), so ref() to it does not compile',
-  'missing-in-comparison': 'not present in the stage being compared against',
+  'missing-in-comparison': 'in dbt, not in your design',
 };
 
 /** The viewer's twin: a page outside VS Code cannot know the project uses dbt. */
@@ -402,7 +402,7 @@ function ColumnRow({ column, modelName, readOnly, existingColumnNames, discrepan
   const reorderDragClass = isReorderDragging ? 'model-node__column--reorder-dragging' : '';
   const reorderTargetClass = isReorderTarget ? 'model-node__column--reorder-target' : '';
   const discrepancyClass = discrepancy?.status === 'extra' ? 'model-node__column--disc-extra'
-    : discrepancy?.status === 'type-mismatch' ? 'model-node__column--disc-mismatch'
+    : discrepancy?.status === 'type-mismatch' || discrepancy?.status === 'undeclared' ? 'model-node__column--disc-mismatch'
     : '';
 
   return (
@@ -487,13 +487,13 @@ function ColumnRow({ column, modelName, readOnly, existingColumnNames, discrepan
           autoOpen={true}
         />
       ) : discrepancy?.status === 'type-mismatch' ? (
-        <span className="model-node__col-type model-node__col-type--mismatch" title={`${discrepancySourceStage ?? 'current'}: ${discrepancy.sourceDataType}, ${discrepancyTargetStage ?? 'target'}: ${discrepancy.targetDataType}`}>
-          <span className="model-node__col-type-line" style={{ color: STAGE_HEX[discrepancySourceStage ?? ''] ?? 'inherit' }}>
-            <span className="model-node__col-type-stage">{discrepancySourceStage ?? 'current'}:</span> {discrepancy.sourceDataType}
-          </span>
-          <span className="model-node__col-type-line" style={{ color: STAGE_HEX[discrepancyTargetStage ?? ''] ?? 'inherit' }}>
-            <span className="model-node__col-type-stage">{discrepancyTargetStage ?? 'target'}:</span> {discrepancy.targetDataType}
-          </span>
+        <span
+          className="model-node__col-type model-node__col-type--mismatch"
+          title={`${discrepancy.sourceDataType} in ${compareSideName(discrepancySourceStage)}, ${discrepancy.targetDataType} in ${compareSideName(discrepancyTargetStage)}`}
+          onDoubleClick={!readOnly ? handleDoubleClickType : undefined}
+        >
+          <span className="model-node__col-type-line">{discrepancy.sourceDataType}</span>
+          <span className="model-node__col-type-line model-node__col-type-line--other">{discrepancy.targetDataType} in {compareSideName(discrepancyTargetStage)}</span>
         </span>
       ) : (
         <span
@@ -509,7 +509,13 @@ function ColumnRow({ column, modelName, readOnly, existingColumnNames, discrepan
         <span className="model-node__col-edit-error">{editError}</span>
       )}
       {discrepancy?.status === 'extra' && (
-        <span className="model-node__col-disc-badge model-node__col-disc-badge--extra" title={`Only in ${discrepancySourceStage ?? 'this stage'}`}>only here</span>
+        <span className="model-node__col-disc-badge model-node__col-disc-badge--extra" title={`Only in ${compareSideName(discrepancySourceStage)}`}>not in {compareSideName(discrepancyTargetStage)}</span>
+      )}
+      {discrepancy?.status === 'undeclared' && !discrepancy.targetDataType && (
+        <span className="model-node__col-disc-badge model-node__col-disc-badge--extra">no type in {compareSideName(discrepancyTargetStage)}</span>
+      )}
+      {discrepancy?.status === 'undeclared' && !discrepancy.sourceDataType && (
+        <span className="model-node__col-disc-badge model-node__col-disc-badge--extra">{discrepancy.targetDataType} in {compareSideName(discrepancyTargetStage)}</span>
       )}
       {column.scdType != null && SCD_BADGE[column.scdType] && (
         <span
@@ -689,7 +695,7 @@ function TableNodeComponent({ id, data, selected }: NodeProps<TableFlowNode>) {
     ghostReason
       ? `${title} \u2014 ${(viewer ? GHOST_REASON_TITLE_NEUTRAL : GHOST_REASON_TITLE)[ghostReason]}`
       : isDiscExtra
-        ? `${title} \u2014 only in ${discrepancySourceStage ?? 'this stage'}, not in ${discrepancyTargetStage ?? 'the stage being compared'}`
+        ? `${title} \u2014 only in ${compareSideName(discrepancySourceStage)}, not in ${compareSideName(discrepancyTargetStage)}`
         : title,
     modelMeta,
   );
@@ -870,19 +876,32 @@ function TableNodeComponent({ id, data, selected }: NodeProps<TableFlowNode>) {
           <>
             <div
               className="model-node__separator model-node__separator--disc"
-              title={`Below this line: columns ${discrepancyTargetStage ?? 'the compared stage'} has and ${discrepancySourceStage ?? 'this stage'} does not`}
+              title={`Below this line: columns ${compareSideName(discrepancyTargetStage)} has and ${compareSideName(discrepancySourceStage)} does not`}
             >
-              <span className="model-node__separator-label model-node__separator-label--missing">only in {discrepancyTargetStage ?? 'comparison'}</span>
+              <span className="model-node__separator-label model-node__separator-label--missing">only in {compareSideName(discrepancyTargetStage)}</span>
             </div>
             {missingColumns.map((cd) => (
               <div
                 key={`ghost-${cd.name}`}
                 className="model-node__column model-node__column--disc-missing nodrag"
-                title={`${cd.name} is in ${discrepancyTargetStage ?? 'the compared stage'} but not in ${discrepancySourceStage ?? 'this stage'}`}
+                title={`${cd.name} is in ${compareSideName(discrepancyTargetStage)} but not in ${compareSideName(discrepancySourceStage)}`}
               >
                 <span className="model-node__col-name">{cd.name}</span>
                 <span className="model-node__col-type" style={cd.targetDataType ? ({ '--model-node-type-color': getDataTypeColor(cd.targetDataType) } as CSSProperties) : undefined}>{cd.targetDataType ?? ''}</span>
-                <span className="model-node__col-disc-badge model-node__col-disc-badge--missing">{discrepancyTargetStage ?? 'target'} only</span>
+                {!viewer && !readOnly && !loadError && discrepancy?.status === 'matched' && (
+                  <button
+                    type="button"
+                    className="model-node__col-disc-add"
+                    aria-label={`Add ${cd.name} to your design`}
+                    title="Add this column to your design"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      send({ type: 'applyCompareChanges', payload: { kind: 'take', keys: [columnDifferenceKey(modelName, cd.name)] } });
+                    }}
+                  >
+                    Add
+                  </button>
+                )}
               </div>
             ))}
           </>
@@ -922,8 +941,8 @@ function TableNodeComponent({ id, data, selected }: NodeProps<TableFlowNode>) {
             {discrepancy && discrepancy.columns.length > 0 && (() => {
               const issues = discrepancy.columns.filter((c) => c.status !== 'matched').length;
               return issues > 0 ? (
-                <span className="model-node__footer-disc" title={`${issues} column discrepanc${issues === 1 ? 'y' : 'ies'}`}>
-                  {' '}&middot; {issues} diff{issues !== 1 ? 's' : ''}
+                <span className="model-node__footer-disc" title={`${issues} column${issues === 1 ? ' differs' : 's differ'} from ${compareSideName(discrepancyTargetStage)}`}>
+                  {' '}&middot; {issues} difference{issues !== 1 ? 's' : ''}
                 </span>
               ) : null;
             })()}

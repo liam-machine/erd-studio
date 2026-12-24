@@ -394,6 +394,19 @@ export interface CanvasContext {
   fieldsFileHasMistake?: boolean;
 }
 
+/** What a Compare button does to the design: take what dbt has (Add, Use), or drop what only the design has. */
+export type CompareChangeKind = 'take' | 'remove';
+
+/**
+ * Change the design from Compare, at once: every difference in `keys` as one
+ * edit and one undo step. A column's key is `columnDifferenceKey`. Only from
+ * the logical stage.
+ */
+export interface ApplyCompareChangesMessage {
+  type: 'applyCompareChanges';
+  payload: { kind: CompareChangeKind; keys: string[] };
+}
+
 /** Union of every edit message the canvas components can post to their host. */
 export type CanvasEditMessage =
   | AddColumnMessage
@@ -418,4 +431,5 @@ export type CanvasEditMessage =
   | OpenModelFileMessage
   | OpenFieldsFileMessage
   | AddExistingModelMessage
-  | AddExistingModelsMessage;
+  | AddExistingModelsMessage
+  | ApplyCompareChangesMessage;

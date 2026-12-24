@@ -65,9 +65,8 @@ import { EmbeddedTablesBanner } from './components/Canvas/EmbeddedTablesBanner';
 import { FilesNotShownBanner } from './components/Canvas/FilesNotShownBanner';
 import { EmptyCanvas } from './components/EmptyCanvas/EmptyCanvas';
 import { DragHint } from './components/Canvas/DragHint';
-import { DiscrepancyPanel } from './components/DiscrepancyPanel/DiscrepancyPanel';
+import { ComparePanel } from './components/ComparePanel/ComparePanel';
 import { FeedbackDialog } from './components/FeedbackDialog/FeedbackDialog';
-import { SyncMergeModal } from './components/SyncMergeModal/SyncMergeModal';
 import { ReconnectOverlay } from './components/ReconnectOverlay/ReconnectOverlay';
 import { LoadingScreen } from './components/LoadingScreen/LoadingScreen';
 import { nextHostLoading, type HostLoading } from './lib/hostLoading';
@@ -317,7 +316,6 @@ function EditorCanvas() {
   const discrepancyReport = useEditorStore((s) => s.discrepancyReport);
   const discrepancyVisible = useEditorStore((s) => s.discrepancyVisible);
   const setManifestStale = useEditorStore((s) => s.setManifestStale);
-  const setSyncPlanGenerated = useEditorStore((s) => s.setSyncPlanGenerated);
 
   // The host's `loading` answer (the table count it carries, whether it is
   // reading the dbt project's files first, the step a slow open is on) until
@@ -400,13 +398,13 @@ function EditorCanvas() {
           useEditorStore.getState().setEmbeddedTables(true);
           break;
         case 'discrepancyReport':
-          setDiscrepancyReport(msg.payload);
+          setDiscrepancyReport(msg.payload, msg.assistant);
           break;
         case 'manifestStaleness':
           setManifestStale(msg.payload.isStale);
           break;
-        case 'syncPlanGenerated':
-          setSyncPlanGenerated(msg.payload);
+        case 'dbtRequest':
+          useEditorStore.getState().setDbtRequest(msg.payload);
           break;
         case 'error':
           setHostLoading(null);
@@ -511,7 +509,7 @@ function EditorCanvas() {
           break;
       }
     },
-    [setError, setDiscrepancyReport, setManifestStale, setSyncPlanGenerated, libraryDragStarted, libraryDragEnded, libraryDragReleased, vscode],
+    [setError, setDiscrepancyReport, setManifestStale, libraryDragStarted, libraryDragEnded, libraryDragReleased, vscode],
   );
 
   useMessageBus(onMessage, /* sendReadyOnMount */ true);
@@ -1151,6 +1149,10 @@ function EditorCanvas() {
         </AreaErrorBoundary>
         <ZoomControls />
         <StatusBar />
+        {/* Before the detail panel, which lies over it on a canvas too narrow for both. */}
+        <AreaErrorBoundary area="compare">
+          <ComparePanel />
+        </AreaErrorBoundary>
         <AreaErrorBoundary area="detailPanel">
           <DetailPanel />
         </AreaErrorBoundary>
@@ -1207,14 +1209,6 @@ function EditorCanvas() {
 
       {/* Edge context menu (F401) */}
       {contextMenu && <AreaErrorBoundary area="dialogs"><ContextMenu /></AreaErrorBoundary>}
-
-      <AreaErrorBoundary area="compare">
-        {/* Discrepancy summary panel (bottom-right, avoids legend overlap) */}
-        <DiscrepancyPanel />
-
-        {/* Sync merge modal — full-screen takeover when sync mode is active */}
-        <SyncMergeModal />
-      </AreaErrorBoundary>
 
       {/* Legend panel (bottom-left) */}
       <Legend shortcuts={shortcuts} />

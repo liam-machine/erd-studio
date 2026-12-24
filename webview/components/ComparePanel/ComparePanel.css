@@ -1,0 +1,531 @@
+/**
+ * ComparePanel styles: a tall glass sheet down the right edge, in the same
+ * material and place as the table properties panel, so the diagram stays in
+ * sight beside it. A React Flow Panel outside the viewport, so it may blur
+ * what is behind it. Glass tokens only (packages/renderer/src/styles/theme.css).
+ */
+
+.compare-panel {
+  box-sizing: border-box;
+  width: min(372px, calc(100vw - 2 * var(--shell-inset)));
+  max-width: 372px;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: var(--leading-normal);
+}
+
+/* Under the corner actions, down to the bottom margin (as the detail panel). */
+.react-flow__panel.compare-panel {
+  top: calc(var(--shell-corner-height) + var(--shell-gap));
+  bottom: 0;
+}
+
+/* Not wide enough for the stage tabs, with the pill beside them, and this
+   panel in one row: it starts under them. */
+@media (max-width: 1460px) {
+  .react-flow__panel.compare-panel {
+    top: calc(2 * var(--shell-corner-height) + 2 * var(--shell-gap));
+  }
+}
+
+.react-flow__panel.compare-panel--matched {
+  bottom: auto;
+}
+
+/* While the Detail Panel is open (340px wide) on a canvas wide enough for
+   both (BESIDE_DETAIL_MIN_FLOW_PX), sit left of it: its width + its 15px
+   panel margin + a 12px gap. Keep in step with DETAIL_PANEL_WIDTH_PX /
+   PANEL_MARGIN_PX / COMPARE_PANEL_GAP_PX (test/unit/fitViewPadding.test.ts checks). */
+.react-flow__panel.compare-panel--beside-detail {
+  margin-right: calc(340px + 15px + 12px);
+}
+
+.compare-panel__frame {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--glass-surface-3);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  backdrop-filter: var(--glass-backdrop);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--glass-elevation-3);
+}
+
+/* The minimap would lie under the panel; the toast moves left of it, and may
+   use the room the minimap leaves. */
+.editor-canvas:has(.compare-panel) .erd-minimap {
+  display: none;
+}
+
+.editor-canvas:has(.compare-panel) .toast {
+  right: calc(var(--shell-inset) + 372px + var(--shell-gap));
+  bottom: calc(var(--shell-inset) + var(--shell-control-size) + var(--shell-gap));
+  max-width: min(400px, calc(100vw - 372px - 3 * var(--shell-inset)));
+}
+
+.editor-canvas:has(.compare-panel--beside-detail) .toast {
+  right: calc(340px + 12px + 372px + var(--shell-inset) + var(--shell-gap));
+}
+
+/* No room beside it: above the footer's button instead. */
+@media (max-width: 719px) {
+  .editor-canvas:has(.compare-panel) .toast {
+    right: calc(2 * var(--shell-inset));
+    bottom: 120px;
+    max-width: calc(100vw - 4 * var(--shell-inset));
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Header
+   --------------------------------------------------------------------------- */
+
+.compare-panel__header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 48px;
+  padding: 0 var(--space-5) 0 var(--space-7);
+  border-bottom: 1px solid var(--glass-divider);
+}
+
+.compare-panel__icon + .compare-panel__title {
+  margin-left: calc(-1 * var(--space-2));
+}
+
+.compare-panel__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+/* ---------------------------------------------------------------------------
+   Buttons
+   --------------------------------------------------------------------------- */
+
+.compare-panel button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.compare-panel button:disabled {
+  cursor: default;
+}
+
+.compare-panel button:focus-visible,
+.compare-panel input:focus-visible,
+.compare-panel__request:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
+}
+
+.compare-panel__button {
+  flex: none;
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  background: var(--control-fill);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.compare-panel__button:hover:not(:disabled) {
+  background: var(--control-fill-hover);
+}
+
+.compare-panel__button:disabled {
+  opacity: 0.55;
+}
+
+.compare-panel__button--primary {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.compare-panel__button--primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.compare-panel__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.compare-panel__icon:hover,
+.compare-panel__icon[aria-expanded='true'] {
+  background: var(--control-fill-hover);
+  color: var(--text-primary);
+}
+
+/* ---------------------------------------------------------------------------
+   Notes above the list
+   --------------------------------------------------------------------------- */
+
+.compare-panel__stale {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5) var(--space-4) var(--space-7);
+  border-bottom: 1px solid var(--glass-divider);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.compare-panel__unread {
+  margin: var(--space-5) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------------------
+   The list
+   --------------------------------------------------------------------------- */
+
+.compare-panel__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-5) var(--space-6) var(--space-7);
+  scrollbar-width: thin;
+  scrollbar-color: var(--glass-scrollbar) transparent;
+}
+
+.compare-panel__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 32px;
+  margin-top: var(--space-6);
+}
+
+.compare-panel__section-head h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.compare-panel__count {
+  margin-left: var(--space-3);
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+}
+
+.compare-panel__table {
+  display: block;
+  max-width: 100%;
+  margin-top: var(--space-3);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-panel__table:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.compare-panel__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 30px;
+}
+
+.compare-panel__tick {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.compare-panel__tick input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.compare-panel__name,
+.compare-panel__detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name keeps its room; the dim text beside it gives way first. */
+.compare-panel__name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.compare-panel__detail {
+  flex: 1 1000 0;
+  min-width: 48px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.compare-panel__note {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.compare-panel__note--done {
+  padding-right: var(--space-3);
+  color: var(--stage-physical);
+}
+
+/* ---------------------------------------------------------------------------
+   Two sides of one difference
+   --------------------------------------------------------------------------- */
+
+.compare-panel__choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 var(--space-3);
+  border: 0;
+}
+
+.compare-panel__choice legend {
+  max-width: 100%;
+  padding: var(--space-2) 0 var(--space-3);
+}
+
+.compare-panel__side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: 34px;
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: var(--glass-well);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.compare-panel__side:hover:not(:disabled) {
+  background: var(--control-fill-hover);
+}
+
+.compare-panel__side--on {
+  border-color: var(--focus-border);
+}
+
+.compare-panel__side-who {
+  flex: none;
+  width: 74px;
+  color: var(--text-secondary);
+}
+
+.compare-panel__side-what {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.compare-panel__side-act {
+  flex: none;
+  font-weight: var(--weight-semibold);
+}
+
+.compare-panel__side--on .compare-panel__side-act {
+  color: var(--stage-physical);
+}
+
+/* ---------------------------------------------------------------------------
+   Footer: hand the ticked rows to an assistant
+   --------------------------------------------------------------------------- */
+
+.compare-panel__footer {
+  position: relative;
+  flex: none;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+  border-top: 1px solid var(--glass-divider);
+}
+
+.compare-panel__split {
+  display: flex;
+  gap: 1px;
+}
+
+.compare-panel__send {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 var(--space-6);
+  border: 0;
+  border-radius: 17px 0 0 17px;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.compare-panel__send--menu {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  padding: 0;
+  border-radius: 0 17px 17px 0;
+}
+
+.compare-panel__send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.compare-panel__send:disabled {
+  opacity: 0.55;
+}
+
+.compare-panel__hint,
+.compare-panel__sent p {
+  margin: var(--space-3) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.compare-panel__sent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+/* ---------------------------------------------------------------------------
+   Menus
+   --------------------------------------------------------------------------- */
+
+.compare-panel__menu {
+  position: absolute;
+  right: var(--space-5);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: var(--space-2);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  /* Over the panel's own text: solid, not glass. */
+  background: var(--glass-surface-solid);
+  box-shadow: var(--glass-elevation-3);
+}
+
+.compare-panel__menu--send {
+  right: var(--space-6);
+  bottom: calc(100% - var(--space-3));
+  width: 280px;
+}
+
+.compare-panel__menu-head {
+  padding: var(--space-2) var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.compare-panel__menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.compare-panel__menu-item:hover:not(:disabled) {
+  background: var(--control-fill-hover);
+}
+
+.compare-panel__menu-item:disabled {
+  opacity: 0.55;
+}
+
+.compare-panel__menu-check {
+  display: inline-flex;
+  width: 14px;
+}
+
+.compare-panel__menu-how {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+
+.compare-panel__menu-line {
+  height: 1px;
+  margin: var(--space-2) var(--space-4);
+  background: var(--glass-divider);
+}
+
+/* ---------------------------------------------------------------------------
+   The other two views
+   --------------------------------------------------------------------------- */
+
+.compare-panel__request {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-7);
+  background: var(--glass-well);
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.compare-panel__matched {
+  padding: var(--space-5) var(--space-7) var(--space-6);
+}
+
+.compare-panel__matched p {
+  margin: 0 0 var(--space-5);
+  color: var(--text-secondary);
+}

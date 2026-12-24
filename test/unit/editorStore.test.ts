@@ -60,16 +60,22 @@ const edgeData: FkEdgeData = {
 
 const state = () => useEditorStore.getState();
 
-/** Put the store into a fully-populated discrepancy + sync session. */
-function startSyncSession() {
+/** A comparison on screen, with a request already handed over. */
+function startComparison() {
   const s = state();
   s.setDiscrepancyVisible(true);
   s.setDiscrepancyCompareStage('physical');
   s.setDiscrepancyReport(report);
-  s.setSyncMode(true);
-  s.setSyncSelection('model:dim_customer', 'logical');
   s.setManifestStale(true);
-  s.setSyncPlanGenerated({ filePath: '.erd-studio/.sync-plan.json', totalActions: 2 });
+  s.setDbtRequest({ to: 'copilot', changes: 2 });
+}
+
+/** Nothing of a comparison is left. */
+function expectNoComparison() {
+  expect(state()).toMatchObject({
+    discrepancyVisible: false, discrepancyCompareStage: null, discrepancyReport: null,
+    compareRows: [], dbtRequest: null, manifestStale: false,
+  });
 }
 
 beforeEach(() => {
@@ -81,28 +87,22 @@ afterEach(() => {
 });
 
 describe('editorStore domain lifecycle', () => {
-  it('a stage switch clears discrepancy, sync state and the canvas mode', () => {
+  it('a stage switch ends the comparison and clears the canvas mode', () => {
     state().setDomain(subjectArea('logical'));
-    startSyncSession();
+    startComparison();
     state().setCanvasMode('select');
 
     state().setDomain(subjectArea('physical'));
 
     const s = state();
     expect(s.domain?.stage).toBe('physical');
-    expect(s.discrepancyVisible).toBe(false);
-    expect(s.discrepancyCompareStage).toBeNull();
-    expect(s.discrepancyReport).toBeNull();
-    expect(s.syncMode).toBe(false);
-    expect(s.syncSelections).toEqual({});
-    expect(s.manifestStale).toBe(false);
-    expect(s.syncPlanGenerated).toBeNull();
+    expectNoComparison();
     expect(s.canvasMode).toBe('pan');
   });
 
   it('a same-stage reload keeps discrepancy state and the canvas mode', () => {
     state().setDomain(subjectArea('logical'));
-    startSyncSession();
+    startComparison();
     state().setCanvasMode('select');
 
     state().setDomain(subjectArea('logical', { description: 'reloaded' }));
@@ -111,8 +111,7 @@ describe('editorStore domain lifecycle', () => {
     expect(s.domain?.description).toBe('reloaded');
     expect(s.discrepancyVisible).toBe(true);
     expect(s.discrepancyReport).toBe(report);
-    expect(s.syncMode).toBe(true);
-    expect(s.syncSelections).toEqual({ 'model:dim_customer': 'logical' });
+    expect(s.dbtRequest).toEqual({ to: 'copilot', changes: 2 });
     expect(s.canvasMode).toBe('select');
   });
 
@@ -254,41 +253,47 @@ describe('editorStore FK dialog', () => {
   });
 });
 
-describe('editorStore discrepancy and sync', () => {
-  it('hiding the overlay clears sync state; showing it does not', () => {
-    startSyncSession();
+describe('editorStore comparison', () => {
+  const withColumn = (status: 'missing' | 'matched') => ({
+    ...report,
+    models: [{ name: 'dim_customer', status: 'matched', columns: [{ name: 'email', status, targetDataType: 'string' }] }],
+  }) as unknown as DiscrepancyReport;
+
+  it('hiding the comparison leaves nothing of it; showing it again changes nothing', () => {
+    startComparison();
     state().setDiscrepancyVisible(true);
-    expect(state().syncMode).toBe(true);
-    expect(state().syncSelections).toEqual({ 'model:dim_customer': 'logical' });
+    expect(state().discrepancyReport).toBe(report);
+    expect(state().dbtRequest).toEqual({ to: 'copilot', changes: 2 });
 
     state().setDiscrepancyVisible(false);
-    const s = state();
-    expect(s.discrepancyVisible).toBe(false);
-    expect(s.syncMode).toBe(false);
-    expect(s.syncSelections).toEqual({});
-    expect(s.manifestStale).toBe(false);
-    expect(s.syncPlanGenerated).toBeNull();
-    // The report itself is owned by the extension and stays until replaced.
-    expect(s.discrepancyReport).toBe(report);
+    expectNoComparison();
   });
 
-  it('entering sync mode discards a previously generated plan', () => {
-    state().setSyncPlanGenerated({ filePath: 'p', totalActions: 1 });
-    state().setSyncMode(true);
-    expect(state().syncPlanGenerated).toBeNull();
-    expect(state().syncMode).toBe(true);
-  });
+  it('a row settled by the design stays, saying so, until the comparison ends', () => {
+    const design = (columns: string[]) => ({
+      ...subjectArea('logical'),
+      models: [{ name: 'dim_customer', columns: columns.map((name) => ({ name, dataType: 'string' })) }],
+    }) as unknown as DisplaySubjectArea;
+    state().setDomain(design([]));
+    state().setDiscrepancyVisible(true);
+    state().setDiscrepancyReport(withColumn('missing'), 'codex');
+    expect(state().compareAssistant).toBe('codex');
+    expect(state().compareRows.map((r) => [r.key, r.settled])).toEqual([['col:dim_customer:email', undefined]]);
 
-  it('bulk and single selections merge; clearSyncSelections drops them and the plan', () => {
-    const s = state();
-    s.setSyncSelectionBulk(['a', 'b', 'c'], 'physical');
-    s.setSyncSelection('b', 'logical');
-    expect(state().syncSelections).toEqual({ a: 'physical', b: 'logical', c: 'physical' });
+    state().setDomain(design(['email']));
+    state().setDiscrepancyReport(withColumn('matched'));
+    expect(state().compareRows.map((r) => [r.key, r.settled])).toEqual([['col:dim_customer:email', 'Added']]);
+    expect(state().compareAssistant).toBe('codex');
 
-    s.setSyncPlanGenerated({ filePath: 'p', totalActions: 3 });
-    s.clearSyncSelections();
-    expect(state().syncSelections).toEqual({});
-    expect(state().syncPlanGenerated).toBeNull();
+    // Undo: the same row, open again.
+    state().setDomain(design([]));
+    state().setDiscrepancyReport(withColumn('missing'));
+    expect(state().compareRows.map((r) => [r.key, r.settled])).toEqual([['col:dim_customer:email', undefined]]);
+
+    state().setDiscrepancyVisible(false);
+    state().setDiscrepancyVisible(true);
+    state().setDiscrepancyReport(withColumn('matched'));
+    expect(state().compareRows).toEqual([]);
   });
 });
 
@@ -297,31 +302,24 @@ describe('editorStore logical-only mode (no dbt project)', () => {
     expect(state().logicalOnly).toBe(false);
   });
 
-  it('turning it on drops Diff, the report and every piece of sync state', () => {
+  it('turning it on ends the comparison', () => {
     state().setDomain(subjectArea('logical'));
-    startSyncSession();
+    startComparison();
 
     state().setLogicalOnly(true);
 
     const s = state();
     expect(s.logicalOnly).toBe(true);
-    expect(s.discrepancyVisible).toBe(false);
-    expect(s.discrepancyCompareStage).toBeNull();
-    expect(s.discrepancyReport).toBeNull();
-    expect(s.syncMode).toBe(false);
-    expect(s.syncSelections).toEqual({});
-    expect(s.manifestStale).toBe(false);
-    expect(s.syncPlanGenerated).toBeNull();
+    expectNoComparison();
   });
 
   it('turning it off touches nothing else', () => {
     state().setLogicalOnly(true);
-    startSyncSession();
+    startComparison();
     state().setLogicalOnly(false);
     const s = state();
     expect(s.logicalOnly).toBe(false);
     expect(s.discrepancyVisible).toBe(true);
-    expect(s.syncMode).toBe(true);
   });
 
   it('setDomain leaves it alone (it also runs locally after a drag)', () => {

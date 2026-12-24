@@ -678,11 +678,6 @@
   background: color-mix(in srgb, var(--discrepancy-extra) 12%, transparent);
 }
 
-.legend__swatch--mismatch {
-  border-left-color: var(--discrepancy-mismatch);
-  background: color-mix(in srgb, var(--discrepancy-mismatch) 12%, transparent);
-}
-
 .legend__swatch--missing {
   border-left-color: var(--stage-ghost);
   background: var(--glass-tint-ghost);

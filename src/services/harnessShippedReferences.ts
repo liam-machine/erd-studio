@@ -37,6 +37,7 @@ export const SHIPPED_SETUP_REFERENCE_HASHES: Readonly<Record<string, readonly st
     '8731c782830541ff', 'a328ac92ba00de5b', 'b69c40cea41431ae', 'bcb876b3cb4b8643',
     'bdd6f7d3bad5d45e', 'bf76fcb2b486ff6d', 'd13a223fb2500ae2', 'd53f768d9b35c589',
     'daa2956f7eb81dce', 'fd8e6ad69bc4d999', 'd701d1dc94bd9a74', 'cc1a607151b9084d',
+    '5477ed30c9d3d80c',
   ],
   'references/without-dbt.md': [
     '072b0cb4409383d6', '08b24e1f84dac86d', '1da4b0384298b129', '784d60e87f158d95',

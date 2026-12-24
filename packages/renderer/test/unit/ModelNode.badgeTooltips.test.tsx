@@ -130,7 +130,7 @@ describe('TableNode comparison markers', () => {
     targetDataType: 'boolean',
   };
 
-  it('says what a struck-through ghost row means, naming both stages', () => {
+  it('says what a dbt-only row means, naming both sides', () => {
     const { container } = renderNode({
       stage: 'logical',
       isExpanded: true,
@@ -141,8 +141,18 @@ describe('TableNode comparison markers', () => {
 
     const row = container.querySelector('.model-node__column--disc-missing')!;
     expect(row.getAttribute('title')).toBe(
-      'churn_flag is in physical but not in logical',
+      'churn_flag is in dbt but not in your design',
     );
+  });
+
+  it('a dbt-only row has an Add button, only where the design can be edited', () => {
+    const extra = {
+      stage: 'logical' as const, isExpanded: true, discrepancySourceStage: 'logical' as const, discrepancyTargetStage: 'physical' as const,
+      discrepancy: { name: 'dim_customer', status: 'matched' as const, columns: [missing] },
+    };
+    const add = (c: HTMLElement) => c.querySelector('.model-node__col-disc-add');
+    expect(add(renderNode(extra).container)!.getAttribute('aria-label')).toBe('Add churn_flag to your design');
+    expect(add(renderNode({ ...extra, readOnly: true }).container)).toBeNull();
   });
 
   it('labels the separator above those rows', () => {
@@ -155,7 +165,7 @@ describe('TableNode comparison markers', () => {
     });
 
     const sep = container.querySelector('.model-node__separator--disc')!;
-    expect(sep.getAttribute('title')).toContain('physical has and logical does not');
+    expect(sep.getAttribute('title')).toContain('dbt has and your design does not');
   });
 
   it('explains the amber ring, which previously said nothing on hover', () => {
@@ -168,7 +178,7 @@ describe('TableNode comparison markers', () => {
 
     expect(container.querySelector('.model-node')!.className).toContain('model-node--disc-extra');
     expect(container.querySelector('.model-node__name')!.getAttribute('aria-label')).toBe(
-      'dim_customer \u2014 only in logical, not in physical',
+      'dim_customer \u2014 only in your design, not in dbt',
     );
   });
 

@@ -248,22 +248,25 @@ describe('an edit on a diagram git left in conflict (#151)', () => {
     expect(error).not.toHaveBeenCalledWith('addFromDbtFailed');
   });
 
-  it('the sync plan (physical stage) refuses and writes no plan file', async () => {
+  it('Compare\'s buttons refuse, and write no plan file', async () => {
     // The fixture ships a plan; start without one so a write would show.
     const planFile = path.join(root, '.erd-studio', '.sync-plan.json');
     fs.rmSync(planFile, { force: true });
     let report: any;
     const { doc, panel, before } = await openThenConflict(root, conflictPositions, async (p) => {
-      await p._simulateMessage({ type: 'switchStage', payload: { stage: 'physical', requestId: 1 } });
-      await p._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'logical' } });
+      await p._simulateMessage({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
       report = posted(p).filter((m) => m.type === 'discrepancyReport').at(-1)?.payload;
       expect(report).toBeTruthy();
     });
 
-    await panel._simulateMessage({ type: 'generateSyncPlan', payload: { selections: allSelections(report, 'logical') } });
-
+    const keys = Object.keys(allSelections(report, 'logical'));
+    await panel._simulateMessage({ type: 'requestDbtChanges', payload: { keys, to: 'claude' } });
     expectRefused(panel, doc, before);
-    expect(posted(panel).some((m) => m.type === 'syncPlanGenerated')).toBe(false);
+    expect(posted(panel).some((m) => m.type === 'dbtRequest')).toBe(false);
+
+    panel._postedMessages.length = 0;
+    await panel._simulateMessage({ type: 'applyCompareChanges', payload: { kind: 'take', keys } });
+    expectRefused(panel, doc, before);
     expect(fs.existsSync(planFile)).toBe(false);
   });
 

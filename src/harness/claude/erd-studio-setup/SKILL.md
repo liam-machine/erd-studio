@@ -481,9 +481,9 @@ changes in the logical model; never rename a model; never edit dbt files.
   - another business area: run `/erd-studio-setup` again (safe — existing models are kept, the
     saved approach reused), or draft it with **Import from dbt…** and run this again to enrich it;
   - after changing dbt, run `dbt parse` and choose **Compare with dbt** in the canvas's **dbt** menu;
-  - future logical ↔ dbt changes can go through the canvas: **dbt** → **Compare with dbt** → **⊕ Sync** → **Apply
-    Changes** writes a sync plan the schema skill's SYNC.md guide carries out (with a target
-    design, backlog items are listed too and kept, being marked intentional).
+  - later differences can go through the canvas: **dbt** → **Compare with dbt** adds what dbt has to
+    the design in one click, and writes the dbt changes out as a request for their assistant (with a
+    target design, backlog items are listed too: untick those, or leave them until they are due).
 - If the inventory hinted at connections dbt does not test yet (a `<thing>_id` column pointing
   at a model with that key, e.g. `fct_order.customer_id → dim_customer`), offer once: "Adding
   `relationships` tests to your dbt yml would make them appear in both views. Want me to do that?"
