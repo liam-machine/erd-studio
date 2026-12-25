@@ -2178,6 +2178,16 @@ when the warning is turned off; these say whether it got someone out:
 - `projectPathOpenSettings` (feature) — the warning's settings button was pressed (any scope).
 - `projectPathWarnOff` (feature) — **Don't Warn Again** was pressed. Offered only for an absolute path in User settings; it holds on that computer until the value changes.
 
+What Compare with dbt leads to (added after 2.0.29). 2.0.29's Compare panel
+changes the design itself, and on 2.0.29 those edits count under no edit key: a day
+with `compare` and no edit key may still hold a design edit. From the release
+after it, each accepted press also counts `editColumn`, whatever it changed (a
+column, a type or a relationship), so it is a design edit in every figure that
+reads the `edit*` keys. `syncPlan` changed meaning in 2.0.29: a request for dbt
+handed to an assistant or copied, no longer a plan file written.
+
+- `compareApplied` (feature) — a change made from Compare was saved to the design (Add, Add all, Use or Remove, or Add on the diagram): one per press, never how many or which. Read it over the installs with `compare`, beside `syncPlan`: with neither, they looked and left. An `editColumn` with no `compareApplied` on a day with `compare` can be an ordinary column edit or a refused press; a failure of ours also counts `handlerFailedCompare`.
+
 **Which step held a slow open** (added after 2.0.12, #371). `canvasLoad*`
 says how long the day's slowest open took, not where the time went: an
 install on 2.0.11 recorded `canvasLoadOver20s` with an ordinary YAML project

@@ -8,6 +8,12 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- Anonymous usage counts now include changes you make to your design from **Compare with dbt**: that a change was saved, never what it was.
+
 ## 2.0.29 — 2026-12-24
 
 ### Added

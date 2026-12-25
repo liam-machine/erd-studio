@@ -1032,6 +1032,10 @@ const FEATURES = [
   // opened the settings that hold it, or turned the warning off on this computer.
   'projectPathOpenSettings',
   'projectPathWarnOff',
+  // A change made to the design from the Compare panel was saved (its Add, Add
+  // all, Use and Remove buttons, and Add on the diagram): one per press, beside
+  // the editColumn every accepted press counts. Never what was changed.
+  'compareApplied',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */
