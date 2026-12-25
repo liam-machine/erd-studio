@@ -234,6 +234,8 @@ describe('classifyOutsideChange: the rule', () => {
       'hostHeldBySelectors', 'hostHeldByWatcher', 'hostHeldBySidePanel', 'hostHeldByOther', 'hostHeldUnclear',
       // #463: what the user did with the projectPath warning.
       'projectPathOpenSettings', 'projectPathWarnOff',
+      // A change made from the Compare panel was saved.
+      'compareApplied',
     ]);
     // The total stays where it was, and is still a 1.x key.
     expect(FEATURES.indexOf('domainCreatedExternal')).toBeLessThan(FEATURES.indexOf('heartbeatProvisional'));

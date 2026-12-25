@@ -1131,6 +1131,8 @@ const EDIT_FEATURES: Partial<Record<string, TelemetryFeature>> = {
   toggleColumnKey: 'editKey',
   removeColumns: 'editColumn',
   updateColumns: 'editColumn',
+  // Compare's buttons: mostly columns and their types (`compareApplied` counts the saved ones apart).
+  applyCompareChanges: 'editColumn',
   updateModelDescription: 'editDetails',
   updateModelGrain: 'editDetails',
   updateModelAlias: 'editDetails',
@@ -12299,6 +12301,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         { webview, stage: 'logical', errorLabel: 'Failed to change your design.', modelFiles: { save } },
       );
       if (!written || !counts) return;
+      telemetry.feature('compareApplied');
       const message = compareEditMessage(payload.kind, counts, edit);
       if (message) {
         const removal: Removal = { id: ++this.lastRemovalId, steps: 1, files: [] };
