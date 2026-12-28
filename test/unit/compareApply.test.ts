@@ -13,6 +13,7 @@ import { TableLibraryService } from '../../src/services/logicalModelService';
 import { COMPARE_NOTHING_TO_CHANGE_MESSAGE } from '../../src/providers/SemanticEditorProvider';
 import type { DiscrepancyReport } from '../../src/types/discrepancy';
 import { DBT_FIXTURES } from './helpers/dbtFixtures';
+import { telemetry } from '../../src/services/telemetryService';
 import { SHOWCASE, compare, copyFixture, errorsOf } from './syncPlanApply.harness';
 
 type Posted = { type: string; payload?: any };
@@ -133,6 +134,20 @@ describe.each(DBT_FIXTURES)('Compare changes the design (%s storage)', (storage)
     expect(errorsOf(panel)).toEqual([COMPARE_NOTHING_TO_CHANGE_MESSAGE]);
     expect(applied).toBe(0);
     expect(snapshot(path.join(root, '.erd-studio'))).toEqual(design);
+  });
+
+  it('a saved change counts as a design edit and as a change from Compare; a refused one is not counted as saved', async () => {
+    const { press } = await open();
+    const feature = vi.spyOn(telemetry, 'feature');
+    const used = vi.spyOn(telemetry, 'diagramUsed');
+    const counted = (key: string): number => feature.mock.calls.filter(([k]) => k === key).length;
+
+    await press(take('col:dim_customer:segment'));
+    expect([counted('editColumn'), counted('compareApplied')]).toEqual([1, 1]);
+    expect(used.mock.calls.filter(([, kind]) => kind === 'edit')).toHaveLength(1);
+
+    await press(take('col:dim_customer:no_such_column'));
+    expect([counted('editColumn'), counted('compareApplied')]).toEqual([2, 1]);
   });
 
   it('is refused on the Physical tab', async () => {

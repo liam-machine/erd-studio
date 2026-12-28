@@ -398,7 +398,9 @@ function EditorCanvas() {
           useEditorStore.getState().setEmbeddedTables(true);
           break;
         case 'discrepancyReport':
-          setDiscrepancyReport(msg.payload, msg.assistant);
+          // A failed comparison is over (#487): the pill goes out, and one click starts another.
+          if (msg.failed) useEditorStore.getState().setDiscrepancyVisible(false);
+          else setDiscrepancyReport(msg.payload, msg.assistant);
           break;
         case 'manifestStaleness':
           setManifestStale(msg.payload.isStale);

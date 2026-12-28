@@ -46,8 +46,9 @@ import type { TableLibraryService } from '../services/logicalModelService';
 import { isRefusedWrite, isSampleRowsRefusal } from '../services/newSubjectAreaWriter';
 import { log } from '../services/logger';
 import { telemetry } from '../services/telemetryService';
-import { TABLE_NAME_RULE } from '../types/naming';
+import { TABLE_NAME_PATTERN, TABLE_NAME_RULE, sameName } from '../types/naming';
 import { firstUnwritable, showCommandFailure } from './commandFailure';
+import type { DeclaredNameState } from './openModelFile';
 import { planDbmlExplorerMoves, type DbmlExplorerMovesPlan, type MovedDbmlFile } from './dbmlLifecycle';
 
 /** The setting (under `erdStudio.`): `prompt`, `always` or `never`. */
@@ -91,6 +92,25 @@ export interface ExplorerMoveDeps {
 function settingNow(): UpdateReferencesOnMove {
   const value = getErdStudioSetting<string>(UPDATE_REFERENCES_ON_MOVE_SETTING, 'prompt');
   return value === 'always' || value === 'never' ? value : 'prompt';
+}
+
+/**
+ * Whether a table file whose Table is called `declared` can be renamed to it
+ * (#489), for its warning: not while another table of its schema folder (or
+ * a YAML table) has the name, by {@link planDbmlExplorerMoves}'s rule, nor
+ * when the setting is `never`, since nothing pointing at the file would follow.
+ */
+export function declaredNameState(
+  library: Pick<TableLibraryService, 'listTableFiles'>,
+  filePath: string,
+  declared: string,
+): DeclaredNameState {
+  const files = library.listTableFiles();
+  const folder = files.find((e) => path.resolve(e.filePath) === path.resolve(filePath))?.folder ?? path.basename(path.dirname(filePath));
+  const taken = files.some((e) => sameName(e.name, declared) && path.resolve(e.filePath) !== path.resolve(filePath)
+    && (e.storage !== 'dbml' || sameName(e.folder, folder)));
+  if (taken) return 'taken';
+  return TABLE_NAME_PATTERN.test(declared) && settingNow() !== 'never' ? 'free' : 'no';
 }
 
 /** Whether `p` is inside `root` (not `root` itself). */

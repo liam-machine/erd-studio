@@ -61,6 +61,7 @@ import type { IndexLookup, IndexedRef, IndexedTable, RelationshipsIndex } from '
 import { refuseAmbiguousTableName } from './ambiguousTableName';
 import type { DbmlResolvedTable, RefUnit, RelationshipsFileEdit } from '@erd-studio/core/dbml';
 
+import { UnreadableDbmlFileRefused } from './dbmlRefusals';
 import type { FileWrite } from './fileWrites';
 import { mergeFileWrites } from './fileWrites';
 import { isSchemaFolderName } from '../types/schemaFolder';
@@ -1013,7 +1014,7 @@ export function planDbmlLibraryWrites(snapshot: DbmlLibrarySnapshot, ops: DbmlLi
         const words = [name, ...(before ? [stemOf(before.path)] : [])];
         if (text !== null && !words.some((w) => mentions(text, w))) continue;
         const why = notReading(file);
-        refuse(file, `${why.text}; fix it first: it may name ${name}, which this edit ${verbOf(key)}.`, why.line);
+        throw new UnreadableDbmlFileRefused(file, `${why.text}; fix it first: it may name ${name}, which this edit ${verbOf(key)}.`, why.line);
       }
     }
   }

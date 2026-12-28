@@ -396,6 +396,171 @@ describe('a table file renamed', () => {
   });
 });
 
+describe("the Table's name edited in the text, then its file renamed (#489)", () => {
+  const ORDER = 'gold/tables/gold/fct_order.dbml';
+  const ORDERS = 'gold/tables/gold/fct_orders.dbml';
+  /** Rename the Table in its text, as anyone used to DBML would. */
+  const editName = (rel: string, from: string, to: string): void => fs.writeFileSync(at(rel), read(rel).replace(`Table gold.${from}`, `Table gold.${to}`));
+  const everyText = (): string => files().filter((f) => f.endsWith('.dbml')).map(read).join('\n');
+
+  it('renamed to match: asks, and every use line, Ref, position and note follows', async () => {
+    editName(ORDER, 'fct_order', 'fct_orders');
+    const table = read(ORDER);
+    await activate(context);
+    answer('Update');
+    const applyEdit = vi.spyOn(vscode.workspace, 'applyEdit');
+    await explorerMove([ORDER, ORDERS]);
+    expect(questions()).toEqual(["Rename table fct_order to fct_orders everywhere (3 files)? Its file's name is the table's name."]);
+    expect(applyEdit).toHaveBeenCalledTimes(1);
+    // The table's own file already says it: not one byte of it changes.
+    expect(read(ORDERS)).toBe(table);
+    expect(everyText()).not.toMatch(/\bfct_order\b/);
+    expect(read('gold/relationships/gold.dbml')).toContain('Ref: gold.fct_orders.customer_key >? gold.dim_customer.customer_key');
+    expect(read('gold/diagrams/sales.dbml')).toContain('    fct_orders 400 200\n');
+    compilesClean();
+  });
+
+  it('gives exactly what a plain F2 rename gives', async () => {
+    vscode._setMockConfiguration('erdStudio', 'dbml.updateReferencesOnMove', { globalValue: 'always' });
+    const original = bytes();
+    await activate(context);
+    await explorerMove([ORDER, ORDERS]);
+    const plain = bytes();
+    fs.rmSync(at(ORDERS));
+    undoUpdate(original, [ORDER, ORDER]);
+    editName(ORDER, 'fct_order', 'fct_orders');
+    await explorerMove([ORDER, ORDERS]);
+    expect(bytes()).toEqual(plain);
+  });
+
+  it('renamed to a third name: everything, the Table included, follows to it', async () => {
+    editName(ORDER, 'fct_order', 'fct_orders');
+    await activate(context);
+    answer('Update');
+    await explorerMove([ORDER, 'gold/tables/gold/fct_sale.dbml']);
+    expect(questions()).toEqual(["Rename table fct_order to fct_sale everywhere (4 files)? Its file's name is the table's name."]);
+    expect(everyText()).not.toMatch(/\bfct_orders?\b/);
+    compilesClean();
+  });
+
+  it('moved to another schema folder instead: every file that points at it follows', async () => {
+    editName(ORDER, 'fct_order', 'fct_orders');
+    await activate(context);
+    answer('Update');
+    await explorerMove([ORDER, 'silver/tables/crm/fct_order.dbml']);
+    expect(questions()).toEqual(['Update the 3 ERD Studio files that point at fct_order.dbml?']);
+    compilesClean();
+  });
+
+  it('a file that does not read under its new name: a warning, never silence', async () => {
+    editName(ORDER, 'fct_order', 'fct_orders');
+    fs.appendFileSync(at(ORDER), '\nMetadata Table gold.fct_order {\n  owner: \'sales\'\n}\n');
+    await activate(context);
+    warnings.mockClear();
+    const before = read('gold/relationships/gold.dbml');
+    await explorerMove([ORDER, ORDERS]);
+    expect(questions()).toEqual([]);
+    expect(warnings.mock.calls.map((c) => String(c[0]))).toContainEqual(expect.stringMatching(/^ERD Studio could not update the files that point at fct_orders\.dbml: .* Nothing else was changed\.$/));
+    expect(read('gold/relationships/gold.dbml')).toBe(before);
+  });
+
+  it.each([
+    ['its Table renamed first', true],
+    ['its Table still the original\'s', false],
+  ])('a copied file nothing points at (%s): nothing asked, nothing written', async (_what, edited) => {
+    const copy = 'gold/tables/gold/fct_order copy.dbml';
+    fs.copyFileSync(at(ORDER), at(copy));
+    if (edited) editName(copy, 'fct_order', 'fct_return');
+    await activate(context);
+    const before = [...bytes().values()].sort();
+    const applyEdit = vi.spyOn(vscode.workspace, 'applyEdit');
+    await explorerMove([copy, 'gold/tables/gold/fct_return.dbml']);
+    expect(questions()).toEqual([]);
+    expect(applyEdit).not.toHaveBeenCalled();
+    expect([...bytes().values()].sort()).toEqual(before);
+  });
+
+  it('a copy in another layer\'s folder of the same schema: the original keeps its references', async () => {
+    vscode._setMockConfiguration('erdStudio', 'dbml.updateReferencesOnMove', { globalValue: 'always' });
+    fs.mkdirSync(at('silver/tables/gold'), { recursive: true });
+    fs.copyFileSync(at(ORDER), at('silver/tables/gold/fct_order copy.dbml'));
+    await activate(context);
+    const before = [...bytes().values()].sort();
+    await explorerMove(['silver/tables/gold/fct_order copy.dbml', 'silver/tables/gold/fct_return.dbml']);
+    expect(fs.existsSync(at(ORDER))).toBe(true);
+    expect([...bytes().values()].sort()).toEqual(before);
+  });
+
+  describe('beside a deleted table that files still point at: two tables are never folded into one', () => {
+    const PROFILE = 'gold/tables/gold/customer_profile.dbml';
+    const REGION = 'gold/tables/gold/dim_region.dbml';
+    beforeEach(() => fs.rmSync(at(REGION)));
+
+    it('renamed to its name and put back: nothing planned', async () => {
+      await activate(context);
+      await explorerMove([PROFILE, REGION]);
+      vscode._setMockConfiguration('erdStudio', 'dbml.updateReferencesOnMove', { globalValue: 'always' });
+      const before = bytes().get('gold/relationships/gold.dbml');
+      info.mockClear();
+      await explorerMove([REGION, PROFILE]);
+      expect(questions()).toEqual([]);
+      expect(bytes().get('gold/relationships/gold.dbml')).toBe(before);
+    });
+
+    it('renamed to its name, then to a third: the table that was renamed follows, not the deleted one', async () => {
+      await activate(context);
+      await explorerMove([PROFILE, REGION]);
+      info.mockClear();
+      await explorerMove([REGION, 'gold/tables/gold/cust_prof.dbml']);
+      expect(questions()).toEqual([expect.stringMatching(/^Rename table customer_profile to cust_prof everywhere /)]);
+    });
+
+    it('a Table given its name in the text, then the file: nothing planned', async () => {
+      editName(ORDER, 'fct_order', 'dim_region');
+      vscode._setMockConfiguration('erdStudio', 'dbml.updateReferencesOnMove', { globalValue: 'always' });
+      await activate(context);
+      const before = bytes().get('gold/relationships/gold.dbml');
+      await explorerMove([ORDER, REGION]);
+      expect(bytes().get('gold/relationships/gold.dbml')).toBe(before);
+    });
+  });
+
+  /** The mismatch warning, shown when a surface reads the broken file. */
+  const mismatchWarnings = (): unknown[][] => warnings.mock.calls.filter((c) => String(c[0]).includes('holds a table called'));
+
+  it("the warning's Rename File goes through the same question and plan", async () => {
+    await activate(context);
+    editName(ORDER, 'fct_order', 'fct_orders');
+    answer('Update');
+    warnings.mockImplementation((async (...args: unknown[]) => (args.includes('Rename File') ? 'Rename File' : undefined)) as never);
+    const { TableLibraryService } = await import('../../src/services/logicalModelService');
+    const { notifyTableFileError } = await import('../../src/commands/openModelFile');
+    const { declaredNameState } = await import('../../src/commands/explorerMoves');
+    const library = new TableLibraryService(ws, '.erd-studio');
+    const error = library.getTableFileErrorAt(at(ORDER), 'fct_order')!;
+    expect(error).toMatchObject({ code: 'structure:nameMismatch', declared: 'fct_orders' });
+    notifyTableFileError(error, { state: declaredNameState(library, at(ORDER), 'fct_orders'), stillDeclares: () => true });
+    await vi.waitFor(() => expect(questions()).toHaveLength(1));
+    await vi.waitFor(() => expect(read('gold/relationships/gold.dbml')).toContain('gold.fct_orders'));
+    expect(mismatchWarnings()[0].slice(1)).toEqual(['Rename File', 'Open file']);
+    expect(everyText()).not.toMatch(/\bfct_order\b/);
+    compilesClean();
+  });
+
+  it('Rename File is not offered for a name another table has, one that is not a table name, or with "never"', async () => {
+    const { TableLibraryService } = await import('../../src/services/logicalModelService');
+    const { declaredNameState } = await import('../../src/commands/explorerMoves');
+    const library = new TableLibraryService(ws, '.erd-studio');
+    expect(declaredNameState(library, at(ORDER), 'fct_orders')).toBe('free');
+    expect(declaredNameState(library, at(ORDER), 'DIM_customer')).toBe('taken');
+    // Another schema folder's table of the name is another table.
+    expect(declaredNameState(library, at(ORDER), 'dim_date')).toBe('free');
+    expect(declaredNameState(library, at(ORDER), 'fct-orders')).toBe('no');
+    vscode._setMockConfiguration('erdStudio', 'dbml.updateReferencesOnMove', { globalValue: 'never' });
+    expect(declaredNameState(library, at(ORDER), 'fct_orders')).toBe('no');
+  });
+});
+
 describe('a relationships file or a diagram moved or renamed', () => {
   it('a relationships file to another layer: its own use lines and every diagram\'s use * line follow', async () => {
     await activate(context);

@@ -42,6 +42,9 @@ export function useCompare(stage: Stage) {
       return;
     }
     setPending(false);
+    // The last comparison's failure is answered by this one (#487); any other error stays.
+    const { errorKind, setError } = useEditorStore.getState();
+    if (errorKind === 'compare') setError(null);
     setCompareStage('physical');
     setVisible(true);
     send({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });

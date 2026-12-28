@@ -140,7 +140,7 @@ const DBML_QUOTE_ADVICE = "quote the value, as in grain: 'One row per order line
 /** The fix for each of ERD Studio's own table-file rules (`structure:<rule>` codes). */
 const DBML_STRUCTURE_HINTS: Readonly<Record<string, string>> = {
   'structure:notOneTable': 'a table file holds exactly one Table — move any other Table to its own file',
-  'structure:nameMismatch': 'name the Table as its file (or rename the file to the Table\'s name)',
+  'structure:nameMismatch': 'name the Table as its file, or rename the file in VS Code and choose Update (renamed any other way, its diagrams and relationships still point at the old file)',
   'structure:unsupportedElement': 'a table file holds one Table and nothing else — remove the Project, TableGroup or Note block, or move a Records block into its Table',
   'structure:metadataTarget': 'a Metadata block names a table or column this file does not declare — rename or remove the block',
 };

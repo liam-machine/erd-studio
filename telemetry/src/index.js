@@ -30,7 +30,8 @@
  *     The tests bind a canary IP, user-agent and country and assert none of
  *     them reaches the SQL parameters.
  *   - **No free text.** Every stored value is an enum, a bucket, a bounded
- *     integer, a date, a version string matched by a strict regex, or the
+ *     integer, a date, a version string matched by a strict regex, a
+ *     repository hash (16 hex digits, made on the device), or the
  *     install id — a random UUID the extension mints once per VS Code profile
  *     (until 1.6.x it was replaced every 30 days).
  *   - **Unknown keys are dropped**, top-level and inside `features` / `errors`,
@@ -204,6 +205,9 @@ const MAX_TRAIL_DROPPED = 10000;
 const MAX_DIAGRAMS = 30;
 const MAX_DIAGRAM_ID = 65535;
 const MAX_DIAGRAM_EDITS = 1000;
+/** Repositories a diagram was opened in (migrations/0007): hashes made on the device, never a name. */
+const MAX_REPOS = 5;
+const REPO_HASH = /^[0-9a-f]{16}$/;
 
 /** Array fields keep this order when stored, whatever order the client sent. */
 const STAGES = ['logical', 'physical'];
@@ -1032,6 +1036,10 @@ const FEATURES = [
   // opened the settings that hold it, or turned the warning off on this computer.
   'projectPathOpenSettings',
   'projectPathWarnOff',
+  // A change made to the design from the Compare panel was saved (its Add, Add
+  // all, Use and Remove buttons, and Add on the diagram): one per press, beside
+  // the editColumn every accepted press counts. Never what was changed.
+  'compareApplied',
 ];
 
 /** The only keys `errors` may carry; anything else is dropped. */
@@ -1350,9 +1358,9 @@ const UPSERT_SQL = `INSERT INTO heartbeats (
   has_semantic_dir, domain_count, activations, canvas_opens, stages, schema_formats,
   model_count, manifest, catalog, features, errors,
   host, remote, dev, assistants, harnesses, active_days_28, canvas_days_28, first_canvas,
-  physical_tools, platforms, trail, trail_dropped, diagrams
+  physical_tools, platforms, trail, trail_dropped, diagrams, repos
 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
-  ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
+  ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)
 ON CONFLICT(install_id, day) DO UPDATE SET
   received_day = excluded.received_day,
   ext_version = excluded.ext_version,
@@ -1383,7 +1391,8 @@ ON CONFLICT(install_id, day) DO UPDATE SET
   platforms = excluded.platforms,
   trail = excluded.trail,
   trail_dropped = excluded.trail_dropped,
-  diagrams = excluded.diagrams`;
+  diagrams = excluded.diagrams,
+  repos = excluded.repos`;
 
 const RETENTION_SQL = `DELETE FROM heartbeats WHERE received_day < date('now', '-${RETENTION_DAYS} days')`;
 
@@ -1411,7 +1420,7 @@ const LEDGER_RETENTION_SQL = `DELETE FROM worker_daily WHERE day < date('now', '
 const SHAPE_FIELDS = new Set([
   'installId', 'day', 'extVersion', 'vscodeMajor', 'os', 'tenure', 'activation', 'stages', 'schemaFormats',
   'modelCount', 'counts', 'features', 'errors', 'host', 'assistants', 'harnesses', 'physicalTools', 'platforms',
-  'trail', 'trailDropped', 'diagrams', 'other',
+  'trail', 'trailDropped', 'diagrams', 'repos', 'other',
 ]);
 
 /** `major.minor` of an extension version, one digit of major and at most two of minor. */
@@ -1563,6 +1572,7 @@ async function handleHeartbeat(request, env) {
       heartbeat.trail === null ? null : JSON.stringify(heartbeat.trail),
       heartbeat.trailDropped,
       heartbeat.diagrams === null ? null : JSON.stringify(heartbeat.diagrams),
+      heartbeat.repos === null ? null : JSON.stringify(heartbeat.repos),
     )
     .run();
 
@@ -1703,6 +1713,8 @@ function validateHeartbeat(raw, now) {
   if (b.trailDropped !== undefined && (b.trail === undefined || !isIntIn(b.trailDropped, 0, MAX_TRAIL_DROPPED))) return refused('trailDropped');
   const diagrams = b.diagrams === undefined ? null : diagramsOf(b.diagrams);
   if (diagrams === INVALID) return refused('diagrams');
+  const repos = b.repos === undefined ? null : reposOf(b.repos);
+  if (repos === INVALID) return refused('repos');
   const physicalTools = b.physicalTools === undefined ? null : subsetOf(b.physicalTools, PHYSICAL_TOOLS);
   if (b.physicalTools !== undefined && !physicalTools) return refused('physicalTools');
   const platforms = b.platforms === undefined ? null : subsetOf(b.platforms, PLATFORMS);
@@ -1744,6 +1756,7 @@ function validateHeartbeat(raw, now) {
       trail: trail === null ? null : trail.entries,
       trailDropped: trail === null ? null : typeof b.trailDropped === 'number' ? b.trailDropped : 0,
       diagrams,
+      repos,
     },
   };
 }
@@ -1798,6 +1811,19 @@ function diagramsOf(value) {
   }
   if (entries.length - (seen.has(0) ? 1 : 0) > MAX_DIAGRAMS) return INVALID;
   return entries;
+}
+
+/**
+ * The repositories a diagram was opened in: at most {@link MAX_REPOS}
+ * different hashes of 16 lower-case hex digits. Anything else, a name above
+ * all, refuses the heartbeat ({@link INVALID}).
+ *
+ * @param {unknown} value
+ * @returns {string[] | typeof INVALID}
+ */
+function reposOf(value) {
+  if (!Array.isArray(value) || value.length > MAX_REPOS || new Set(value).size !== value.length) return INVALID;
+  return value.every((r) => typeof r === 'string' && REPO_HASH.test(r)) ? value : INVALID;
 }
 
 /** Marks an optional field that is present but invalid. */
@@ -2083,6 +2109,7 @@ function errorName(err) {
  * @property {Array<[string, number, number, number]> | null} trail
  * @property {number | null} trailDropped
  * @property {Array<[number, number, number]> | null} diagrams
+ * @property {string[] | null} repos
  */
 
 /**

@@ -20,6 +20,7 @@ import {
   classifyWriteFailure,
   describeDiagramFileProblem,
   failedPath,
+  isFileBusy,
   oursMessage,
   projectRelative,
 } from './commandErrors';
@@ -154,9 +155,7 @@ export function layerGone(title: string, layerId: string): CommandFailure {
  * write; anything else is ours.
  */
 export function deleteFailure(name: string, filePath: string, err: unknown): CommandFailure {
-  const message = err instanceof Error ? err.message : '';
-  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
-  if (classifyWriteFailure(err) !== 'other' || code === 'EBUSY' || /\bEBUSY\b/.test(message)) {
+  if (classifyWriteFailure(err) !== 'other' || isFileBusy(err)) {
     return {
       title: DELETE_DIAGRAM_TITLE,
       message: `"${name}" couldn't be deleted: another program may have it open, or ERD Studio isn't allowed to change that folder. Nothing was deleted.`,

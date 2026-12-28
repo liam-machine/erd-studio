@@ -28,9 +28,10 @@
 import * as path from 'path';
 
 import { dbmlTreePathOf, qualifiedRef, tableIdKey, tableIdOfPath } from '@erd-studio/core';
-import { DbmlEditRefused, parseSubjectAreaDbml } from '@erd-studio/core/dbml';
+import { parseSubjectAreaDbml } from '@erd-studio/core/dbml';
 import type { DbmlDiagramTable } from '@erd-studio/core/dbml';
 
+import { UnreadableDbmlFileRefused } from './dbmlRefusals';
 import { editSubjectAreaDbml } from './dbmlWriters';
 import { diagramSummaryForFile, needsSettle } from './dbmlDiagramSummaries';
 import type { DiagramSummary, SettleSignals } from './dbmlDiagramSummaries';
@@ -279,8 +280,10 @@ export function changedMemberPath(
 }
 
 /** The refusal for a diagram an edit cannot settle while it changes the path of `oldPath`'s table. */
-export function unsettledDiagramRefusal(rel: string, problem: string, oldPath: string): DbmlEditRefused {
-  return new DbmlEditRefused(rel, `${rel} does not read (${problem}); fix it first, or it would keep a use line to ${oldPath}.`);
+export function unsettledDiagramRefusal(rel: string, problem: string, oldPath: string): UnreadableDbmlFileRefused {
+  // Every reader's message that locates the mistake says "line N" (`problemOf`).
+  const line = /\bline (\d+)\b/.exec(problem)?.[1];
+  return new UnreadableDbmlFileRefused(rel, `${rel} does not read (${problem}); fix it first, or it would keep a use line to ${oldPath}.`, line !== undefined ? Number(line) : undefined);
 }
 
 /**
