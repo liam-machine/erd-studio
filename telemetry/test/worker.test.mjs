@@ -446,7 +446,7 @@ describe('validation — acceptance and normalisation', () => {
     const flat = JSON.stringify(params);
     assert.ok(!flat.includes('secret-laptop'));
     assert.ok(!flat.includes('10.0.0.1'));
-    assert.equal(params.length, 32);
+    assert.equal(params.length, 33);
   });
 
   it('drops unknown feature and error keys, and zero counts', async () => {
@@ -1018,6 +1018,8 @@ describe('validation — acceptance and normalisation', () => {
       null,
       // And use per diagram (migrations/0006).
       null,
+      // And the repository hashes (migrations/0007).
+      null,
     ]);
   });
 });
@@ -1149,7 +1151,7 @@ describe('the onboarding trail', () => {
 
   it('stores it in order as JSON, with the dropped count', async () => {
     const params = await storedParams(heartbeat({ trail: TRAIL, trailDropped: 3 }));
-    assert.equal(params.length, 32);
+    assert.equal(params.length, 33);
     assert.deepEqual(JSON.parse(params[29]), TRAIL);
     assert.equal(params[30], 3);
   });
@@ -1198,6 +1200,38 @@ describe('the onboarding trail', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Repository hashes (migrations/0007)
+// ---------------------------------------------------------------------------
+
+describe('repository hashes', () => {
+  const HASH = '0123456789abcdef';
+  const hashes = (n) => Array.from({ length: n }, (_, i) => String(i).padStart(16, '0'));
+
+  it('stores the hashes as JSON, last, and NULL when the client sends none', async () => {
+    assert.equal((await storedParams(heartbeat({ repos: [HASH] })))[32], `["${HASH}"]`);
+    assert.equal(JSON.parse((await storedParams(heartbeat({ repos: hashes(5) })))[32]).length, 5);
+    assert.equal((await storedParams(heartbeat({})))[32], null);
+  });
+
+  for (const [what, repos] of [
+    ['a repository name', ['acme/analytics']],
+    ['a value that is not a list', HASH],
+    ['a hash of another length', [HASH + '0']],
+    ['an upper-case hash', [HASH.toUpperCase()]],
+    ['a number', [1234567890123456]],
+    ['six hashes', hashes(6)],
+    ['the same hash twice', [HASH, HASH]],
+  ]) {
+    it(`refuses ${what} with 400 and no write`, async () => {
+      const env = makeEnv();
+      const response = await post(heartbeat({ repos }), env);
+      assert.equal(response.status, 400);
+      assert.equal(env.DB.statements.length, 0);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Use per diagram (migrations/0006)
 // ---------------------------------------------------------------------------
 
@@ -1205,7 +1239,7 @@ describe('use per diagram', () => {
   it('stores [id, opens, edits] entries as JSON, last', async () => {
     const diagrams = [[41822, 3, 12], [7, 1, 0], [0, 2, 5]];
     const params = await storedParams(heartbeat({ diagrams }));
-    assert.equal(params.length, 32);
+    assert.equal(params.length, 33);
     assert.deepEqual(JSON.parse(params[31]), diagrams);
   });
 

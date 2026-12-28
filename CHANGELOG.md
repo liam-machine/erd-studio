@@ -8,6 +8,12 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **Usage telemetry, if you have it on, now also says which installs work in the same git repository, as a hash.** On a day you open a diagram, the anonymous daily report carries a hash of the repository's owner and name, made on your machine from its git remote. It is how ERD Studio learns whether teams use it together. The name, address and folder are never sent, though someone holding the stored data could check a name they already guessed against the hash. A folder with no git remote sends nothing. Turn it off with `erdStudio.telemetry.enabled` or VS Code's own telemetry setting.
+
 ## 2.0.29 — 2026-12-24
 
 ### Added

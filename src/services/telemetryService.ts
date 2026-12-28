@@ -23,6 +23,7 @@
  */
 
 import { createHash, randomInt, randomUUID } from 'crypto';
+import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { getErdStudioSetting } from './configService';
@@ -54,6 +55,7 @@ import {
   recordCanvasOpen,
   recordCanvasPaint,
   recordDiagramUse,
+  recordRepo,
   recordLibraryTables,
   daysBetween,
   MAX_DIAGRAM_ID,
@@ -106,6 +108,7 @@ import {
   type PendingFinal,
   type PostOutcome,
 } from './finalHeartbeats';
+import { repoHashOf } from './repoHash';
 import { invariantErrorCodes, surveyFeatures } from './relationshipHealth';
 import type { RelationshipInvariant, RelationshipSurvey } from './relationshipHealth';
 
@@ -215,6 +218,8 @@ export class TelemetryService implements vscode.Disposable {
   private trailWindow: { day: string; n: number } | undefined;
   /** When each away marker was added (`window`, or a canvas by key), for a quick return to take it back. */
   private readonly awaySince = new Map<string, number>();
+  /** The repository hash of each folder a diagram was opened in, so git's config is read once per window. */
+  private readonly repoHashes = new Map<string, string | undefined>();
   /** The UTC day this window activated, for the trail's `dayContinued` (B15). */
   private readonly activationDay = utcDay(new Date());
   /** B2: the pending debounced interim copy, and why (an error outranks onboarding). */
@@ -406,6 +411,23 @@ export class TelemetryService implements vscode.Disposable {
     const ids = planDiagramIds(stored, fingerprint, today, () => randomInt(1, MAX_DIAGRAM_ID + 1));
     if (ids.changed) void this.context.globalState.update(DIAGRAM_IDS_KEY, ids.map);
     return ids.id;
+  }
+
+  /**
+   * The hash of the repository holding the diagram at `uri` (`repoHash.ts`).
+   * `undefined` while telemetry is off, so git's config is not read then.
+   */
+  repoHash(uri: string): string | undefined {
+    if (!this.enabled()) return undefined;
+    try {
+      const parsed = vscode.Uri.parse(uri);
+      if (parsed.scheme !== 'file') return undefined;
+      const folder = path.dirname(parsed.fsPath);
+      if (!this.repoHashes.has(folder)) this.repoHashes.set(folder, repoHashOf(parsed.fsPath));
+      return this.repoHashes.get(folder);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -875,7 +897,7 @@ function errorRecorded(code: TelemetryErrorCode): void {
 /**
  * One-line call sites. Each takes only fixed keys, booleans and counts, so a
  * name, path or message cannot be passed — except `diagramUsed`, whose URI is
- * swapped for a random number on the device. Safe before a service exists.
+ * swapped on the device for a random number and its repository's hash. Safe before a service exists.
  */
 export const telemetry = {
   activation(outcome: ActivationOutcome, hasSemanticDir: boolean, domainCount: number): void {
@@ -891,11 +913,14 @@ export const telemetry = {
    * One open (`open`) or one edit request (`edit`) on the diagram at `uri`.
    * The URI goes no further than {@link TelemetryService.diagramId}, which
    * swaps it for a random number kept on the device; only that number and the
-   * two counts are recorded.
+   * two counts are recorded. An open also notes the diagram's repository, as
+   * the hash {@link TelemetryService.repoHash} makes on the device.
    */
   diagramUsed(uri: string, kind: 'open' | 'edit'): void {
     const id = active?.diagramId(uri);
     if (id !== undefined) active?.update(s => recordDiagramUse(s, id, kind));
+    const repo = kind === 'open' ? active?.repoHash(uri) : undefined;
+    if (repo !== undefined) active?.update(s => recordRepo(s, repo));
   },
   /** AI assistants detected on this machine (`detectAssistants()` ids). */
   assistants(found: readonly TelemetryAssistant[]): void {
