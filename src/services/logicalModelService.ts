@@ -25,7 +25,7 @@ import {
   dbmlName, dbmlTablePath, dbmlTreePathOf, diagramPathOf, isDbmlLayerName, isLibraryFolderName, linkKey, qualifiedRef, subjectAreaStorageOf, tableIdKey, tableLoadWarningOf, parseTableText,
   writesDbml, writesTableNaming,
 } from '@erd-studio/core';
-import { DBML_CONVERT_FIRST_MESSAGE, DbmlEditRefused, attachRelationships, dbmlTableLookup, parseTableDbml, readRelationshipsDbml } from '@erd-studio/core/dbml';
+import { DBML_CONVERT_FIRST_MESSAGE, DbmlEditRefused, attachRelationships, dbmlTableLookup, outlineDbmlFile, parseTableDbml, readRelationshipsDbml } from '@erd-studio/core/dbml';
 import { projectNamingOf } from './projectNaming';
 import { projectStorageIn } from './projectStorage';
 import type {
@@ -232,6 +232,11 @@ export interface TableFileError {
   target?: DbmlMetadataTarget;
   /** A `.dbml` table file that declares no Table yet (`structure:notOneTable`, #416): empty, or only comments. */
   noTable?: true;
+  /**
+   * For `structure:nameMismatch`: the name the file's Table has (#489), when
+   * that name is all that is wrong between them, so the message can say both.
+   */
+  declared?: string;
   /** For `noTable`: the file's schema folder (`tables/<schema>/`), so the message names the Table to write. */
   schema?: string;
   /**
@@ -2840,13 +2845,31 @@ export class TableLibraryService {
 
   /**
    * {@link describeTableFileError}, with the schema folder of a `.dbml` file
-   * that declares no Table yet (#416), so its message names the Table to write.
+   * that declares no Table yet (#416), so its message names the Table to write,
+   * and with the name the Table has when it is not its file's (#489).
    */
   private describeFileError(name: string, filePath: string, err: unknown): TableFileError {
     const error = describeTableFileError(name, filePath, err);
+    if (error.code === 'structure:nameMismatch' && !error.mergeConflict) {
+      const declared = this.declaredTableName(filePath);
+      return declared !== undefined ? { ...error, declared } : error;
+    }
     if (!error.noTable) return error;
     const schema = dbmlTreePathOf(this.semanticRelative(filePath))?.schema;
     return schema !== undefined ? { ...error, schema } : error;
+  }
+
+  /** The one Table's name in the `.dbml` file at `filePath`, or undefined when a file of that name would not hold it either. */
+  private declaredTableName(filePath: string): string | undefined {
+    try {
+      const text = fs.readFileSync(filePath, 'utf-8');
+      const tables = outlineDbmlFile(text, path.basename(filePath)).tables ?? [];
+      if (tables.length !== 1) return undefined;
+      const reading = readTableDbmlText(text, tables[0], undefined);
+      return !reading.ok && reading.error.code === 'structure:nameMismatch' ? undefined : tables[0];
+    } catch {
+      return undefined;
+    }
   }
 
   /** Remember why `filePath` is broken, and report it once per session. */

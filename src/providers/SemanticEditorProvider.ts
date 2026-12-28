@@ -88,7 +88,7 @@ import { nothingToDraw, withCatalogColumns } from '../services/dbtNoColumns';
 import { showNothingToDraw } from '../commands/drawFromDbt';
 import { IMPORT_DBML_COMMAND } from '../commands/importDbml';
 import { EXPORT_DIAGRAM_COMMAND } from '../commands/exportDiagram';
-import { SEND_FEEDBACK_BUTTON, crashFeedbackPrefill, noReadyFeedbackPrefill, describeDbmlMistake, describeDiagramFileProblem, describeJsonMistake, feedbackPrefill, handlerFailureMessage, oursMessage, projectRelative, reportNotOpenedMessage, showErrorWithActions, type FeedbackPrefill, type HandlerFailureWords } from '../services/commandErrors';
+import { SEND_FEEDBACK_BUTTON, TRY_AGAIN_BUTTON, compareFileProblem, crashFeedbackPrefill, noReadyFeedbackPrefill, describeDbmlMistake, describeDiagramFileProblem, describeJsonMistake, feedbackPrefill, handlerFailureMessage, oursMessage, projectRelative, reportNotOpenedMessage, showErrorWithActions, type FeedbackPrefill, type HandlerFailureWords } from '../services/commandErrors';
 import { diagramLayerProblemMessage, folderCanBecomeLayer, type ProjectLayers } from '../services/layerProblems';
 import { isCrashFallbackAction, type CrashFallbackAction } from '../types/webviewError';
 import { askNoReadyAgain, askNoReadyRecovery, offerUpdatedPageReload, reloadWindow } from './noReadyRecovery';
@@ -260,7 +260,9 @@ import type { RefreshKind } from '../services/runtimeTelemetry';
 import type { CodeOwnersReader } from '../services/codeOwners';
 import { newTableSchemaChoice } from '../services/newTableSchema';
 import { DBML_CONVERT_FIRST_MESSAGE, DbmlEditRefused } from '@erd-studio/core/dbml';
-import type { FileWrite } from '../services/fileWrites';
+import { UnsavedFilesRefused, type FileWrite } from '../services/fileWrites';
+import { tableFileDeleteFailure, tableFileDeleteRefused } from '../services/tableFileDeleteErrors';
+import { showCommandFailure } from '../commands/commandFailure';
 import type { DbmlLibraryWritePlan } from '../services/dbmlLibraryWrites';
 import { applyFileWrites, writtenPaths } from './applyFileWrites';
 import { primeLayoutOnlyReading, readDbmlDiagram } from '../services/dbmlDiagramReadings';
@@ -721,7 +723,8 @@ const EDIT_NOT_APPLIED_MESSAGE = 'The edit could not be applied; nothing was cha
 /** A refusal the user was told about in plain words, which usage telemetry does not count as a failure. */
 function isExplainedRefusal(err: unknown): boolean {
   return err instanceof EditRefused || err instanceof RelationshipsRewriteRefused || err instanceof DuplicateKeyWriteRefused
-    || err instanceof TableNamingWriteRefused || err instanceof DbmlTableWriteRefused || err instanceof DbmlEditRefused;
+    || err instanceof TableNamingWriteRefused || err instanceof DbmlTableWriteRefused || err instanceof DbmlEditRefused
+    || err instanceof UnsavedFilesRefused;
 }
 
 /**
@@ -1083,17 +1086,6 @@ async function openBothFiles(used: string, ignored: string): Promise<void> {
   await vscode.window.showTextDocument(vscode.Uri.file(ignored), { preview: false, viewColumn: vscode.ViewColumn.Beside });
 }
 
-/**
- * The error when Delete Table File(s) could not delete them (#205).
- * `applyEdit` gives no reason, so the likely ones are named, not claimed,
- * and the edit is all or nothing, so no file was deleted.
- */
-export function tableFileDeleteFailedMessage(shownPaths: readonly string[]): string {
-  const what = shownPaths.length === 1 ? shownPaths[0] : `${shownPaths.length} table files`;
-  return `ERD Studio couldn't delete ${what}, so no table file was deleted. ` +
-    `Another program may have ${shownPaths.length === 1 ? 'it' : 'one of them'} open, or the folder may be read-only.`;
-}
-
 /** What {@link SemanticEditorProvider.onDidWriteSubjectArea} says about a write. */
 export interface SubjectAreaWriteEvent {
   uri: vscode.Uri;
@@ -1131,6 +1123,8 @@ const EDIT_FEATURES: Partial<Record<string, TelemetryFeature>> = {
   toggleColumnKey: 'editKey',
   removeColumns: 'editColumn',
   updateColumns: 'editColumn',
+  // Compare's buttons: mostly columns and their types (`compareApplied` counts the saved ones apart).
+  applyCompareChanges: 'editColumn',
   updateModelDescription: 'editDetails',
   updateModelGrain: 'editDetails',
   updateModelAlias: 'editDetails',
@@ -1643,7 +1637,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * the toast never holds the exception's text and offers Send Feedback,
    * whose prefill carries it with its paths redacted.
    */
-  private postHandlerFailure(webview: vscode.Webview, err: unknown, words: HandlerFailureWords): void {
+  private postHandlerFailure(webview: vscode.Webview, err: unknown, words: HandlerFailureWords, kind?: ErrorMessage['payload']['kind']): void {
     const tag = editFailureTag(err);
     const toast = handlerFailureMessage(err, words, {
       explained: saysItself(err),
@@ -1655,6 +1649,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       type: 'error',
       payload: {
         message: toast.message,
+        ...(kind ? { kind } : {}),
         ...(toast.feedback ? { feedback: toast.feedback } : {}),
         ...(toast.openFile ? { openFile: toast.openFile } : {}),
       },
@@ -1668,13 +1663,16 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * folder or the workspace, which `openNotedFile` would refuse.
    */
   private openableRefusalFile(err: DbmlEditRefused): { file: string; line?: number } | undefined {
-    const semanticRoot = this.semanticRootDir();
-    const at = refusalLocation(err, semanticRoot);
-    if (!at) return undefined;
+    const at = refusalLocation(err, this.semanticRootDir());
+    return at && this.openableFile(at.filePath, at.line);
+  }
+
+  /** `filePath` as a toast's Open File takes it; undefined for one `openNotedFile` would refuse. */
+  private openableFile(filePath: string, line?: number): { file: string; line?: number } | undefined {
     const outside = (rel: string): boolean => rel === '' || rel.startsWith('..') || path.isAbsolute(rel);
-    const rel = path.relative(this.workspaceRoot, at.filePath);
-    if (outside(path.relative(semanticRoot, at.filePath)) || outside(rel)) return undefined;
-    return { file: rel.split(path.sep).join('/'), ...(at.line !== undefined ? { line: at.line } : {}) };
+    const rel = path.relative(this.workspaceRoot, filePath);
+    if (outside(path.relative(this.semanticRootDir(), filePath)) || outside(rel)) return undefined;
+    return { file: rel.split(path.sep).join('/'), ...(line !== undefined ? { line } : {}) };
   }
 
   constructor(
@@ -3491,7 +3489,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
               await this.handleAddRelationshipsImports(document, panelWebview);
             } catch (err) {
               const detail = err instanceof Error ? err.message : String(err);
-              if (!(err instanceof EditRefused)) logHandlerFailure(`[SemanticEditorProvider] Adding the relationships imports failed: ${detail}`, err);
+              if (!(err instanceof EditRefused || err instanceof UnsavedFilesRefused)) logHandlerFailure(`[SemanticEditorProvider] Adding the relationships imports failed: ${detail}`, err);
               // The same rule as every handler's catch (#319): a refusal keeps its words, anything else is ours.
               this.postHandlerFailure(panelWebview, err, { label: 'Failed to add the import', title: 'Adding the import' });
             }
@@ -6873,7 +6871,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const dirty = dirtyFiles(changedWrites.map((w) => w.path));
       if (dirty.length > 0) {
         const name = path.relative(this.workspaceRoot, dirty[0]).split(path.sep).join('/');
-        throw new EditRefused(`${name} has unsaved changes. Save or revert it, then try again.`);
+        throw new UnsavedFilesRefused(dirty, `${name} has unsaved changes. Save or revert it, then try again.`);
       }
       out.push(...changedWrites);
     }
@@ -6911,7 +6909,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const dirty = dirtyFiles(out.map((w) => w.path));
       if (dirty.length > 0) {
         const name = path.relative(this.workspaceRoot, dirty[0]).split(path.sep).join('/');
-        throw new EditRefused(`${name} has unsaved changes. Save or revert it, then try again.`);
+        throw new UnsavedFilesRefused(dirty, `${name} has unsaved changes. Save or revert it, then try again.`);
       }
     }
     return out;
@@ -7497,10 +7495,11 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * (the `ready` path's #371 telemetry: which step held a slow open).
    */
   private async sendSubjectAreaData(...args: Parameters<SemanticEditorProvider['sendSubjectAreaDataNow']>): ReturnType<SemanticEditorProvider['sendSubjectAreaDataNow']> {
-    const sent = await inSpan(canvasLog, `Read and post ${path.basename(args[0].uri.fsPath)}${args[3]?.firstLoad ? ' (first load)' : ' (refresh)'}`, () => this.sendSubjectAreaDataNow(...args), { group: 'open' });
+    const drawn = await inSpan(canvasLog, `Read and post ${path.basename(args[0].uri.fsPath)}${args[3]?.firstLoad ? ' (first load)' : ' (refresh)'}`, () => this.sendSubjectAreaDataNow(...args), { group: 'open' });
     const [document, webview, panelKey = document.uri.toString()] = args;
-    await this.refreshComparison(panelKey, document, webview);
-    return sent;
+    const loadFailed = drawn === undefined ? (args[3]?.firstLoad ? 'opening' as const : 'redrawing' as const) : undefined;
+    await this.refreshComparison(panelKey, document, webview, loadFailed);
+    return drawn;
   }
 
   /**
@@ -7508,13 +7507,14 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * edit, an undo, a change to dbt's files, Refresh dbt data): otherwise it,
    * the staleness note and the report Compare's buttons act on would still
    * describe the files before. Only one made from the stage on screen: a
-   * stage switch closes it in the webview.
+   * stage switch closes it in the webview. `loadFailed`: the diagram did not
+   * load, and an error saying why is on screen.
    */
-  private async refreshComparison(panelKey: string, document: vscode.TextDocument, webview: vscode.Webview): Promise<void> {
+  private async refreshComparison(panelKey: string, document: vscode.TextDocument, webview: vscode.Webview, loadFailed?: 'opening' | 'redrawing'): Promise<void> {
     // The live entry: Compare may have been closed, or the stage switched, while the redraw awaited.
     const live = this.openPanels.get(panelKey);
     if (!live?.lastCompareAgainst || live.lastCompareAgainst === live.activeStage || this.logicalOnly || this.disposedWebviews.has(webview)) return;
-    await this.handleToggleDiscrepancy(panelKey, document, webview, { enabled: true, compareAgainst: live.lastCompareAgainst });
+    await this.handleToggleDiscrepancy(panelKey, document, webview, { enabled: true, compareAgainst: live.lastCompareAgainst }, loadFailed);
   }
 
   /** {@link sendSubjectAreaData}, without its span. */
@@ -8057,12 +8057,17 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
    * user wait to be told so helps nobody.
    */
   private async readSubjectAreaTolerantly(filePath: string, options: { dbtKeyIndex?: DbtKeyIndex } = {}): Promise<UnifiedSubjectArea> {
+    return this.readTolerantly(filePath, () => this.subjectAreaService.getSubjectArea(filePath, options));
+  }
+
+  /** The same patience for any read of the domain file; `givenUp` stops the re-reading early. */
+  private async readTolerantly<T>(filePath: string, read: () => T, givenUp: () => boolean = () => false): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return this.subjectAreaService.getSubjectArea(filePath, options);
+        return read();
       } catch (err) {
         const last = attempt >= SUBJECT_AREA_READ_RETRY_DELAYS_MS.length;
-        if (last || !isRetryableSubjectAreaRead(err)) {
+        if (last || !isRetryableSubjectAreaRead(err) || givenUp()) {
           throw err;
         }
         log.warn(
@@ -8312,7 +8317,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       if (this.holdsBackUnstoredPositions(this.parseSubjectAreaFile(document))) return false;
       return await save();
     } catch (err) {
-      if (err instanceof EditRefused || err instanceof DbmlEditRefused) {
+      if (err instanceof EditRefused || err instanceof DbmlEditRefused || err instanceof UnsavedFilesRefused) {
         log.warn(`[SemanticEditorProvider] Positions for ${document.uri.fsPath} not saved: ${err.message}`);
         return false;
       }
@@ -10333,59 +10338,73 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     if (offered.length === 0) return;
     const offeredFile = (t: string | TableId): string => (typeof t === 'string' ? this.tableLibraryService.tablePath(t) : this.tableLibraryService.findTableById(t)!.filePath);
     const filesToOffer = offered.map((t) => (typeof t === 'string' ? t : t.name));
-    const fileIsSingle = filesToOffer.length === 1;
     const dbmlTables = offered.filter((t) => this.tableLibraryService.tableStorage(t) === 'dbml');
     const question = deleteFilesQuestion(filesToOffer, dbmlTables.length > 0 ? this.describeDbmlDeleteCascade(dbmlTables) : '');
     const panelKey = document.uri.toString();
     if (await vscode.window.showWarningMessage(question.message, { modal: true, detail: question.detail }, question.confirm) !== question.confirm) return;
     // Captured before the delete: afterwards the folder is unknowable.
-    const filePaths = offered.map(offeredFile);
-    const shownPaths = offered.map((t) => (typeof t === 'string' ? this.libraryRelativePath(t) : this.tableLibraryService.libraryRelativePath(offeredFile(t))));
+    const all = offered.map((t) => ({
+      table: t,
+      name: typeof t === 'string' ? t : t.name,
+      file: offeredFile(t),
+      shown: typeof t === 'string' ? this.libraryRelativePath(t) : this.tableLibraryService.libraryRelativePath(offeredFile(t)),
+    }));
     const deleteFiles = async (): Promise<void> => {
-      // A DBML table: the D16 cascade, one WorkspaceEdit through applyFileWrites.
-      if (offered.some((t) => this.tableLibraryService.tableStorage(t) === 'dbml')) {
-        let result: { ok: boolean; unrestored: string[] };
-        try {
-          // In this canvas's queue, anchored on its diagram while it is open:
-          // Cmd+Z here then rewinds the delete before the remove (#274).
-          result = await this.runQueued(panelKey, () =>
-            this.deleteTablesWithCascade(offered, this.deleteOriginOf(document)));
-        } catch (err) {
-          void vscode.window.showErrorMessage(`Could not delete ${shownPaths.join(', ')}: ${err instanceof Error ? err.message : String(err)}`);
-          return;
-        }
-        if (result.ok) {
-          vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
-          return;
-        }
-        // Files left half-deleted: the reconcile's modal names them, and "nothing was deleted" would contradict it.
-        if (result.unrestored.length > 0) return;
-        const again = await vscode.window.showErrorMessage(tableFileDeleteFailedMessage(shownPaths), 'Try Again');
-        if (again === 'Try Again') await deleteFiles();
+      // Try Again may be pressed late: only a file still there, and still that table's, is deleted.
+      const rows = all.filter((r) => fs.existsSync(r.file)
+        && (typeof r.table === 'string' ? this.tableLibraryService.tableExists(r.table) : this.tableLibraryService.findTableById(r.table) !== undefined)
+        && samePath(offeredFile(r.table), r.file));
+      if (rows.length === 0) return;
+      const tables = rows.map((r) => r.table);
+      let result: { ok: boolean; unrestored: string[] };
+      try {
+        // In this canvas's queue, anchored on its diagram while it is open: Cmd+Z here then
+        // rewinds the delete before the remove (#274). A DBML table takes the D16 cascade; YAML
+        // files go through one WorkspaceEdit too (applyFileWrites, D23), so the delete is
+        // undoable rather than a bare unlink, and a partial apply is put back before anything is said.
+        result = await this.runQueued(panelKey, () => (tables.some((t) => this.tableLibraryService.tableStorage(t) === 'dbml')
+          ? this.deleteTablesWithCascade(tables, this.deleteOriginOf(document))
+          : this.deleteTableFilesFromCanvas(rows.map((r) => r.file), this.deleteOriginOf(document))));
+      } catch (err) {
+        this.showTableFileDeleteFailure(err, rows, deleteFiles);
         return;
       }
-      // Delete through one WorkspaceEdit (applyFileWrites, D23) so VS Code
-      // snapshots the files and the deletion is undoable, rather than a
-      // bare unlink; a partial apply is put back before anything is said.
-      // Anchored on this canvas's diagram like the DBML cascade (#274).
-      const deleted = await this.runQueued(panelKey, () =>
-        this.deleteTableFilesFromCanvas(filePaths, this.deleteOriginOf(document)));
-      if (deleted.ok) {
-        vscode.window.showInformationMessage(fileIsSingle ? `Deleted ${shownPaths[0]}` : `Deleted ${filesToOffer.length} table files`);
+      if (result.ok) {
+        vscode.window.showInformationMessage(rows.length === 1 ? `Deleted ${rows[0].shown}` : `Deleted ${rows.length} table files`);
         return;
       }
       // Files the reconcile could not put back are named in its modal; "nothing was deleted" would contradict it.
-      if (deleted.unrestored.length > 0) return;
+      if (result.unrestored.length > 0) return;
       // applyEdit gives no reason, so none is guessed (#205); the reconcile put every file back.
-      const choice = await vscode.window.showErrorMessage(
-        tableFileDeleteFailedMessage(shownPaths),
-        'Try Again',
-        ...(fileIsSingle ? ['Reveal in Explorer'] : []),
-      );
-      if (choice === 'Try Again') await deleteFiles();
-      if (choice === 'Reveal in Explorer') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(filePaths[0]));
+      const refused = tableFileDeleteRefused(rows.map((r) => r.shown));
+      const reveal = rows.length === 1 && tables.every((t) => this.tableLibraryService.tableStorage(t) !== 'dbml');
+      const choice = await vscode.window.showErrorMessage(refused.message, ...refused.buttons, ...(reveal ? ['Reveal in Explorer'] : []));
+      if (choice === TRY_AGAIN_BUTTON) await deleteFiles();
+      if (choice === 'Reveal in Explorer') await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(rows[0].file));
     };
     await deleteFiles();
+  }
+
+  /**
+   * Delete File Too… threw (#482): logged and counted as any canvas handler's
+   * failure, then said in the words the Table Library's Delete Table uses.
+   * What is gone is read from the disk: a throw may follow the delete.
+   */
+  private showTableFileDeleteFailure(
+    err: unknown,
+    rows: ReadonlyArray<{ name: string; file: string; shown: string }>,
+    retry: () => Promise<void>,
+  ): void {
+    const deleted = rows.filter((r) => !fs.existsSync(r.file)).length;
+    if (deleted > 0) tagEditFailure(err, { stage: 'other', applied: true });
+    logHandlerFailure(`[SemanticEditorProvider] Deleting table files failed: ${err instanceof Error ? err.message : String(err)}`, err);
+    recordHandlerFailure('model', err, 'deleteRemovedFiles');
+    const failure = tableFileDeleteFailure(err, { tables: rows, deleted, semanticRoot: this.semanticRootDir(), workspaceRoot: this.workspaceRoot });
+    showCommandFailure(failure, err, {
+      retry,
+      // Unsaved changes: the tab that holds them, not the file in the system's file manager.
+      ...(err instanceof UnsavedFilesRefused ? { showTab: () => openTableFileAt(err.filePaths[0]) } : {}),
+    });
   }
 
   /**
@@ -10454,33 +10473,29 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
     const names = tables.flatMap((t) => (typeof t === 'string' ? [t] : this.tableLibraryService.isAmbiguousName(t.name) ? [] : [t.name]));
     const lowerNames = new Set(names.map((n) => n.toLowerCase()));
     const readText = (filePath: string): string | null => this.openOrDiskText(filePath);
-    let writes: FileWrite[];
-    try {
-      const lib = this.tableLibraryService.planTableWrites(this.tableLibraryService.dbmlDeleteCascadeOps(tables), undefined, { readText });
-      const plan = lib.plan ?? this.tableLibraryService.planTableWrites(undefined, undefined, { dbml: true, readText }).plan!;
-      const resolver = this.resolverOf(plan);
-      const diagrams = this.rewriteOtherSubjectAreaWrites('', (parsed) => {
-        const logical = (parsed.logical ?? {}) as Record<string, unknown>;
-        const models = Array.isArray(logical.models) ? (logical.models as unknown[]) : [];
-        const removed = new Set(models.filter((m): m is string => typeof m === 'string' && lowerNames.has(m.toLowerCase())));
-        if (removed.size === 0) return false;
-        logical.models = models.filter((m) => !(typeof m === 'string' && removed.has(m)));
-        pruneViewConfigForRemovedTables(parsed, removed, true);
-        return true;
-      }, resolver, { dbmlOnly: true, plan });
-      // Every other diagram whose imports the cut Refs change (§2.6).
-      const settled = this.settleDbmlDiagrams('', new Set(diagrams.map((w) => path.resolve(w.path))), plan);
-      writes = [...lib.writes, ...diagrams, ...settled];
-    } catch (err) {
-      throw this.refusalOf(err);
-    }
+    // A refusal is thrown as the planner made it: the prompts that ask word it by its class, file and line (#482).
+    const lib = this.tableLibraryService.planTableWrites(this.tableLibraryService.dbmlDeleteCascadeOps(tables), undefined, { readText });
+    const plan = lib.plan ?? this.tableLibraryService.planTableWrites(undefined, undefined, { dbml: true, readText }).plan!;
+    const resolver = this.resolverOf(plan);
+    const diagrams = this.rewriteOtherSubjectAreaWrites('', (parsed) => {
+      const logical = (parsed.logical ?? {}) as Record<string, unknown>;
+      const models = Array.isArray(logical.models) ? (logical.models as unknown[]) : [];
+      const removed = new Set(models.filter((m): m is string => typeof m === 'string' && lowerNames.has(m.toLowerCase())));
+      if (removed.size === 0) return false;
+      logical.models = models.filter((m) => !(typeof m === 'string' && removed.has(m)));
+      pruneViewConfigForRemovedTables(parsed, removed, true);
+      return true;
+    }, resolver, { dbmlOnly: true, plan });
+    // Every other diagram whose imports the cut Refs change (§2.6).
+    const settled = this.settleDbmlDiagrams('', new Set(diagrams.map((w) => path.resolve(w.path))), plan);
+    const writes: FileWrite[] = [...lib.writes, ...diagrams, ...settled];
     const originPath = origin?.document.uri.fsPath;
     // The canvas's own diagram, when the settle pass rewrites it: its text is the primary's (a replace of the primary's path is never sent twice).
     const originRewrite = origin ? writes.find((w) => w.kind === 'replace' && samePath(w.path, originPath!)) : undefined;
     const originText = originRewrite?.kind === 'replace' ? originRewrite.text : origin?.document.getText();
     const dirty = dirtyFiles([...writes.map((w) => w.path), ...(originPath ? [originPath] : [])]);
     if (dirty.length > 0) {
-      throw new EditRefused(`${path.relative(this.workspaceRoot, dirty[0]).split(path.sep).join('/')} has unsaved changes. Save or revert it, then try again.`);
+      throw new UnsavedFilesRefused(dirty, `${projectRelative(this.workspaceRoot, dirty[0])} has unsaved changes. Save or revert it, then try again.`);
     }
     // The watchers wait for these files instead of deciding while the saves
     // run (one per diagram listing the table), so none is taken for an
@@ -12077,13 +12092,15 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
 
   /**
    * Handle a toggleDiscrepancy message from the webview.
-   * Runs cross-stage comparison and sends the report back.
+   * Runs cross-stage comparison and sends the report back. One that fails
+   * turns Compare off and says whose problem it is (#487).
    */
   private async handleToggleDiscrepancy(
     panelKey: string,
     document: vscode.TextDocument,
     webview: vscode.Webview,
     payload: { enabled: boolean; compareAgainst?: Stage },
+    loadFailed?: 'opening' | 'redrawing',
   ): Promise<void> {
     // Logical-only: nothing to compare against, and no staleness check.
     if (!payload.enabled || !payload.compareAgainst || this.logicalOnly) {
@@ -12097,28 +12114,31 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       return;
     }
 
+    const panel = this.openPanels.get(panelKey);
+    if (!panel) return;
+    const request = (panel.compareRequest ?? 0) + 1;
+    panel.compareRequest = request;
+    /** Compare was closed, asked again or the stage changed since: that later request owns the overlay and the cached report. */
+    const replaced = (): boolean => this.openPanels.get(panelKey)?.compareRequest !== request;
     try {
-      const panel = this.openPanels.get(panelKey);
-      if (!panel) return;
-      const request = (panel.compareRequest ?? 0) + 1;
-      panel.compareRequest = request;
-
       const manifest = await this.manifestService.loadManifest(this.workspaceRoot);
       const ymlData = await this.ymlParserService.loadYmlData(this.workspaceRoot, undefined);
       const catalog = await this.loadCatalog();
-      // Compare was closed, asked again or the stage changed while those
-      // loaded: that later request owns the overlay and the cached report.
-      if (this.openPanels.get(panelKey)?.compareRequest !== request) return;
+      if (replaced()) return;
       const sourceStage = panel.activeStage;
       const targetStage = payload.compareAgainst;
 
       // The one comparison orchestration, shared with the `erd-studio diff` CLI.
-      const { report, unified } = computeSubjectAreaDiff(
+      const diff = (): ReturnType<typeof computeSubjectAreaDiff> => computeSubjectAreaDiff(
         { subjectAreaService: this.subjectAreaService, ymlData, manifest, catalog },
         document.uri.fsPath,
         sourceStage,
         targetStage,
       );
+      // A file caught mid-write is read again, as the canvas reads it; not when the canvas has just tried.
+      const compared = loadFailed ? diff() : await this.readTolerantly(document.uri.fsPath, diff, replaced);
+      if (replaced()) return;
+      const { report, unified } = compared;
 
       // Cache the report and comparison target for sync plan generation
       // and to allow re-running after stub column changes.
@@ -12146,7 +12166,24 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
       const message = err instanceof Error ? err.message : String(err);
       logHandlerFailure(`[SemanticEditorProvider] Discrepancy comparison failed: ${message}`, err);
       recordHandlerFailure('compare', err);
-      webview.postMessage({ type: 'discrepancyReport', payload: null });
+      // A newer request is on screen: this one's failure is not news, and must not close it.
+      if (replaced()) return;
+      // Over (#487): no later redraw compares again, or says this again, until the user asks.
+      panel.lastDiscrepancyReport = null;
+      panel.lastCompareAgainst = undefined;
+      this.post(webview, { type: 'discrepancyReport', payload: null, failed: true });
+      const theirs = isUserFileProblem(err) ? compareFileProblem(err, document.uri.fsPath) : undefined;
+      // The diagram did not load, and the message or screen that says why stays. Only a mistake in the
+      // file over a live canvas is said here instead: the same file and line, with Open File.
+      if (loadFailed && !(loadFailed === 'redrawing' && theirs?.openable && isRetryableSubjectAreaRead(err))) return;
+      if (theirs) {
+        const openFile = theirs.openable ? this.openableFile(document.uri.fsPath, theirs.line) : undefined;
+        this.post(webview, { type: 'error', payload: { message: theirs.message, kind: 'compare', ...(openFile ? { openFile } : {}) } });
+        return;
+      }
+      this.postHandlerFailure(webview, err, {
+        label: "Can't compare with dbt", title: 'Comparing with dbt', doing: 'while working out the differences', outcome: 'there is nothing to show',
+      }, 'compare');
     }
   }
 
@@ -12299,6 +12336,7 @@ export class SemanticEditorProvider implements vscode.CustomTextEditorProvider {
         { webview, stage: 'logical', errorLabel: 'Failed to change your design.', modelFiles: { save } },
       );
       if (!written || !counts) return;
+      telemetry.feature('compareApplied');
       const message = compareEditMessage(payload.kind, counts, edit);
       if (message) {
         const removal: Removal = { id: ++this.lastRemovalId, steps: 1, files: [] };

@@ -47,6 +47,36 @@ describe('tableFileErrorNotice', () => {
   });
 });
 
+describe('a table file whose Table has another name (#489)', () => {
+  const error = (file = 'fct_order', declared = 'fct_orders') => ({
+    name: file, filePath: `/p/.erd-studio/gold/tables/gold/${file}.dbml`, kind: 'dbmlStructure' as const, code: 'structure:nameMismatch', line: 2, message: 'm', declared,
+  });
+  const held = `fct_order.dbml holds a table called "fct_orders". A table and its file must have the same name, so it can't be shown on the diagram. `;
+
+  it('names both, and only the ways out that work', () => {
+    expect(tableFileErrorNotice(error())).toBe(`${held}To keep "fct_order", change the name on line 2. To call it "fct_orders", rename the file and choose Update.`);
+    expect(tableFileErrorNotice(error(), 'taken')).toBe(`${held}Another table is already called "fct_orders". Change the name on line 2 to "fct_order".`);
+    expect(tableFileErrorNotice(error(), 'no')).toBe(`${held}Change the name on line 2 to "fct_order".`);
+    // A copy's file name is not a table name to keep.
+    expect(tableFileErrorNotice(error('fct_order copy', 'fct_return'))).toMatch(/ Rename the file to fct_return\.dbml, and choose Update if asked\.$/);
+    expect(tableFileErrorNotice(error('fct_order copy', 'fct_order'), 'taken')).toMatch(/ Another table is already called "fct_order"\. Give the file and the Table on line 2 the same new name\.$/);
+  });
+
+  it('offers Rename File only when the name is free, and just opens a file changed since', async () => {
+    const show = vi.spyOn(vscode.window, 'showWarningMessage').mockResolvedValue('Rename File' as never);
+    vi.spyOn(vscode.workspace, 'openTextDocument').mockResolvedValue({ lineCount: 20 } as never);
+    const open = vi.spyOn(vscode.window, 'showTextDocument').mockResolvedValue(undefined as never);
+    const applyEdit = vi.spyOn(vscode.workspace, 'applyEdit');
+    notifyTableFileError(error(), { state: 'free', stillDeclares: () => false });
+    expect(show.mock.calls[0].slice(1)).toEqual(['Rename File', 'Open file']);
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(applyEdit).not.toHaveBeenCalled();
+    show.mockResolvedValue(undefined);
+    notifyTableFileError(error(), { state: 'taken', stillDeclares: () => true });
+    expect(show.mock.calls[1].slice(1)).toEqual(['Open file']);
+  });
+});
+
 describe('openTableFileAt / notifyTableFileError', () => {
   it('puts the cursor on the 1-based line and column', async () => {
     vi.spyOn(vscode.workspace, 'openTextDocument').mockResolvedValue({ lineCount: 20 } as never);

@@ -113,7 +113,7 @@ import {
 } from './services/runtimeTelemetry';
 import { setErrorHook } from './services/logger';
 import { tableFileDetailCode, tableFileNoTableFeature } from './services/telemetryCanvas';
-import { notifyTableFileError, shouldWarnAboutTableFile, showRefusedWrite } from './commands/openModelFile';
+import { notifyTableFileError, openTableFileAt, shouldWarnAboutTableFile, showRefusedWrite } from './commands/openModelFile';
 import { isRefusedWrite } from './services/newSubjectAreaWriter';
 import { nearestExisting, showCommandFailure } from './commands/commandFailure';
 import {
@@ -127,6 +127,7 @@ import {
   SAVE_ALL_BUTTON,
   SEND_FEEDBACK_BUTTON,
   TRY_AGAIN_BUTTON,
+  classifyWriteFailure,
   diagramNameTakenMessage,
   feedbackPrefill,
   oursMessage,
@@ -163,12 +164,15 @@ import {
   SELECTORS_TITLE,
   SET_UP_TITLE,
   deleteFailure,
+  editNotAppliedError,
+  knownCauseOrOurs,
   layerGone,
   layersFailure,
   renameReadFailure,
   renameRefused,
   unsavedSaveFailure,
   writeFailure,
+  type CommandFailure,
 } from './services/diagramCommandErrors';
 import {
   INSTALL_HELPERS_TITLE,
@@ -266,10 +270,11 @@ import { moveRelationshipsToLibrary } from './commands/moveRelationshipsToLibrar
 import { newDbmlSubjectAreaText, planDbmlDuplicateRename, planDbmlSubjectAreaRename, planDbmlTableMoves } from './commands/dbmlLifecycle';
 import { MOVE_DIAGRAM_COMMAND, MOVE_TABLE_COMMAND, moveDiagramCommand, moveTableCommand, type MoveDbmlDeps } from './commands/moveDbml';
 import { NEW_SCHEMA_COMMAND, NEW_TABLE_COMMAND, newSchemaCommand, newTableCommand, type NewTableDeps } from './commands/newTable';
-import { onDbmlFilesRenamed, type ExplorerMoveDeps } from './commands/explorerMoves';
+import { declaredNameState, onDbmlFilesRenamed, type ExplorerMoveDeps } from './commands/explorerMoves';
 import { semanticReadmeCreate } from './services/semanticReadme';
 import { applyFileWrites } from './providers/applyFileWrites';
-import type { FileWrite } from './services/fileWrites';
+import { UnsavedFilesRefused, type FileWrite } from './services/fileWrites';
+import { isTheirsToFix, tableFileDeleteFailure, tableFileDeleteRefused, tableFilesPartlyDeleted } from './services/tableFileDeleteErrors';
 import { isErdStudioSaving, saveDocumentByUri } from './providers/documentSave';
 import { dirtyFiles, openOrDiskText } from './providers/dirtyDocuments';
 import { log, elapsedMs, setLogSink, setLogLevel, createLogger, type LogLevel } from './services/logger';
@@ -1309,8 +1314,7 @@ export function mostRecentlyModified(domains: readonly SubjectAreaSummary[]): Su
 
 /**
  * How many `.dbml` files a layer folder's `tables/` (any depth) and
- * `relationships/` hold: Remove Layer deletes the folder, so it refuses while
- * there are any. Other files (Finder's `.DS_Store`, a `.gitkeep`) do not count.
+ * `relationships/` hold: Remove Layer refuses while there are any. Other files (Finder's `.DS_Store`, a `.gitkeep`) do not count.
  */
 function layerLibraryFiles(layerDir: string): { tables: number; relationships: number } {
   const count = (dir: string, deep: boolean): number => {
@@ -1329,6 +1333,73 @@ function layerLibraryFiles(layerDir: string): { tables: number; relationships: n
     return n;
   };
   return { tables: count(path.join(layerDir, TABLES_DIR), true), relationships: count(path.join(layerDir, RELATIONSHIPS_DIR), false) };
+}
+
+/** Files that do not keep a layer's folder: Finder's own, and Git's empty-folder marker. */
+const EMPTY_FOLDER_FILES = new Set(['.DS_Store', '.gitkeep']);
+
+/**
+ * Every file left in a layer's folder (posix, relative to it; the top ones
+ * first), so Remove Layer never deletes one it has not named (#488): the
+ * user's notes, a diagram in a subfolder, a 1.9 pre-release file. A link is
+ * listed, never followed; a folder that can't be read is listed as itself.
+ */
+export function filesLeftInLayer(layerDir: string): string[] {
+  const walk = (dir: string, prefix: string): string[] => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? [] : [prefix || './'];
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    return [
+      ...entries.filter((e) => !e.isDirectory() && !EMPTY_FOLDER_FILES.has(e.name)).map((e) => `${prefix}${e.name}`),
+      ...entries.filter((e) => e.isDirectory()).flatMap((e) => walk(path.join(dir, e.name), `${prefix}${e.name}/`)),
+    ];
+  };
+  return walk(layerDir, '');
+}
+
+/** Remove Layer's question: the folder, and what in it keeps it (#488). */
+function removeLayerQuestion(label: string, folder: string, exists: boolean, left: readonly string[]): string {
+  if (!exists) return `Remove the layer "${label}"?`;
+  if (left.length === 0) return `Remove the layer "${label}"? Its empty folder, ${folder}, is deleted too.`;
+  const more = left.length - 3;
+  const named = more > 0
+    ? `${left.slice(0, 3).join(', ')} and ${more} more`
+    : [...(left.length > 1 ? [left.slice(0, -1).join(', ')] : []), left[left.length - 1]].join(' and ');
+  return `Remove the layer "${label}"? Its folder, ${folder}, holds ${left.length} other file${left.length === 1 ? '' : 's'} (${named}), so the folder is kept.`;
+}
+
+/**
+ * A Table Library command failed for a reason that is not a refusal written
+ * for the user (#482): a folder that may not be used or a full disk is said
+ * in plain words, anything else is ERD Studio's. Never the exception's text,
+ * which goes to the log and to Send Feedback's report.
+ */
+function tableCommandFailed(title: string, err: unknown, doing: string, outcome: string, retry?: () => unknown): void {
+  const line = `[ERD Studio] ${title} failed ${doing}:`;
+  if (classifyWriteFailure(err) !== 'other') log.warn(line, err); else log.error(line, err);
+  showCommandFailure(knownCauseOrOurs(title, err, { doing, outcome, retry: retry !== undefined }), err, retry ? { retry } : {});
+}
+
+/** `run`, whose own failures are said ({@link tableCommandFailed}) rather than left to reject the command, which VS Code shows as raw text. */
+function saysWhenItFails<A extends unknown[]>(title: string, doing: string, outcome: string, run: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
+  return async (...args) => {
+    try {
+      await run(...args);
+    } catch (err) {
+      tableCommandFailed(title, err, doing, outcome);
+    }
+  };
+}
+
+/** VS Code refused a set of file moves or a rename, with Save All (#243). */
+function showMoveRefused(what: 'the file moves' | 'the rename', prefix = ''): void {
+  void vscode.window.showErrorMessage(moveRefusedMessage(what, prefix), SAVE_ALL_BUTTON).then((pick) => {
+    if (pick === SAVE_ALL_BUTTON) void vscode.workspace.saveAll(false);
+  });
 }
 
 /**
@@ -2335,7 +2406,11 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     // Once per broken file per session (the service never re-reports a path, #113),
     // and not again in a later session while the file is unchanged (#164).
     if (shouldWarnAboutTableFile(context.workspaceState, error.filePath)) {
-      notifyTableFileError(error);
+      const { declared, filePath } = error;
+      notifyTableFileError(error, declared === undefined ? undefined : {
+        state: declaredNameState(tableLibraryService, filePath, declared),
+        stillDeclares: () => tableLibraryService.getTableFileErrorAt(filePath, error.name)?.declared === declared,
+      });
     }
   };
   // A model file's relationships: list could not be rewritten in place, so an edit was refused.
@@ -4487,8 +4562,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       // Delete Table File cascade, so a diagram never imports a deleted file.
       const dbmlTables = rows.filter((r) => r.dbml).map((r) => r.table);
       const dbmlNames = rows.filter((r) => r.dbml).map((r) => r.label);
-      const yamlRows = rows.filter((r) => !r.dbml);
-      const yamlNames = yamlRows.map((r) => r.label);
+      const yamlNames = rows.filter((r) => !r.dbml).map((r) => r.label);
       const subject = names.length === 1 ? `table "${names[0]}"` : `${names.length} tables (${names.join(', ')})`;
       const confirm = await vscode.window.showWarningMessage(
         yamlNames.length === 0
@@ -4499,32 +4573,69 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         { modal: true },
         'Delete',
       );
-      if (confirm === 'Delete') {
-        try {
-          if (dbmlTables.length > 0) {
-            const result = await editorProvider.deleteTablesWithCascade(dbmlTables);
+      if (confirm !== 'Delete') return;
+      const fileOf = (table: TableId | string): string | undefined =>
+        (typeof table === 'string' ? tableLibraryService.tablePath(table) : tableLibraryService.findTableById(table)?.filePath);
+      const failed = (failure: CommandFailure, err: unknown, retry: () => Promise<void>): void => {
+        const line = '[ERD Studio] Delete Table failed:';
+        if (isTheirsToFix(err)) log.warn(line, err); else log.error(line, err);
+        // Unsaved changes: the tab that holds them, not the file in the system's file manager.
+        const showTab = err instanceof UnsavedFilesRefused ? { showTab: () => openTableFileAt(err.filePaths[0]) } : {};
+        showCommandFailure(failure, err, { retry, ...showTab });
+      };
+      type DeleteRow = { label: string; table: TableId | string; dbml: boolean; file: string; name: string; shown: string };
+      const deleteRows = async (asked: readonly DeleteRow[]): Promise<void> => {
+        // Try Again may be pressed late: only a file still there, and still that table's, is deleted (never a namesake's).
+        const at = asked.filter((r) => fs.existsSync(r.file) && fileOf(r.table) === r.file);
+        const dbml = at.filter((r) => r.dbml);
+        const yaml = at.filter((r) => !r.dbml);
+        if (dbml.length > 0) {
+          const again = (): Promise<void> => deleteAndRefresh(at);
+          try {
+            const result = await editorProvider.deleteTablesWithCascade(dbml.map((r) => r.table));
             if (!result.ok) {
               // Files the reconcile could not put back are already named in its modal; saying nothing was deleted would contradict it.
-              if (result.unrestored.length === 0) {
-                void vscode.window.showErrorMessage(`Delete Table: VS Code did not apply the change, so ${dbmlNames.length === 1 ? `"${dbmlNames[0]}" was` : `${dbmlNames.map((n) => `"${n}"`).join(', ')} were`} not deleted.`);
-              }
+              if (result.unrestored.length === 0) showCommandFailure(tableFileDeleteRefused(dbml.map((r) => r.shown)), editNotAppliedError(), { retry: again });
               return;
             }
+          } catch (err) {
+            // What is gone is read from the disk: a throw may follow the delete.
+            const deleted = dbml.filter((r) => !fs.existsSync(r.file)).length;
+            failed(tableFileDeleteFailure(err, { tables: dbml, deleted, semanticRoot: fullSemanticDirPath, workspaceRoot }), err, again);
+            return;
           }
-          for (const row of yamlRows) tableLibraryService.deleteTable(row.table);
-        } catch (err) {
-          void vscode.window.showErrorMessage(`Delete Table: ${err instanceof Error ? err.message : String(err)}`);
-          tableLibraryProvider.refresh();
-          return;
         }
-        tableLibraryProvider.refresh();
-      }
+        // YAML files go one at a time: one that can't be deleted never stops the rest.
+        const left: Array<{ row: DeleteRow; shown: string; err: unknown }> = [];
+        for (const row of yaml) {
+          try {
+            tableLibraryService.deleteTable(row.table);
+          } catch (err) {
+            if (fs.existsSync(row.file)) left.push({ row, shown: row.shown, err });
+            else log.error('[ERD Studio] Delete Table: refreshing the library after a delete failed:', err);
+          }
+        }
+        if (left.length === 0) return;
+        // Ours, when there is one, is what the report and the count are about.
+        const err = (left.find((l) => !isTheirsToFix(l.err)) ?? left[0]).err;
+        const again = (): Promise<void> => deleteAndRefresh(left.map((l) => l.row));
+        if (left.length < at.length) failed(tableFilesPartlyDeleted(left, at.length), err, again);
+        else if (classifyWriteFailure(err) === 'permission') failed(tableFileDeleteRefused(left.map((l) => l.shown)), err, again);
+        else failed(tableFileDeleteFailure(err, { tables: yaml, deleted: 0, semanticRoot: fullSemanticDirPath, workspaceRoot }), err, again);
+      };
+      const deleteAndRefresh = async (asked: readonly DeleteRow[]): Promise<void> => {
+        try { await deleteRows(asked); } finally { tableLibraryProvider.refresh(); }
+      };
+      await deleteAndRefresh(rows.flatMap((r) => {
+        const file = fileOf(r.table);
+        return file === undefined ? [] : [{ ...r, file, name: r.label, shown: tableLibraryService.libraryRelativePath(file) }];
+      }));
     }),
     registerCommand('erdStudio.selectDbtProject', (target?: unknown) =>
       selectDbtProject(context, workspaceRoot, semanticDir, typeof target === 'string' ? target : undefined)),
     // Move top-level logical-models/*.yml files into the folder of the one
     // layer whose domains use them (issue #76). Prompted, one WorkspaceEdit.
-    registerCommand('erdStudio.organizeModelLibrary', async () => {
+    registerCommand('erdStudio.organizeModelLibrary', saysWhenItFails('Organise Table Library', 'while moving the table files', 'some of them may not have been moved', async () => {
       if (!tableLibraryService.dirExists()) {
         void vscode.window.showInformationMessage('Organise Table Library: there is no Table Library folder yet.');
         return;
@@ -4591,7 +4702,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
           if (isRefusedWrite(err)) {
             showRefusedWrite('Organise Table Library', err, { semanticRoot: fullSemanticDirPath, workspaceRoot, outcome: 'Nothing was changed.' });
           } else {
-            void vscode.window.showErrorMessage(`Organise Table Library: ${err instanceof Error ? err.message : String(err)} Nothing was changed.`);
+            tableCommandFailed('Organise Table Library', err, 'while working out the moves', 'nothing was changed', () => vscode.commands.executeCommand('erdStudio.organizeModelLibrary'));
           }
           return;
         }
@@ -4616,7 +4727,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         }
         const result = await applyHeldLifecycleWrites(writes, path.dirname(modelsDir), yamlRenames);
         if (!result.ok) {
-          if (result.unrestored.length === 0) void vscode.window.showErrorMessage(moveRefusedMessage('the file moves', 'Organise Table Library: '), SAVE_ALL_BUTTON).then((pick) => { if (pick === SAVE_ALL_BUTTON) { void vscode.workspace.saveAll(false); } });
+          if (result.unrestored.length === 0) showMoveRefused('the file moves', 'Organise Table Library: ');
           return;
         }
         for (const move of plan.moves) {
@@ -4657,7 +4768,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         for (const folder of newFolders) {
           try { fs.rmdirSync(folder); } catch { /* not empty, or already gone */ }
         }
-        void vscode.window.showErrorMessage(moveRefusedMessage('the file moves', 'Organise Table Library: '), SAVE_ALL_BUTTON).then((pick) => { if (pick === SAVE_ALL_BUTTON) { void vscode.workspace.saveAll(false); } });
+        showMoveRefused('the file moves', 'Organise Table Library: ');
         return;
       }
       // Our own moves: the watcher must not bounce them back as external
@@ -4680,7 +4791,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       void vscode.window.showInformationMessage(
         `Moved ${plan.moves.length} table file${plan.moves.length === 1 ? '' : 's'} into layer folders.`,
       );
-    }),
+    })),
     // Move a DBML table to another schema folder (any layer), or a DBML diagram
     // to another layer (§2.8): every use line and Ref end follows, one edit.
     registerCommand(MOVE_TABLE_COMMAND, (arg?: unknown, selection?: unknown) =>
@@ -4696,7 +4807,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     // when both DBML copies sit in one layer — with an alias that
     // keeps the table name, and repoint the domains of its layer at it.
     // Prompted, one WorkspaceEdit, one undo step.
-    registerCommand('erdStudio.resolveDuplicateModel', async (arg?: TableLibraryNode | string) => {
+    registerCommand('erdStudio.resolveDuplicateModel', saysWhenItFails('Give Duplicate Its Own Name', 'while renaming the table', 'it may not have been renamed', async (arg?: TableLibraryNode | string) => {
       const entries = tableLibraryService.listTableFiles();
       // A duplicate within one library (#182: `tables/` too; a DBML table shadowed
       // by a DBML table). A copy in another kind of library (a `tables/` file
@@ -4756,7 +4867,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
           if (isRefusedWrite(err)) {
             showRefusedWrite('Give Duplicate Its Own Name', err, { semanticRoot: fullSemanticDirPath, workspaceRoot: root, outcome: 'Nothing was changed.' });
           } else {
-            void vscode.window.showErrorMessage(`Give Duplicate Its Own Name: ${err instanceof Error ? err.message : String(err)} Nothing was changed.`);
+            tableCommandFailed('Give Duplicate Its Own Name', err, 'while working out the rename', 'nothing was changed', () => vscode.commands.executeCommand('erdStudio.resolveDuplicateModel', dup.filePath));
           }
           return;
         }
@@ -4778,7 +4889,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         }
         const result = await applyLifecycleWrites(planned.writes, path.dirname(tableLibraryService.getTablesDir()));
         if (!result.ok) {
-          if (result.unrestored.length === 0) void vscode.window.showErrorMessage(`Could not rename ${libPath(dup.filePath)}; nothing was changed.`);
+          if (result.unrestored.length === 0) showMoveRefused('the rename');
           return;
         }
         if (result.unsaved.length > 0) {
@@ -4886,7 +4997,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
       const result = await applyLifecycleWrites(writes, path.dirname(tableLibraryService.getTablesDir()), [], (reason) => saveFailures.add(reason));
       if (!result.ok) {
         // A file the reconcile could not put back is already named in its modal.
-        if (result.unrestored.length === 0) void vscode.window.showErrorMessage(moveRefusedMessage('the rename'), SAVE_ALL_BUTTON).then((pick) => { if (pick === SAVE_ALL_BUTTON) { void vscode.workspace.saveAll(false); } });
+        if (result.unrestored.length === 0) showMoveRefused('the rename');
         return;
       }
       // Domain edits land in memory; a canvas never sits dirty, so they were
@@ -4908,7 +5019,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
         `${libPath(newPath)} is now its own table, "${newName}" (warehouse table: ${plan.alias}).` +
         (repointedPaths.length ? ` Updated ${repointedPaths.length} diagram${repointedPaths.length === 1 ? '' : 's'}.` : ''),
       );
-    }),
+    })),
     // Store every domain file's relationships once, in their from-models'
     // library files (#126). The opt-in for a project that keeps them per domain.
     registerCommand('erdStudio.moveRelationshipsToLibrary', () =>
@@ -5755,17 +5866,23 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
           return;
         }
 
-        // Its folder is deleted with everything in it: never a layer's tables or relationships files (§2.8).
-        const held = layerLibraryFiles(path.join(workspaceRoot, semanticDir, layerId));
+        // Never while it holds tables or relationships files (§2.8).
+        const layerDir = path.join(workspaceRoot, semanticDir, layerId);
+        const held = layerLibraryFiles(layerDir);
         if (held.tables > 0 || held.relationships > 0) {
+          const what = [
+            ...(held.tables > 0 ? [`${held.tables} table${held.tables === 1 ? '' : 's'}`] : []),
+            ...(held.relationships > 0 ? [`${held.relationships} relationships file${held.relationships === 1 ? '' : 's'}`] : []),
+          ].join(' and ');
           void vscode.window.showErrorMessage(
-            `Cannot remove layer "${layer.label}": it holds ${held.tables} table(s) and ${held.relationships} relationships file(s). Move or delete them first.`,
+            `Can't remove the layer "${layer.label}": it holds ${what}. Move or delete ${held.tables + held.relationships === 1 ? 'it' : 'them'} first.`,
           );
           return;
         }
 
+        const folder = `${semanticDir}/${layerId}/`;
         const confirm = await vscode.window.showWarningMessage(
-          `Remove layer "${layer.label}"? This will delete the directories.`,
+          removeLayerQuestion(layer.label, folder, fs.existsSync(layerDir), filesLeftInLayer(layerDir)),
           { modal: true },
           'Remove',
         );
@@ -5776,15 +5893,16 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
           await layerService.removeLayer(layerId);
           removed = true;
 
-          // Remove layer directory
-          const layerDir = path.join(workspaceRoot, semanticDir, layerId);
-          if (fs.existsSync(layerDir)) {
+          // Its folder only when nothing is left in it, looked at again now: a file may have
+          // arrived while the question was open (#488).
+          const kept = filesLeftInLayer(layerDir).length > 0;
+          if (!kept && fs.existsSync(layerDir)) {
             await vscode.workspace.fs.delete(vscode.Uri.file(layerDir), { recursive: true });
           }
 
           treeProvider.refresh();
           decorationProvider.refresh();
-          void vscode.window.showInformationMessage(`Layer "${layer.label}" removed.`);
+          void vscode.window.showInformationMessage(`Layer "${layer.label}" removed.${kept ? ` Its folder, ${folder}, was kept.` : ''}`);
         } catch (err) {
           if (removed) { treeProvider.refresh(); decorationProvider.refresh(); }
           layerService.invalidateCache();
@@ -5808,7 +5926,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
             const defaultLayers = layerService.getAllLayers();
             await layerService.saveConfig(defaultLayers);
             refreshContextKeys();
-            void vscode.window.showInformationMessage('Layer configuration saved with default layers (Silver, Gold).');
+            void vscode.window.showInformationMessage(`Layer configuration saved: ${defaultLayers.map((l) => l.label).join(', ')}.`);
             return;
           }
 

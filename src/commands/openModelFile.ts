@@ -14,6 +14,7 @@ import { isSampleRowsRefusal, refusalLocation, type RefusedWrite } from '../serv
 import { log } from '../services/logger';
 import { telemetry } from '../services/telemetryService';
 import { dbmlFileStem, isNoTableError, noTableAdvice } from '../services/tableFileNoTable';
+import { TABLE_NAME_PATTERN } from '../types/naming';
 
 /** Open `filePath`, placing the cursor at the 1-based `line` / `column` when given (in `viewColumn`, else the active one). */
 export async function openTableFileAt(filePath: string, line?: number, column?: number, viewColumn?: vscode.ViewColumn): Promise<void> {
@@ -81,7 +82,7 @@ export function showRefusedWrite(
 /** The tip for each of ERD Studio's own DBML table-file rules (`structure:<rule>` codes). */
 const DBML_STRUCTURE_TIPS: Readonly<Record<string, string>> = {
   'structure:notOneTable': 'Tip: a table file holds exactly one Table. Move any other Table to its own file.',
-  'structure:nameMismatch': "Tip: name the Table as its file, or rename the file to the Table's name.",
+  'structure:nameMismatch': "Tip: name the Table as its file, or rename the file to the Table's name and choose Update, so its diagrams and relationships follow.",
   'structure:unsupportedElement': 'Tip: a table file holds one Table and nothing else. Remove the Project, TableGroup or Note block, or move a Records block into its Table.',
   'structure:metadataTarget': 'Tip: a Metadata block names a table or column this file does not declare. Rename or remove the block.',
 };
@@ -132,11 +133,39 @@ export function noTableTip(filePath: string, schema?: string): string {
   return `Tip: ${advice.charAt(0).toUpperCase()}${advice.slice(1)}.`;
 }
 
+/**
+ * What stands between a mismatched table file and its Table's name (#489):
+ * `free`, `taken` by another table, or `no` (not a table name, or the files
+ * that point at it would not follow a rename).
+ */
+export type DeclaredNameState = 'free' | 'taken' | 'no';
+
+/**
+ * The notification for a `.dbml` file whose Table has another name (#489).
+ * Valid DBML, so never called a DBML error: both names, and only the ways
+ * out that work.
+ */
+function nameMismatchNotice(filePath: string, declared: string, line: number | undefined, state: DeclaredNameState): string {
+  const stem = dbmlFileStem(filePath);
+  const at = line !== undefined ? ` on line ${line}` : '';
+  const keepable = TABLE_NAME_PATTERN.test(stem);
+  const fix = state === 'free'
+    ? keepable
+      ? `To keep "${stem}", change the name${at}. To call it "${declared}", rename the file and choose Update.`
+      : `Rename the file to ${declared}.dbml, and choose Update if asked.`
+    : `${state === 'taken' ? `Another table is already called "${declared}". ` : ''}${keepable
+      ? `Change the name${at} to "${stem}".`
+      : `Give the file and the Table${at} the same new name.`}`;
+  return `${path.basename(filePath)} holds a table called "${declared}". A table and its file must have the same name, so it can't be shown on the diagram. ${fix}`;
+}
+
 /** The notification text for a model file that exists but cannot be read. */
 export function tableFileErrorNotice(
-  error: Pick<TableFileError, 'filePath' | 'kind' | 'line' | 'mergeConflict' | 'readable' | 'key' | 'code' | 'noTable' | 'schema'>,
+  error: Pick<TableFileError, 'filePath' | 'kind' | 'line' | 'mergeConflict' | 'readable' | 'key' | 'code' | 'noTable' | 'schema' | 'declared'>,
+  declaredName: DeclaredNameState = 'free',
 ): string {
   const base = path.basename(error.filePath);
+  if (error.declared !== undefined) return nameMismatchNotice(error.filePath, error.declared, error.line, declaredName);
   if (isNoTableError(error)) {
     // A file started by hand, not a broken one (#416): say what is missing and how it is named.
     const advice = noTableAdvice(dbmlFileStem(error.filePath), error.schema);
@@ -161,14 +190,43 @@ export function tableFileErrorNotice(
   return `${base} has a ${format} error${where} and can't be shown on the diagram. ${tip}`;
 }
 
+/** Renames a mismatched table file to its Table's name (#489). */
+export const RENAME_FILE_BUTTON = 'Rename File';
+
+/**
+ * Rename `error`'s file to its Table's name, as an F2 in the Explorer does.
+ * Deliberately not `applyFileWrites`, which marks a rename as ERD Studio's
+ * own: this one must reach the Explorer-move listener, whose question and
+ * plan make every reference follow. The file is only opened when it changed
+ * since the warning, or the name was taken meanwhile.
+ */
+async function renameFileToItsTable(error: TableFileError, declared: string, stillDeclares: () => boolean): Promise<void> {
+  const target = path.join(path.dirname(error.filePath), `${declared}.dbml`);
+  if (!stillDeclares() || fs.existsSync(target)) return openTableFileAt(error.filePath, error.line, error.column);
+  const edit = new vscode.WorkspaceEdit();
+  edit.renameFile(vscode.Uri.file(error.filePath), vscode.Uri.file(target), { overwrite: false });
+  if (!(await vscode.workspace.applyEdit(edit))) {
+    void vscode.window.showErrorMessage(`VS Code could not rename ${path.basename(error.filePath)} to ${declared}.dbml. Rename it in the Explorer, then choose Update.`);
+  }
+}
+
 /**
  * Show one non-blocking warning for a broken model file, whose **Open file**
- * opens it at the error. Never throws; the returned promise is not meant to be
- * awaited by the caller.
+ * opens it at the error, and for a file whose Table has another name, free to
+ * take, **Rename File** ({@link renameFileToItsTable}). Never throws; the
+ * returned promise is not meant to be awaited by the caller.
  */
-export function notifyTableFileError(error: TableFileError): void {
-  void Promise.resolve(vscode.window.showWarningMessage(tableFileErrorNotice(error), 'Open file'))
+export function notifyTableFileError(
+  error: TableFileError,
+  mismatch?: { state: DeclaredNameState; stillDeclares: () => boolean },
+): void {
+  const { declared } = error;
+  const buttons = declared !== undefined && mismatch?.state === 'free' ? [RENAME_FILE_BUTTON, 'Open file'] : ['Open file'];
+  void Promise.resolve(vscode.window.showWarningMessage(tableFileErrorNotice(error, mismatch?.state), ...buttons))
     .then((choice) => {
+      if (choice === RENAME_FILE_BUTTON && declared !== undefined && mismatch) {
+        return renameFileToItsTable(error, declared, mismatch.stillDeclares);
+      }
       if (choice === 'Open file') {
         return openTableFileAt(error.filePath, error.line, error.column);
       }

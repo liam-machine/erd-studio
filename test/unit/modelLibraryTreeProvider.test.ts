@@ -1033,7 +1033,7 @@ describe('TableLibraryTreeProvider: compact rows (the default)', () => {
       '',
       'addresse.dbml declares Table address; name the Table as its file (or rename the file) (line 1)',
       '',
-      "Tip: name the Table as its file, or rename the file to the Table's name.",
+      "Tip: name the Table as its file, or rename the file to the Table's name and choose Update, so its diagrams and relationships follow.",
     ].join('\n'));
   });
 

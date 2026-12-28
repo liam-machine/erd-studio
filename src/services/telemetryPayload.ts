@@ -965,6 +965,10 @@ export const FEATURES = [
   // opened the settings that hold it, or turned the warning off on this computer.
   'projectPathOpenSettings',
   'projectPathWarnOff',
+  // A change made to the design from the Compare panel was saved (its Add, Add
+  // all, Use and Remove buttons, and Add on the diagram): one per press, beside
+  // the editColumn every accepted press counts. Never what was changed.
+  'compareApplied',
 ] as const;
 export type TelemetryFeature = (typeof FEATURES)[number];
 
@@ -1433,6 +1437,10 @@ export const MAX_DIAGRAM_ID = 65535;
 /** The entry that adds up every diagram past {@link MAX_DIAGRAMS} on one day. */
 export const OTHER_DIAGRAM_ID = 0;
 export const MAX_DIAGRAM_EDITS = 1000;
+/** At most this many repositories are listed for one day; a further one is left out. */
+export const MAX_REPOS = 5;
+/** A repository's hash as sent (`repoHash.ts`): 16 hex digits, so a name can never be sent in its place. */
+const REPO_HASH = /^[0-9a-f]{16}$/;
 
 /** The Worker refuses a day older than this, so a heartbeat for one is not sent. */
 export const MAX_HEARTBEAT_AGE_DAYS = 7;
@@ -1554,6 +1562,8 @@ export interface DailyCounters {
   env?: CounterEnv;
   /** Today's use per diagram ({@link recordDiagramUse}). Absent until a diagram is opened or edited. */
   diagrams?: DiagramUse[];
+  /** The repositories a diagram was opened in today, as hashes ({@link recordRepo}). Absent until there is one. */
+  repos?: string[];
   /** AI assistants detected on this machine today (union). */
   assistants?: TelemetryAssistant[];
   /** ERD Studio harness targets installed and version-marked in the open project today (union). */
@@ -1647,6 +1657,8 @@ export interface HeartbeatBody {
   platforms?: TelemetryPlatform[];
   /** Use per diagram that day; omitted when no diagram was opened or edited. */
   diagrams?: DiagramUse[];
+  /** Hashes of the repositories a diagram was opened in that day; omitted when there was none. */
+  repos?: string[];
   /** The onboarding trail; omitted on a day it was not kept. */
   trail?: TrailEntry[];
   /** With `trail`: entries past its cap, counted only. */
@@ -2112,6 +2124,20 @@ export function sentDiagrams(diagrams: unknown): DiagramUse[] {
   return out;
 }
 
+/** Note that a diagram was opened in the repository with this hash (`repoHash.ts`). */
+export function recordRepo(state: DailyCounters, hash: string): DailyCounters {
+  const list = sentRepos(state.repos);
+  if (!REPO_HASH.test(hash) || list.includes(hash) || list.length >= MAX_REPOS) return state;
+  return { ...state, repos: [...list, hash] };
+}
+
+/** `repos` as sent: hashes only, each once, at most {@link MAX_REPOS}. */
+export function sentRepos(repos: unknown): string[] {
+  if (!Array.isArray(repos)) return [];
+  const hashes = repos.filter((r): r is string => typeof r === 'string' && REPO_HASH.test(r));
+  return [...new Set(hashes)].slice(0, MAX_REPOS);
+}
+
 export function recordStage(state: DailyCounters, stage: TelemetryStage): DailyCounters {
   return { ...state, stages: addOnce(state.stages, stage) };
 }
@@ -2407,6 +2433,7 @@ export function buildHeartbeat(state: DailyCounters, env: HeartbeatEnv): Heartbe
       : {}),
     ...(Array.isArray(state.platforms) ? { platforms: PLATFORMS.filter(p => state.platforms?.includes(p)) } : {}),
     ...(sentDiagrams(state.diagrams).length > 0 ? { diagrams: sentDiagrams(state.diagrams) } : {}),
+    ...(sentRepos(state.repos).length > 0 ? { repos: sentRepos(state.repos) } : {}),
     ...(Array.isArray(state.trail)
       ? { trail: sentTrail(state.trail), trailDropped: clampCount(state.trailDropped ?? 0, MAX_TRAIL_DROPPED) }
       : {}),
