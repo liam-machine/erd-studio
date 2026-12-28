@@ -13,6 +13,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 ### Changed
 
 - **A table file whose Table has another name says so plainly.** The warning names both, no longer calls it a DBML error, and offers **Rename File** when the new name is free.
+- Anonymous usage counts now include changes you make to your design from **Compare with dbt**: that a change was saved, never what it was.
 
 ### Fixed
 

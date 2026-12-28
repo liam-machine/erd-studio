@@ -927,11 +927,18 @@ describe('validation — acceptance and normalisation', () => {
     assert.deepEqual(WORKER_FEATURES.slice(held, held + keys.length), keys);
   });
 
-  it('keeps what was done with the projectPath warning (#463), last in the list, and drops a look-alike', async () => {
+  it('keeps what was done with the projectPath warning (#463), and drops a look-alike', async () => {
     const features = { projectPathOpenSettings: 1, projectPathWarnOff: 2 };
     const params = await storedParams(heartbeat({ features: { ...features, projectPathValue: 1 } }));
     assert.deepEqual(JSON.parse(params[17]), features);
-    assert.deepEqual(WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('hostHeldUnclear') + 1), Object.keys(features));
+    const at = WORKER_FEATURES.indexOf('hostHeldUnclear') + 1;
+    assert.deepEqual(WORKER_FEATURES.slice(at, at + 2), Object.keys(features));
+  });
+
+  it('keeps the changes saved from Compare, last in the list, and drops a look-alike', async () => {
+    const params = await storedParams(heartbeat({ features: { compareApplied: 2, compareAppliedTable: 1 } }));
+    assert.deepEqual(JSON.parse(params[17]), { compareApplied: 2 });
+    assert.deepEqual(WORKER_FEATURES.slice(WORKER_FEATURES.indexOf('projectPathWarnOff') + 1), ['compareApplied']);
   });
 
   it('refuses a host-wait count over the per-key cap', async () => {
