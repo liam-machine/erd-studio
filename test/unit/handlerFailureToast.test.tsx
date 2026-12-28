@@ -143,3 +143,42 @@ describe('the sample-rows safety net on the canvas (#409): Send Feedback and Ope
     expect(useEditorStore.getState().errorOpenFile).toBeNull();
   });
 });
+
+describe('a comparison that failed (#487)', () => {
+  const FAILED = { type: 'discrepancyReport', payload: null, failed: true };
+  const comparing = () => useEditorStore.getState().discrepancyVisible;
+  function openComparing() {
+    render(<App />);
+    host({ type: 'domainLoaded', payload: emptySubjectArea, welcomeDismissed: true });
+    act(() => { useEditorStore.getState().setDiscrepancyVisible(true); });
+    expect(screen.getAllByText('Comparing with dbt').length).toBeGreaterThan(0);
+  }
+
+  it('puts the pill out and keeps the message, with Open File', () => {
+    openComparing();
+    host(FAILED);
+    host({ type: 'error', payload: { message: "Can't compare with dbt: sales.dbml has a mistake on line 1, column 10. Fix it, then compare again.", kind: 'compare', openFile: { file: '.erd-studio/gold/diagrams/sales.dbml', line: 1 } } });
+    expect(comparing()).toBe(false);
+    expect(screen.queryByText('Comparing with dbt')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain("Can't compare with dbt");
+    expect(screen.getByRole('button', { name: 'Open File' })).toBeTruthy();
+  });
+
+  it('one click on Compare with dbt tries again, and takes the old message away', () => {
+    openComparing();
+    host(FAILED);
+    host({ type: 'error', payload: { message: OURS, kind: 'compare', feedback: PREFILL } });
+    mockVsCode.postMessage.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /^dbt/ }));
+    fireEvent.click(screen.getByText('Compare with dbt'));
+    expect(mockVsCode.postMessage).toHaveBeenCalledWith({ type: 'toggleDiscrepancy', payload: { enabled: true, compareAgainst: 'physical' } });
+    expect(comparing()).toBe(true);
+    expect(useEditorStore.getState().error).toBeNull();
+  });
+
+  it('a plain null (the answer to Stop) never closes a comparison started since', () => {
+    openComparing();
+    host({ type: 'discrepancyReport', payload: null });
+    expect(comparing()).toBe(true);
+  });
+});

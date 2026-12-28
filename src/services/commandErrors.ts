@@ -437,6 +437,24 @@ export function noReadyFeedbackPrefill(surface: 'canvas' | 'draft', afterReload 
   };
 }
 
+/**
+ * Compare with dbt could not read the diagram's own file (#487): what is
+ * wrong with it, naming the file by its base name (it is the diagram on
+ * screen). Undefined when the failure is not the file's.
+ */
+export function compareFileProblem(err: unknown, filePath: string): { message: string; openable: boolean; line?: number } | undefined {
+  const name = path.basename(filePath);
+  const problem = describeDiagramFileProblem(err, filePath, name);
+  if (!problem) return undefined;
+  const lead = "Can't compare with dbt:";
+  const line = problem.line !== undefined ? { line: problem.line } : {};
+  if (err instanceof SubjectAreaFileError && (err.reason === 'invalid-dbml' || err.reason === 'invalid-json') && !err.mergeConflict) {
+    const at = err.line === undefined ? '' : ` on line ${err.line}${err.column !== undefined ? `, column ${err.column}` : ''}`;
+    return { message: `${lead} ${name} has a mistake${at}. Fix it, then compare again.`, openable: true, ...line };
+  }
+  return { message: `${lead} there is a problem with ${name}: ${problem.reason}.`, openable: problem.openable, ...line };
+}
+
 /** Why a write failed, as far as the user can do something about it. */
 export type WriteFailure = 'permission' | 'disk-full' | 'other';
 
@@ -464,6 +482,12 @@ export function classifyWriteFailure(err: unknown): WriteFailure {
   // `openTextDocument` wraps a `FileSystemError` in a plain Error: only its message says NoPermissions.
   if (/\b(?:EACCES|EPERM|EROFS|NoPermissions)\b/.test(message)) return 'permission';
   return 'other';
+}
+
+/** Another program holds the file open (EBUSY, on Windows): the user's to close. */
+export function isFileBusy(err: unknown): boolean {
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+  return code === 'EBUSY' || /\bEBUSY\b/.test(err instanceof Error ? err.message : '');
 }
 
 /** The file a Node `fs` error names (`err.path`), when it names one. */

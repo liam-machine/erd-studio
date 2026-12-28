@@ -15,8 +15,9 @@ export type FileWrite =
 
 /** A file a planned write would change is open with unsaved edits; nothing was written. Absolute paths. */
 export class UnsavedFilesRefused extends Error {
-  constructor(readonly filePaths: readonly string[]) {
-    super(`${filePaths.length} file(s) have unsaved changes.`);
+  /** `message`: a sentence for the user, for a caller that shows it as it is. */
+  constructor(readonly filePaths: readonly string[], message = `${filePaths.length} file(s) have unsaved changes.`) {
+    super(message);
     this.name = 'UnsavedFilesRefused';
   }
 }

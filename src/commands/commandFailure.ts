@@ -24,6 +24,7 @@ import {
 import { SHOW_FOLDER_BUTTON, type CommandFailure } from '../services/diagramCommandErrors';
 import { log } from '../services/logger';
 import { isTelemetryErrorCode, writeFailureFeature } from '../services/runtimeTelemetry';
+import { wasRecorded } from '../services/telemetryOnce';
 import { telemetry } from '../services/telemetryService';
 import { openTableFileAt } from './openModelFile';
 
@@ -121,6 +122,8 @@ export function showCommandFailure(
  * Fixed keys only; the exception's text never leaves the device.
  */
 export function recordCommandFailure(failure: CommandFailure, err: unknown): void {
+  // A canvas handler has counted it under its own keys (#482).
+  if (wasRecorded(err)) return;
   try {
     if (failure.code !== undefined) {
       if (isTelemetryErrorCode(failure.code)) telemetry.error(failure.code);
