@@ -36,7 +36,7 @@ behalf (its `telemetry.json` lists every field):
 1. **Store only the validated body fields, and the Worker's own counts of
    them.** A `heartbeats` row is the fields in `schema.sql`, every one of them
    an enum, a bucket, a bounded integer, a date, a strictly matched version
-   string or the install id — plus `received_day`, the UTC date the Worker
+   string, a repository hash (`repos`, below) or the install id — plus `received_day`, the UTC date the Worker
    received it. There is no free text anywhere in the schema. Unknown keys in
    the body are **dropped**, not stored. The one ordered field, `trail` (an
    install's first week, the 7 days after a major update and days the guide
@@ -441,6 +441,35 @@ nothing to look up a number in, and no reason to copy one anywhere. A row
 with `diagrams` NULL is a day without a diagram, or a client from before the
 field; the Worker that predates migration 0006 drops the field, so deploy
 the Worker before the extension release that sends it.
+
+### People per repository (migrations/0007)
+
+`repos` is the git repositories a diagram was opened in that day: a JSON array
+of at most 5 hashes, each the first 16 hex digits of a SHA-256 of the remote's
+`owner/name` (`src/services/repoHash.ts`). The extension reads the `origin`
+remote from the repository's own git config and hashes it on the device; the
+name, address, host and folder are never sent. NULL is a day with no diagram
+opened, a folder with no hosted remote, one of our own sample repositories, or
+a client from before the field.
+
+**A hash is not a secret.** Nobody can read a name out of it, but whoever can
+read the database can test a guess. Never test one, never publish a hash, and
+report counts only.
+
+"People" are installs: one person on two machines counts twice. An install is
+in a repository when it opened a diagram there, so the figure sits on the same
+base as "active" above; a teammate who never opened a diagram is not counted.
+A personal fork has its own owner, so it counts as another repository.
+
+```bash
+# How many repositories have 1, 2, 3… people, over 28 days
+npx wrangler d1 execute erd-studio-telemetry --remote --command \
+  "SELECT people, COUNT(*) AS repos FROM (SELECT j.value AS repo, COUNT(DISTINCT h.install_id) AS people FROM heartbeats h, json_each(h.repos) j WHERE h.day >= date('now','-28 days') AND h.day < date('now') AND COALESCE(h.dev, 0) = 0 GROUP BY j.value) GROUP BY people ORDER BY people"
+```
+
+Read it beside how many active installs sent a hash at all: until most users
+are on a version that sends it, a team shows only its updated members, so
+early figures are too low.
 
 ### Native DBML storage (2.0)
 
@@ -2500,7 +2529,7 @@ must stay green in a clone that has never touched this directory.
 
 > Moved from the root `CLAUDE.md`. Read before touching `src/services/telemetryPayload.ts`, `telemetryService.ts` or any `telemetry.*` call site.
 
-One anonymous heartbeat per UTC day, describing the **previous** day, plus (2.0) at most `MAX_PROVISIONAL_SENDS` = 3 same-day interim copies of today (B2, below). The body is a contract with the Worker in `telemetry/` — `v`, `installId`, `day`, `extVersion`, `vscodeMajor`, `os`, `tenure`, `activation`, `hasSemanticDir`, `domainCount`, `activations`, `canvasOpens`, `stages`, `schemaFormats`, `modelCount`, `manifest`, `catalog`, `features`, `errors`, plus the **optional** 1.6.3 fields `host`, `remote`, `dev`, `assistants`, `harnesses`, `activeDays28`, `canvasDays28`, `firstCanvas` (the Worker stores NULL when a client omits them), and the optional `physicalTools` / `platforms` (migration `0003`; omitted on a day no detection ran, `[]` when it ran and found nothing) — and a field or allowed value changes in both places, in one PR. **Evolve the contract additively:** the Worker rejects a heartbeat whose `v` it does not know but drops unknown top-level and `features` / `errors` keys, so new fields are optional, new keys are appended, `HEARTBEAT_VERSION` stays `1`, and the Worker (plus any `telemetry/migrations/*.sql` D1 migration, applied first) is deployed before the release that sends them — `deploy.yml` does both, in that order, for a Worker change merged in the same PR as the extension change or earlier. `telemetry.json` (repo root, VS Code's format) lists every field and must be kept in step. The README deliberately does not mention telemetry — do not add a section back.
+One anonymous heartbeat per UTC day, describing the **previous** day, plus (2.0) at most `MAX_PROVISIONAL_SENDS` = 3 same-day interim copies of today (B2, below). The body is a contract with the Worker in `telemetry/` — `v`, `installId`, `day`, `extVersion`, `vscodeMajor`, `os`, `tenure`, `activation`, `hasSemanticDir`, `domainCount`, `activations`, `canvasOpens`, `stages`, `schemaFormats`, `modelCount`, `manifest`, `catalog`, `features`, `errors`, plus the **optional** 1.6.3 fields `host`, `remote`, `dev`, `assistants`, `harnesses`, `activeDays28`, `canvasDays28`, `firstCanvas` (the Worker stores NULL when a client omits them), and the optional `physicalTools` / `platforms` (migration `0003`; omitted on a day no detection ran, `[]` when it ran and found nothing) and `repos` (migration `0007`) — and a field or allowed value changes in both places, in one PR. **Evolve the contract additively:** the Worker rejects a heartbeat whose `v` it does not know but drops unknown top-level and `features` / `errors` keys, so new fields are optional, new keys are appended, `HEARTBEAT_VERSION` stays `1`, and the Worker (plus any `telemetry/migrations/*.sql` D1 migration, applied first) is deployed before the release that sends them — `deploy.yml` does both, in that order, for a Worker change merged in the same PR as the extension change or earlier. `telemetry.json` (repo root, VS Code's format) lists every field and must be kept in step. The README deliberately does not mention telemetry — do not add a section back.
 
 - **`src/services/telemetryPayload.ts`** is pure (no `vscode`, no Node built-ins): `FEATURES` and `ERROR_CODES` (typed unions — an unlisted key cannot be recorded; as with the getting-started funnel keys, user cancels and routes such as `drawCancelScope` / `setupHelperCancelled` / `openClaudeCli` are FEATURES, and only something that broke (`drawWriteFailed`, `firstLayoutFailed`, `launcherRuntimeUnverified`, …) is an ERROR_CODE, which a test enforces; and a test fails if the Worker's lists in `telemetry/src/index.js` differ key for key or in order — a new key is harmless to an old Worker, which drops unknown `features` keys one at a time, but redeploy it before the extension ships or the new counts are lost), the bucket helpers, `DailyCounters`, the `record*` reducers (caps: activations 50, canvasOpens 200, each feature/error 100), `heartbeatDue()` (skips a day with nothing counted and a day older than the Worker's 7-day window) and `buildHeartbeat()`, which rebuilds the body field by field from the allowlists so nothing stray in stored state reaches the wire. There is no field that can hold a name, path or message — keep it that way; `test/unit/telemetryPayload.test.ts` feeds real-looking names and paths through every recorder and asserts none appear in the JSON.
 - **`src/services/telemetryService.ts`** owns globalState (counters, the random `installId` — `crypto.randomUUID()`, minted once per VS Code profile and **never rotated** (it was, every 30 days, until 1.6.2), **never** `vscode.env.machineId` — the first-seen day for `tenure`, and the on-device retention state: recent active / canvas days (`rememberDay`, 28-day window) and the first canvas day, sent only as buckets and cleared by `discard()`). Every `update()` stamps the counters with the running `CounterEnv` (`stampEnv`: ext / VS Code version, `hostBucket(appName)`, `remoteBucket(remoteName, uiKind)`, `dev` from `extensionMode`), so a day is labelled with the build that counted it, the day rollover (on activation and an hourly `setInterval`, cleared on dispose), and the send: `vscode.env.createTelemetryLogger(sender, { ignoreBuiltInCommonProperties: true })` → `logUsage('heartbeat', …)`. VS Code's logger prefixes the event name and clones/scrubs the data, so the sender posts the body `buildHeartbeat()` produced (held in `outgoing`) rather than what arrives through it; `sendErrorData` is a no-op. POST to `TELEMETRY_ENDPOINT` with a 5 s `AbortController`; no failure is ever shown or logged. A finished day's final is kept in `erdStudio.telemetry.pendingFinals` (#420, `src/services/finalHeartbeats.ts`, pure) until a `2xx`: stored before the counters move on, handed to the logger at once, and again on activation, the hourly check and a retry timer, each try waiting longer (10 minutes after the first, doubling, at most 6 hours; `finalRetryGap`), at most 12 times and only while its day is within the Worker's 7 days (a day not yet over by a clock set back waits); a day whose only counts are these delivery keys is never due itself; one final per day, resent exactly as first built, so the Worker's last-write-wins upsert makes a second send of the same day a no-op and a late final still replaces the day's interim copy. A `4xx` other than `408` / `429` is given up at once. Nothing is kept while the logger is below usage level, and `discard()` clears it. An interim copy is sent once. Bodies wait in an in-order queue (`outgoing`) and are queued only while `logger.isUsageEnabled`, so an interim copy never replaces a final waiting to be posted and nothing is posted on its own later. The URL passes through `safeBaseUrl()` (exported from `feedbackAnalysisService`) — one https rule for every outbound base URL. `setTelemetryEndpointForTests()` is the test seam.

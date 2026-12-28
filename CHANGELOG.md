@@ -14,6 +14,7 @@ heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that
 
 - **A table file whose Table has another name says so plainly.** The warning names both, no longer calls it a DBML error, and offers **Rename File** when the new name is free.
 - Anonymous usage counts now include changes you make to your design from **Compare with dbt**: that a change was saved, never what it was.
+- **Usage telemetry, if you have it on, now also says which installs work in the same git repository, as a hash.** On a day you open a diagram, the anonymous daily report carries a hash of the repository's owner and name, made on your machine from its git remote. It is how ERD Studio learns whether teams use it together. The name, address and folder are never sent, though someone holding the stored data could check a name they already guessed against the hash. A folder with no git remote sends nothing. Turn it off with `erdStudio.telemetry.enabled` or VS Code's own telemetry setting.
 
 ### Fixed
 

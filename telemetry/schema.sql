@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS heartbeats (
   trail_dropped INTEGER,
   -- Added by migrations/0006_diagram_use.sql. NULL on a day no diagram was used.
   diagrams TEXT,                 -- JSON array of [id, opens, edits]; id is a random number per diagram
+  -- Added by migrations/0007_repo_hash.sql. NULL when no diagram was opened in a repository with a remote.
+  repos TEXT,                    -- JSON array of 16-hex-digit hashes of owner/name, made on the device
   PRIMARY KEY (install_id, day)
 );
 CREATE INDEX IF NOT EXISTS idx_heartbeats_day ON heartbeats(day);
