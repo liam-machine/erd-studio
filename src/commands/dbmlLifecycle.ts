@@ -673,7 +673,9 @@ interface ConsideredMove {
  * path was, and its old place is where the files that point at it say it
  * is: after a move or rename ERD Studio did not follow (a file dropped in
  * the wrong folder, a refused rename), moving or renaming it again by hand
- * follows from there, and putting it back plans nothing. So does an undone
+ * follows from there, and putting it back plans nothing. A table whose name
+ * was edited in the text before its file was renamed (#489) is followed from
+ * the path it just left, when that is what the files still name. So does an undone
  * move: a table already declared as its folder says, with nothing pointing
  * at its old path, and `use` lines already right from the new place, are
  * left as they are.
@@ -720,6 +722,8 @@ export function planDbmlExplorerMoves(input: {
     });
     return targets;
   };
+  /** Whether a use line names the path `r` (any case). */
+  const pointedTo = (r: string): boolean => useTargets().some((t) => t.toLowerCase() === r.toLowerCase());
   /** The paths, holding no file, that use lines name for a `kind` file called `name` (any case); never `toRel`. */
   const stale = (kind: DbmlFileKind, name: string, toRel: string | undefined): string[] => {
     const found = new Map<string, string>();
@@ -750,7 +754,17 @@ export function planDbmlExplorerMoves(input: {
     if (kind === 'table' && table !== undefined && !(fromTree?.kind === 'table' && sameName(fromTree.name, table))) {
       const found = stale('table', table, toRel);
       if (found.length === 1) [originRel, pointedAt] = [found[0], true];
-      else if (found.length === 0 && now?.kind === 'table') originRel = `${path.posix.dirname(toRel!)}/${table}.dbml`;
+      // The Table's name edited in the text, then the file renamed (#489): the files that point at it still
+      // name the path it just left. Not when something names its new path too: that is another table's place,
+      // or its own that it is put back to, and following would fold two tables into one.
+      else if (found.length === 0 && fromTree?.kind === 'table' && pointedTo(fromRel) && !(toRel !== undefined && pointedTo(toRel))) originRel = fromRel;
+      else if (found.length === 0 && now?.kind === 'table') {
+        originRel = `${path.posix.dirname(toRel!)}/${table}.dbml`;
+        // A copy of a table whose own file is still there: what points at that file is not the copy's.
+        // (Its own file may sit in another layer: a table is its schema folder and name.)
+        if (library.listTableFiles().some((e) => e.storage === 'dbml' && sameName(e.name, table) && sameName(e.folder, now.schema!)
+          && path.resolve(e.filePath) !== path.resolve(m.to))) return [];
+      }
     } else if (kind === 'relationships' && fromTree?.kind !== 'relationships') {
       const found = stale('relationships', path.posix.basename(fromRel).replace(/\.dbml$/i, ''), toRel);
       if (found.length === 1) [originRel, pointedAt] = [found[0], true];
@@ -810,19 +824,36 @@ export function planDbmlExplorerMoves(input: {
     tableRenames.push({ move, from: old.name, to: now.name, schema: old.schema! });
   }
 
+  // A moved table whose text already declares another name than its old file's (#489) is planned from
+  // its text under the old name, which is what every file pointing at it still calls it.
+  const asNamedBefore = new Map<string, string>();
+  for (const { move, old, text } of active) {
+    if (old.kind !== 'table' || text === null) continue;
+    const declared = dbmlKindOfText(text, undefined).table;
+    if (declared === undefined || sameName(declared, old.name)) continue;
+    const reading = parseTableDbml(text, declared, { schemaFolder: old.schema });
+    if (!reading.ok) {
+      throw new DbmlEditRefused(rel(move.to), `${rel(move.to)} does not read as the table ${declared} (${reading.error.message}); fix it first, then rename it.`);
+    }
+    asNamedBefore.set(path.resolve(move.to), editTableDbml(text, { ...reading.table, name: old.name }, {
+      rename: true, file: rel(move.to), fileStem: declared, schemaFolder: old.schema,
+    }));
+  }
+  const readNow = (filePath: string): string | null => asNamedBefore.get(path.resolve(filePath)) ?? input.readText(filePath);
+
   // The read view: every moved file still at its old path (diagrams included, for the settle).
   const nowAt = new Map(active.map(({ move }) => [path.resolve(move.from), move.to]));
   const wasAt = new Map(active.map(({ move }) => [path.resolve(move.to), move.from]));
   const readBefore = (filePath: string): string | null => {
     const r = path.resolve(filePath);
-    return nowAt.has(r) ? input.readText(nowAt.get(r)!) : wasAt.has(r) ? null : input.readText(filePath);
+    return nowAt.has(r) ? readNow(nowAt.get(r)!) : wasAt.has(r) ? null : input.readText(filePath);
   };
   const libraryMoves = active.filter(({ old }) => old.kind !== 'diagram').map(({ move }) => move);
 
   let planned: FileWrite[] = [];
   if (tableMoves.length > 0 || tableRenames.length > 0) {
     // A renamed table keeps every relationship it owns (a save's list is its complete list).
-    const snapshot = tableRenames.length > 0 ? library.dbmlSnapshot(input.readText, libraryMoves) : undefined;
+    const snapshot = tableRenames.length > 0 ? library.dbmlSnapshot(readNow, libraryMoves) : undefined;
     const saves = tableRenames.map((r) => {
       const text = readBefore(r.move.from);
       const reading = text === null ? null : parseTableDbml(text, r.from, { schemaFolder: r.schema });
@@ -841,7 +872,7 @@ export function planDbmlExplorerMoves(input: {
     });
     const { writes, plan } = library.planDbmlLibraryOps(
       { move: tableMoves, save: saves, delete: tableRenames.map((r) => ({ schema: r.schema, name: r.from })) },
-      input.readText,
+      readNow,
       libraryMoves,
     );
     const diagrams = library.listDbmlDiagrams().map((d) => wasAt.get(path.resolve(d)) ?? d);

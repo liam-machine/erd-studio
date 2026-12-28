@@ -8,6 +8,18 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Changed
+
+- **A table file whose Table has another name says so plainly.** The warning names both, no longer calls it a DBML error, and offers **Rename File** when the new name is free.
+
+### Fixed
+
+- **Renaming a table by editing its name, then its file, keeps its diagrams and relationships.** ERD Studio now asks to rename the table everywhere, as it does for a plain rename; before, everything still pointed at the old file and nothing said so (#489).
+- **Remove Layer no longer deletes files it didn't mention.** If the layer's folder still holds anything, such as notes or older diagrams, the question names the files and the folder is kept (#488).
+- **Initialize Layer Configuration** names the layers it saved.
+
 ## 2.0.29 — 2026-12-24
 
 ### Added

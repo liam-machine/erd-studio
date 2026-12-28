@@ -472,8 +472,8 @@ describe('in a native DBML project', () => {
     await activate(context);
     const del = vi.spyOn(vscode.workspace.fs, 'delete');
     await vscode.commands.executeCommand('erdStudio.removeLayer', { type: 'layer', layer: 'bronze' });
-    expect(errors).toHaveBeenCalledWith('Cannot remove layer "Bronze": it holds 1 table(s) and 1 relationships file(s). Move or delete them first.');
-    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('Remove layer'), expect.anything(), expect.anything());
+    expect(errors).toHaveBeenCalledWith('Can\'t remove the layer "Bronze": it holds 1 table and 1 relationships file. Move or delete them first.');
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('Remove the layer'), expect.anything(), expect.anything());
     expect(del).not.toHaveBeenCalled();
     expect(bytes()).toEqual(before);
 
@@ -485,7 +485,97 @@ describe('in a native DBML project', () => {
     warn.mockResolvedValue('Remove' as never);
     await vscode.commands.executeCommand('erdStudio.removeLayer', { type: 'layer', layer: 'bronze' });
     expect(errors).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('Remove the layer "Bronze"? Its empty folder, .erd-studio/bronze/, is deleted too.', { modal: true }, 'Remove');
+    expect(del).toHaveBeenCalledTimes(1);
     expect((JSON.parse(fs.readFileSync(erd('layers.json'), 'utf-8')) as { layers: Array<{ id: string }> }).layers.map((l) => l.id)).toEqual(['silver', 'gold']);
+  });
+
+  describe('Remove Layer never deletes a file it has not named (#488)', () => {
+    const layerIds = (): string[] => (JSON.parse(fs.readFileSync(erd('layers.json'), 'utf-8')) as { layers: Array<{ id: string }> }).layers.map((l) => l.id);
+    const put = (...p: string[]): void => {
+      fs.mkdirSync(path.dirname(erd('bronze', ...p)), { recursive: true });
+      fs.writeFileSync(erd('bronze', ...p), 'kept\n');
+    };
+    const remove = (): Thenable<unknown> => vscode.commands.executeCommand('erdStudio.removeLayer', { type: 'layer', layer: 'bronze' });
+    const question = (): unknown => warn.mock.calls.find((c) => String(c[0]).startsWith('Remove the layer'))?.[0];
+    let del: ReturnType<typeof vi.spyOn>;
+    let info: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      const layers = JSON.parse(fs.readFileSync(erd('layers.json'), 'utf-8')) as { layers: Array<Record<string, unknown>> };
+      layers.layers.unshift({ id: 'bronze', label: 'Bronze', abbreviation: 'BRZ', color: '#cd7f32', creatable: true, order: 0 });
+      fs.writeFileSync(erd('layers.json'), `${JSON.stringify(layers, null, 2)}\n`);
+      warn.mockResolvedValue('Remove' as never);
+      del = vi.spyOn(vscode.workspace.fs, 'delete');
+      info = vi.spyOn(vscode.window, 'showInformationMessage');
+    });
+
+    it('a note, 1.9 files and a diagram in a subfolder: named, and the folder kept', async () => {
+      put('notes.md');
+      put('old.dbml');
+      put('old.dbdiagram');
+      put('diagrams', 'archive', 'sales.dbml');
+      put('.DS_Store');
+      const before = files().filter((f) => f.startsWith('bronze'));
+      await activate(context);
+      await remove();
+      expect(question()).toBe('Remove the layer "Bronze"? Its folder, .erd-studio/bronze/, holds 4 other files (notes.md, old.dbdiagram, old.dbml and 1 more), so the folder is kept.');
+      expect(del).not.toHaveBeenCalled();
+      expect(files().filter((f) => f.startsWith('bronze'))).toEqual(before);
+      expect(layerIds()).toEqual(['silver', 'gold']);
+      expect(info).toHaveBeenCalledWith('Layer "Bronze" removed. Its folder, .erd-studio/bronze/, was kept.');
+    });
+
+    it('one file in a subfolder: named by its path', async () => {
+      put('diagrams', 'archive', 'sales.dbml');
+      await activate(context);
+      await remove();
+      expect(question()).toBe('Remove the layer "Bronze"? Its folder, .erd-studio/bronze/, holds 1 other file (diagrams/archive/sales.dbml), so the folder is kept.');
+      expect(del).not.toHaveBeenCalled();
+    });
+
+    it('two files, one with a comma in its name: both named whole', async () => {
+      put('notes.md');
+      put('q1, draft.md');
+      await activate(context);
+      await remove();
+      expect(question()).toContain('holds 2 other files (notes.md and q1, draft.md), so');
+    });
+
+    it('a file that arrives while the question is open keeps the folder', async () => {
+      fs.mkdirSync(erd('bronze', 'tables'), { recursive: true });
+      await activate(context);
+      warn.mockImplementation((async () => { put('late.md'); return 'Remove'; }) as never);
+      await remove();
+      expect(question()).toContain('Its empty folder');
+      expect(del).not.toHaveBeenCalled();
+      expect(fs.existsSync(erd('bronze', 'late.md'))).toBe(true);
+    });
+
+    it('no folder at all: only the layer is asked about', async () => {
+      await activate(context);
+      await remove();
+      expect(question()).toBe('Remove the layer "Bronze"?');
+      expect(del).not.toHaveBeenCalled();
+      expect(layerIds()).toEqual(['silver', 'gold']);
+    });
+
+    it('one table only: said in the singular', async () => {
+      put('tables', 'raw', 'orders_raw.dbml');
+      await activate(context);
+      await remove();
+      expect(errors).toHaveBeenCalledWith('Can\'t remove the layer "Bronze": it holds 1 table. Move or delete it first.');
+      expect(layerIds()).toEqual(['bronze', 'silver', 'gold']);
+    });
+  });
+
+  it('Initialize Layer Configuration names the layers it saved (#488)', async () => {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.mkdirSync(ws, { recursive: true });
+    const info = vi.spyOn(vscode.window, 'showInformationMessage');
+    await activate(context);
+    await vscode.commands.executeCommand('erdStudio.initializeLayerConfig');
+    expect(info).toHaveBeenCalledWith('Layer configuration saved: Main.');
   });
 
   /** gold/tables/gold/dim_rate.dbml: only the silver diagram shows it, and gold's relationships file holds its Ref. */

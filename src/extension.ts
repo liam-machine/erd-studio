@@ -266,7 +266,7 @@ import { moveRelationshipsToLibrary } from './commands/moveRelationshipsToLibrar
 import { newDbmlSubjectAreaText, planDbmlDuplicateRename, planDbmlSubjectAreaRename, planDbmlTableMoves } from './commands/dbmlLifecycle';
 import { MOVE_DIAGRAM_COMMAND, MOVE_TABLE_COMMAND, moveDiagramCommand, moveTableCommand, type MoveDbmlDeps } from './commands/moveDbml';
 import { NEW_SCHEMA_COMMAND, NEW_TABLE_COMMAND, newSchemaCommand, newTableCommand, type NewTableDeps } from './commands/newTable';
-import { onDbmlFilesRenamed, type ExplorerMoveDeps } from './commands/explorerMoves';
+import { declaredNameState, onDbmlFilesRenamed, type ExplorerMoveDeps } from './commands/explorerMoves';
 import { semanticReadmeCreate } from './services/semanticReadme';
 import { applyFileWrites } from './providers/applyFileWrites';
 import type { FileWrite } from './services/fileWrites';
@@ -1309,8 +1309,7 @@ export function mostRecentlyModified(domains: readonly SubjectAreaSummary[]): Su
 
 /**
  * How many `.dbml` files a layer folder's `tables/` (any depth) and
- * `relationships/` hold: Remove Layer deletes the folder, so it refuses while
- * there are any. Other files (Finder's `.DS_Store`, a `.gitkeep`) do not count.
+ * `relationships/` hold: Remove Layer refuses while there are any. Other files (Finder's `.DS_Store`, a `.gitkeep`) do not count.
  */
 function layerLibraryFiles(layerDir: string): { tables: number; relationships: number } {
   const count = (dir: string, deep: boolean): number => {
@@ -1329,6 +1328,43 @@ function layerLibraryFiles(layerDir: string): { tables: number; relationships: n
     return n;
   };
   return { tables: count(path.join(layerDir, TABLES_DIR), true), relationships: count(path.join(layerDir, RELATIONSHIPS_DIR), false) };
+}
+
+/** Files that do not keep a layer's folder: Finder's own, and Git's empty-folder marker. */
+const EMPTY_FOLDER_FILES = new Set(['.DS_Store', '.gitkeep']);
+
+/**
+ * Every file left in a layer's folder (posix, relative to it; the top ones
+ * first), so Remove Layer never deletes one it has not named (#488): the
+ * user's notes, a diagram in a subfolder, a 1.9 pre-release file. A link is
+ * listed, never followed; a folder that can't be read is listed as itself.
+ */
+export function filesLeftInLayer(layerDir: string): string[] {
+  const walk = (dir: string, prefix: string): string[] => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? [] : [prefix || './'];
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    return [
+      ...entries.filter((e) => !e.isDirectory() && !EMPTY_FOLDER_FILES.has(e.name)).map((e) => `${prefix}${e.name}`),
+      ...entries.filter((e) => e.isDirectory()).flatMap((e) => walk(path.join(dir, e.name), `${prefix}${e.name}/`)),
+    ];
+  };
+  return walk(layerDir, '');
+}
+
+/** Remove Layer's question: the folder, and what in it keeps it (#488). */
+function removeLayerQuestion(label: string, folder: string, exists: boolean, left: readonly string[]): string {
+  if (!exists) return `Remove the layer "${label}"?`;
+  if (left.length === 0) return `Remove the layer "${label}"? Its empty folder, ${folder}, is deleted too.`;
+  const more = left.length - 3;
+  const named = more > 0
+    ? `${left.slice(0, 3).join(', ')} and ${more} more`
+    : [...(left.length > 1 ? [left.slice(0, -1).join(', ')] : []), left[left.length - 1]].join(' and ');
+  return `Remove the layer "${label}"? Its folder, ${folder}, holds ${left.length} other file${left.length === 1 ? '' : 's'} (${named}), so the folder is kept.`;
 }
 
 /**
@@ -2335,7 +2371,11 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
     // Once per broken file per session (the service never re-reports a path, #113),
     // and not again in a later session while the file is unchanged (#164).
     if (shouldWarnAboutTableFile(context.workspaceState, error.filePath)) {
-      notifyTableFileError(error);
+      const { declared, filePath } = error;
+      notifyTableFileError(error, declared === undefined ? undefined : {
+        state: declaredNameState(tableLibraryService, filePath, declared),
+        stillDeclares: () => tableLibraryService.getTableFileErrorAt(filePath, error.name)?.declared === declared,
+      });
     }
   };
   // A model file's relationships: list could not be rewritten in place, so an edit was refused.
@@ -5755,17 +5795,23 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
           return;
         }
 
-        // Its folder is deleted with everything in it: never a layer's tables or relationships files (§2.8).
-        const held = layerLibraryFiles(path.join(workspaceRoot, semanticDir, layerId));
+        // Never while it holds tables or relationships files (§2.8).
+        const layerDir = path.join(workspaceRoot, semanticDir, layerId);
+        const held = layerLibraryFiles(layerDir);
         if (held.tables > 0 || held.relationships > 0) {
+          const what = [
+            ...(held.tables > 0 ? [`${held.tables} table${held.tables === 1 ? '' : 's'}`] : []),
+            ...(held.relationships > 0 ? [`${held.relationships} relationships file${held.relationships === 1 ? '' : 's'}`] : []),
+          ].join(' and ');
           void vscode.window.showErrorMessage(
-            `Cannot remove layer "${layer.label}": it holds ${held.tables} table(s) and ${held.relationships} relationships file(s). Move or delete them first.`,
+            `Can't remove the layer "${layer.label}": it holds ${what}. Move or delete ${held.tables + held.relationships === 1 ? 'it' : 'them'} first.`,
           );
           return;
         }
 
+        const folder = `${semanticDir}/${layerId}/`;
         const confirm = await vscode.window.showWarningMessage(
-          `Remove layer "${layer.label}"? This will delete the directories.`,
+          removeLayerQuestion(layer.label, folder, fs.existsSync(layerDir), filesLeftInLayer(layerDir)),
           { modal: true },
           'Remove',
         );
@@ -5776,15 +5822,16 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
           await layerService.removeLayer(layerId);
           removed = true;
 
-          // Remove layer directory
-          const layerDir = path.join(workspaceRoot, semanticDir, layerId);
-          if (fs.existsSync(layerDir)) {
+          // Its folder only when nothing is left in it, looked at again now: a file may have
+          // arrived while the question was open (#488).
+          const kept = filesLeftInLayer(layerDir).length > 0;
+          if (!kept && fs.existsSync(layerDir)) {
             await vscode.workspace.fs.delete(vscode.Uri.file(layerDir), { recursive: true });
           }
 
           treeProvider.refresh();
           decorationProvider.refresh();
-          void vscode.window.showInformationMessage(`Layer "${layer.label}" removed.`);
+          void vscode.window.showInformationMessage(`Layer "${layer.label}" removed.${kept ? ` Its folder, ${folder}, was kept.` : ''}`);
         } catch (err) {
           if (removed) { treeProvider.refresh(); decorationProvider.refresh(); }
           layerService.invalidateCache();
@@ -5808,7 +5855,7 @@ async function activateInner(context: vscode.ExtensionContext): Promise<void> {
             const defaultLayers = layerService.getAllLayers();
             await layerService.saveConfig(defaultLayers);
             refreshContextKeys();
-            void vscode.window.showInformationMessage('Layer configuration saved with default layers (Silver, Gold).');
+            void vscode.window.showInformationMessage(`Layer configuration saved: ${defaultLayers.map((l) => l.label).join(', ')}.`);
             return;
           }
 
