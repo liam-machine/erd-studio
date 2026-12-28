@@ -8,6 +8,14 @@ The `Unreleased` heading below is renamed to the released version by the deploy 
 Releases are patch bumps by default. To ship a minor or major version, write it into the
 heading — `## Unreleased — 1.0.0` — and the workflow releases exactly that.
 
+## Unreleased
+
+### Fixed
+
+- **Compare with dbt says why when it can't compare.** It used to light up and show nothing. Now it switches off and tells you what went wrong: a mistake in the diagram file is named by line with **Open File**, and a problem in ERD Studio says so with **Send Feedback** (#487).
+- **Deleting a table's file explains a failure and offers the next step.** **Delete File Too…** and **Delete Table** name the file at fault with a button that opens it, offer **Try Again**, and say what was deleted when only some files could be. Deleting several YAML tables no longer stops at the first one that can't go (#482).
+- **Organise Table Library by Layer** and **Give Duplicate Table Its Own Name** no longer show raw error text when they fail (#482).
+
 ## 2.0.29 — 2026-12-24
 
 ### Added

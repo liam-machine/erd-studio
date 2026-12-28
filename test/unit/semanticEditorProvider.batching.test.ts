@@ -20,7 +20,8 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-import { SemanticEditorProvider, tableFileDeleteFailedMessage } from '../../src/providers/SemanticEditorProvider';
+import { SemanticEditorProvider } from '../../src/providers/SemanticEditorProvider';
+import { tableFileDeleteFailedMessage } from '../../src/services/tableFileDeleteErrors';
 import { SubjectAreaService } from '../../src/services/domainService';
 import { LayerService } from '../../src/services/layerService';
 import { TableLibraryService } from '../../src/services/logicalModelService';

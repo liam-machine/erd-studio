@@ -285,8 +285,10 @@ export interface ErrorMessage {
      *   user's files. The screen says so and offers Retry and Send Feedback;
      *   `message` is the exception with every local path redacted, shown only
      *   as a dimmed detail line and in the feedback prefill.
+     * - `compare` (#487) — Compare with dbt failed over a live canvas: an
+     *   ordinary toast, which starting Compare again clears.
      */
-    kind?: 'domain-file' | 'not-a-domain' | 'domain-missing' | 'invalid' | 'internal';
+    kind?: 'domain-file' | 'not-a-domain' | 'domain-missing' | 'invalid' | 'internal' | 'compare';
     /**
      * With `kind: 'invalid'` (#261): the diagram was saved by a newer ERD
      * Studio. Editing the file is not the fix, so the screen offers Update
@@ -370,10 +372,15 @@ export interface StageDataMessage {
 /**
  * Sent in response to a toggleDiscrepancy request.
  * Contains the cross-stage comparison report, or null when cleared.
+ *
+ * `failed` (#487), only with a null payload: the comparison could not be
+ * worked out, so the page turns Compare off; an `error` says why. Never set
+ * when the user stopped comparing, nor for a request a newer one replaced.
  */
 export interface DiscrepancyReportMessage {
   type: 'discrepancyReport';
   payload: DiscrepancyReport | null;
+  failed?: true;
   /** The assistant Compare offers first: the one last used for a request, else one found on this machine. */
   assistant?: AiAssistantId;
 }

@@ -18,6 +18,7 @@ import { SemanticEditorProvider } from '../../src/providers/SemanticEditorProvid
 import { compileDbmlProject, parseSubjectAreaDbml, type DbmlParserModule } from '@erd-studio/core/dbml';
 import * as v9 from 'dbml-parse-v9';
 import * as v10 from 'dbml-parse-v10';
+import { moveRefusedMessage } from '../../src/services/migrationMessages';
 import { semanticReadmeText } from '../../src/services/semanticReadme';
 import { parseLayersText } from '@erd-studio/core';
 import { answerDraft, nextDraft } from './helpers/draftDriver';
@@ -643,7 +644,7 @@ describe('in a native DBML project', () => {
       (args.includes('Rename') ? 'Rename' : undefined)) as never);
     vscode._mockWorkspaceState.applyEditPrefixes.push(1);
     await vscode.commands.executeCommand('erdStudio.resolveDuplicateModel', COPY());
-    expect(errors).toHaveBeenCalledWith('Could not rename silver/tables/gold/dim_customer.dbml; nothing was changed.');
+    expect(errors).toHaveBeenCalledWith(moveRefusedMessage('the rename'), 'Save All');
     for (const doc of vscode.workspace.textDocuments) if (doc.isDirty) await doc.save();
     expect(bytes()).toEqual(before);
   });
